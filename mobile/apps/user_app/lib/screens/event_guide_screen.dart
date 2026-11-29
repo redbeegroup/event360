@@ -248,7 +248,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
 
 /// The app bar's action slot: search this event (from the live or the saved copy).
 List<Widget> _appBarActions(BuildContext context, GuideContext g) =>
-    [if (eventSearchAction(context, g.event, cards: g.infoCards, inGuide: g.event?.conferenceGuide == true) case final w?) w];
+    [if (eventSearchAction(context, g.event, cards: g.event?.conferenceGuide == true ? g.infoCards : const <InfoCard>[], inGuide: g.event?.conferenceGuide == true) case final w?) w];
 
 // ───── Building blocks ─────
 

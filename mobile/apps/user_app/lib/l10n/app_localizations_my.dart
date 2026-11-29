@@ -919,7 +919,7 @@ class L10nMy extends L10n {
   String get eventTeam => 'ပွဲစီစဉ်သူအဖွဲ့';
 
   @override
-  String get searchDayNotes => 'နေ့စဉ် နိဒါန်းများ';
+  String get searchDayNotes => 'နေ့အလိုက် နိဒါန်းများ';
 
   @override
   String get searchGroups => 'အဖွဲ့များ';

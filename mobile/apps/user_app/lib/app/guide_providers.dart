@@ -66,6 +66,7 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
   (ref, idOrSlug) async {
     final api = ref.watch(apiProvider);
     final cache = ref.watch(eventCacheProvider);
+    final startedFor = ref.read(sessionProvider).value?.id ?? ref.read(myTicketsProvider.notifier).owner; // the account this fetch is for (early: the ticket list's owner)
 
     Future<GuideData> fromSaved() async {
       final found = await findSavedEvent(cache, idOrSlug);
@@ -87,6 +88,8 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
       rethrow;
     }
     final event = EventSummary.fromJson(raw);
+    // A 401 means the session ended on its own: what is on the phone stays (hidden, as in round one) and nothing new is written.
+    var sessionEnded = false;
     var announcements = const <EventAnnouncement>[];
     try {
       announcements = await api.eventAnnouncements(event.id); // the server needs the real id, not a slug
@@ -96,10 +99,14 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
         if (!kIsWeb && (await findSavedEvent(cache, event.id)) != null) return fromSaved();
         return GuideData(event: event);
       }
-      if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) rethrow;
+      if (e.isUnauthorized) {
+        sessionEnded = true;
+      } else if (!e.isForbidden && !e.isNotFound) {
+        rethrow;
+      }
     }
-    // Conference guide only: the holder's cards. Refused or gone (401, 403, 404: the ticket was refunded or moved) means none, and the
-    // saved ones go. No network is treated as for announcements; any other failure keeps the cards that are already saved.
+    // Conference guide only: the holder's cards. Refused or gone (403, 404: the ticket was refunded or moved) means none, and the
+    // saved ones go; a 401 shows none and leaves the saved ones alone. No network is treated as for announcements; any other failure keeps the cards that are already saved.
     var infoCards = const <InfoCard>[];
     if (event.conferenceGuide) {
       try {
@@ -109,11 +116,16 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
           if (!kIsWeb && (await findSavedEvent(cache, event.id)) != null) return fromSaved();
           return GuideData(event: event, announcements: announcements);
         }
-        if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) infoCards = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.infoCards ?? const [];
+        if (e.isUnauthorized) {
+          sessionEnded = true;
+        } else if (!e.isForbidden && !e.isNotFound) {
+          infoCards = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.infoCards ?? const [];
+        }
       }
     }
-    // Only while signed in: a fetch that finishes after sign-out must not leave a copy behind.
-    if (!kIsWeb && ref.read(sessionProvider).value != null) {
+    // Only while the same account is signed in: a fetch that finishes after sign-out (or for someone else) must not leave a copy behind.
+    final nowUser = ref.read(sessionProvider).value?.id;
+    if (!kIsWeb && !sessionEnded && nowUser != null && nowUser == startedFor) {
       try {
         await cache.write(event.id, raw, announcements, infoCards: infoCards);
       } catch (_) {} // a full or failing disk must not hide the live guide
@@ -325,7 +337,8 @@ class EventSaver {
           try {
             infoCards = await api.eventInfo(t.eventId);
           } on ApiException catch (e) {
-            if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) infoCards = saved?.infoCards ?? const [];
+            if (e.isUnauthorized) rethrow; // the session ended: nothing is written, what is saved stays
+            if (!e.isForbidden && !e.isNotFound) infoCards = saved?.infoCards ?? const [];
           }
         }
         if (!same()) return; // signed out or switched while loading: nothing fetched for the previous user is written

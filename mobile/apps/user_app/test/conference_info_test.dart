@@ -11,7 +11,7 @@ import 'package:user_app/app/providers.dart';
 import 'package:user_app/screens/event_guide_screen.dart';
 
 import 'conference_guide_test.dart' show cTicket, confNow, conferenceJson;
-import 'event_guide_test.dart' show GuideApi, Harness, base, goldButtons, pumpGuide, reveal, seedPrefs;
+import 'event_guide_test.dart' show GuideApi, Harness, at, base, goldButtons, pumpGuide, reveal, seedPrefs;
 
 // ───── Fixtures ─────
 
@@ -251,23 +251,32 @@ void main() {
       await off.finish();
     });
 
-    testWidgets('a holder-only card saved on the phone never reaches the public page or its search', (tester) async {
+    testWidgets('with a holder-only card both saved and returned by the info endpoint, the public page and its search show the public card only', (tester) async {
       final h = await pumpGuide(tester, now: confNow, prefs: savedWithCards(), setup: infoSetup(), route: '/event/conf');
+      await saverDone(tester);
+      expect(savedCardIds(h), contains('wifi'), reason: 'the holder card really is on the phone');
       await tester.scrollUntilVisible(find.byKey(const Key('eventInfoCards')), 300, scrollable: find.byType(Scrollable).first);
       expect(find.byKey(const Key('infoCard-arrive')), findsOneWidget);
+      expect(find.text('Arrival'), findsOneWidget);
+      for (final gone in ['Wi-Fi', 'ZEBRA42', 'Medical help', 'Reach the team', '95911111111']) {
+        expect(find.textContaining(gone), findsNothing, reason: gone);
+      }
       expect(find.byKey(const Key('infoCard-wifi')), findsNothing);
-      expect(find.text('Wi-Fi'), findsNothing);
       expect(find.byKey(const Key('infoEmergency')), findsNothing);
+      expect(find.byKey(const Key('infoContact')), findsNothing);
       await tester.drag(find.byType(Scrollable).first, const Offset(0, 4000));
       await tester.pumpAndSettle();
       await openSearch(tester, 'ZEBRA42');
       expect(find.byKey(const Key('eventSearchNoResults')), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('eventSearchField')), '95911111111');
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('eventSearchNoResults')), findsOneWidget, reason: 'staff phone numbers neither');
+      for (final q in ['Wi-Fi', '95911111111', 'Medical tent', 'Daw Hla']) {
+        await tester.enterText(find.byKey(const Key('eventSearchField')), q);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('eventSearchNoResults')), findsOneWidget, reason: q);
+      }
       await tester.enterText(find.byKey(const Key('eventSearchField')), 'exit 3');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('searchGroup-card')), findsOneWidget, reason: 'the public card is found');
+      expect(find.byKey(const Key('searchHit-card-0')), findsOneWidget, reason: 'the public card is found, and it is the only card');
+      expect(find.byKey(const Key('searchHit-card-1')), findsNothing);
       await h.finish();
     });
   });
@@ -317,16 +326,64 @@ void main() {
       await h.finish();
     });
 
-    for (final status in [401, 404]) {
-      testWidgets('a $status from the info endpoint drops the saved holder cards too', (tester) async {
-        final h = await pumpGuide(tester, now: confNow, setup: infoSetup(), route: '/event/conf/guide');
-        h.api.infoError = status;
+    testWidgets('a 404 from the info endpoint drops the saved holder cards too', (tester) async {
+      final h = await pumpGuide(tester, now: confNow, setup: infoSetup(), route: '/event/conf/guide');
+      h.api.infoError = 404;
+      await tester.pump(guideRefreshInterval);
+      await tester.pumpAndSettle();
+      expect(savedCardIds(h), isEmpty);
+      await h.finish();
+    });
+
+    for (final which in ['info', 'announcements']) {
+      testWidgets('a 401 from the $which request keeps the saved cards and announcements on disk and writes nothing', (tester) async {
+        final h = await pumpGuide(tester, now: confNow, setup: (a) {
+          infoSetup()(a);
+          a.announcementData['conf'] = [
+            {'id': 'a1', 'title': 'Gates at 4', 'titleMy': null, 'body': 'Come early', 'bodyMy': null, 'createdAt': at(const Duration(minutes: -5))},
+          ];
+        }, route: '/event/conf/guide');
+        expect(savedCardIds(h), ['em', 'team', 'wifi', 'arrive']);
+        expect(h.container.read(eventCacheProvider).read('conf')!.announcements, hasLength(1));
+        final before = h.prefs.getString('${EventCache.prefix}conf');
+        if (which == 'info') {
+          h.api.infoError = 401;
+        } else {
+          h.api.announcementsError = 401;
+        }
+        h.api.eventData['conf'] = confWithCards(publicCards: [cArrive], extra: {'title': 'Event conf renamed'});
+        h.now = () => base.add(const Duration(minutes: 5));
         await tester.pump(guideRefreshInterval);
         await tester.pumpAndSettle();
-        expect(savedCardIds(h), isEmpty);
+        expect(h.prefs.getString('${EventCache.prefix}conf'), before, reason: 'the saved entry is untouched');
+        expect(savedCardIds(h), ['em', 'team', 'wifi', 'arrive']);
+        expect(h.container.read(eventCacheProvider).read('conf')!.announcements, hasLength(1));
         await h.finish();
       });
     }
+
+    testWidgets('a fetch for account A that finishes after B signed in writes nothing', (tester) async {
+      final gate = Completer<void>();
+      final h = await pumpGuide(tester, now: confNow, setup: infoSetup(), route: '/tickets');
+      expect(h.container.read(sessionProvider).value?.id, 'u1');
+      h.api.eventGate = gate;
+      final sub = h.container.listen(guideProvider('conf'), (_, __) {});
+      await tester.pump(const Duration(milliseconds: 50));
+      await h.container.read(sessionProvider.notifier).signOut();
+      await tester.pumpAndSettle();
+      h.api
+        ..tickets = [] // B has no ticket for this event
+        ..meId = 'u2';
+      await h.api.tokensStore.save('b', 'r');
+      await h.container.read(sessionProvider.notifier).signedIn();
+      await tester.pumpAndSettle();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(h.prefs.getKeys().where((k) => k.startsWith(EventCache.prefix)), isEmpty);
+      expect(h.prefs.getKeys().map((k) => h.prefs.get(k).toString()).where((v) => v.contains('ZEBRA42')), isEmpty);
+      sub.close();
+      await h.finish();
+    });
 
     testWidgets('a refresh where only the info request fails for lack of network keeps the saved cards', (tester) async {
       final h = await pumpGuide(tester, now: confNow, setup: infoSetup(), route: '/event/conf/guide');
@@ -403,6 +460,15 @@ void main() {
       });
     }
 
+    testWidgets('an older copy keeps its cards and is not rewritten on a 401', (tester) async {
+      final old = base.subtract(const Duration(days: 1));
+      final h = await run(tester, prefs: savedWithCards(savedAt: old), more: (a) => a.infoError = 401);
+      expect(h.api.infoCalls, greaterThan(0));
+      expect(savedCardIds(h), ['em', 'team', 'wifi', 'arrive']);
+      expect(h.container.read(eventCacheProvider).read('conf')!.savedAt, old);
+      await h.finish();
+    });
+
     testWidgets('an older copy loses its cards on a 403', (tester) async {
       final h = await run(tester, prefs: savedWithCards(savedAt: base.subtract(const Duration(days: 1))), more: (a) => a.infoError = 403);
       expect(savedCardIds(h), isEmpty);
@@ -443,6 +509,20 @@ void main() {
       await tester.tap(find.byKey(const Key('searchHit-card-1')));
       await tester.pumpAndSettle();
       expect(_in('infoCardSheet', find.text('Reach the team')), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('a stale saved copy of an event whose guide was switched off does not search its old cards', (tester) async {
+      final h = await pumpGuide(tester, now: confNow, prefs: savedWithCards(event: confWithCards(on: false, publicCards: [cArrive])), setup: (a) {
+        infoSetup(on: false)(a);
+        a.offline = true;
+      }, route: '/event/conf/guide');
+      expect(find.byKey(const Key('guideSavedCopy')), findsOneWidget);
+      await openSearch(tester, 'zebra42');
+      expect(find.byKey(const Key('eventSearchNoResults')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('eventSearchField')), 'exit 3');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('searchGroup-card')), findsNothing);
       await h.finish();
     });
 
@@ -496,6 +576,10 @@ void main() {
       expect(find.byKey(const Key('searchGroupSheet')), findsOneWidget);
       expect(_in('searchGroupSheet', find.text('Delegates')), findsWidgets);
       expect(_in('searchGroupSheet', find.text('Delegate workshop')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('searchGroupSession-c2')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sessionDoors')), findsOneWidget);
+      expect(h.router.routerDelegate.currentConfiguration.last.matchedLocation, '/event/conf/guide/session/c2');
       await h.finish();
     });
 
@@ -509,6 +593,7 @@ void main() {
         await tester.tap(find.byKey(const Key('performerSession-c2')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('sessionDoors')), findsOneWidget, reason: 'opens the session page');
+        expect(h.router.routerDelegate.currentConfiguration.last.matchedLocation, guide ? '/event/conf/guide/session/c2' : '/event/conf/session/c2');
         await h.finish();
       }
     });
