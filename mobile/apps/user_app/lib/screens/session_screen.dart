@@ -49,9 +49,31 @@ class PublicSessionScreen extends ConsumerWidget {
           onAction: () => ref.invalidate(eventProvider(idOrSlug)),
         ),
       ),
-      data: (e) => SessionPage(event: e, sessionId: sessionId, inGuide: false, offline: false),
+      // The session pages only exist with the conference guide on: a hand-typed link for any other event goes to the event page.
+      data: (e) => e.conferenceGuide ? SessionPage(event: e, sessionId: sessionId, inGuide: false, offline: false) : _GoTo('/event/${e.id}'),
     );
   }
+}
+
+/// Replaces itself with [to] once it is on screen.
+class _GoTo extends StatefulWidget {
+  const _GoTo(this.to);
+  final String to;
+  @override
+  State<_GoTo> createState() => _GoToState();
+}
+
+class _GoToState extends State<_GoTo> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.go(widget.to);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
 }
 
 /// Where a session's page is, for the guide or for the public event page.
@@ -96,7 +118,7 @@ class _SessionPageState extends ConsumerState<SessionPage> {
     final lang = ref.watch(langProvider);
     final e = widget.event;
     final s = e.schedule.where((x) => x.id == widget.sessionId).firstOrNull;
-    final back = AppBar(title: Text(t.programmeTitle));
+    final back = AppBar(title: Text(widget.inGuide ? t.programmeTitle : pickLang(lang, e.title, e.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis));
     if (s == null) {
       return Scaffold(
         appBar: back,

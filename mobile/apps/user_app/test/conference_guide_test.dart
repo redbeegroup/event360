@@ -1,7 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:event360_core/event360_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:user_app/app/providers.dart';
+import 'package:user_app/screens/event_detail_screen.dart';
 import 'package:user_app/screens/event_guide_screen.dart';
+import 'package:user_app/screens/login_screen.dart';
 
 import 'event_guide_test.dart' show GuideApi, Harness, at, base, eventJson, festivalJson, goldButtons, liveStream, pumpGuide, seedPrefs, ticketJson;
 
@@ -252,6 +259,7 @@ void main() {
 
     testWidgets('signed out goes to sign in', (tester) async {
       final h = await pumpGuide(tester, signedIn: false, now: confNow, setup: confSetup(), route: '/event/conf/guide/programme');
+      expect(find.byType(LoginScreen), findsOneWidget);
       expect(find.byKey(const Key('programmeAll')), findsNothing);
       await h.finish();
     });
@@ -287,7 +295,7 @@ void main() {
     testWidgets('shows only what the session has', (tester) async {
       final h = await open(tester, 'c5');
       expect(find.text('Plain session'), findsWidgets);
-      for (final k in ['sessionDoors', 'sessionGroups', 'sessionDressCode', 'sessionNote', 'sessionWatch', 'sessionSpeaker-p1']) {
+      for (final k in ['sessionKind', 'sessionLocation', 'sessionDescription', 'sessionDoors', 'sessionGroups', 'sessionDressCode', 'sessionNote', 'sessionWatch', 'sessionSpeaker-p1']) {
         expect(find.byKey(Key(k)), findsNothing, reason: k);
       }
       expect(find.text('What to wear'), findsNothing);
@@ -385,6 +393,111 @@ void main() {
       final h = await pumpGuide(tester, signedIn: false, now: confNow, setup: confSetup(on: false), route: '/event/conf');
       expect(find.byKey(const Key('scheduleRow-c2')), findsNothing);
       await h.finish();
+    });
+  });
+
+  group('access, refunded groups, today tab, public switch-off', () {
+    final routes = ['/event/conf/guide/programme', '/event/conf/guide/session/c2'];
+    Map<String, dynamic> refunded(String id, List<Map<String, dynamic>> groups) => ticketJson(id, 'conf', starts: Duration.zero, length: const Duration(hours: 52), status: 'REFUNDED', extra: {'groups': groups});
+
+    for (final r in routes) {
+      testWidgets('signed out at $r goes to sign in', (tester) async {
+        final h = await pumpGuide(tester, signedIn: false, now: confNow, setup: confSetup(), route: r);
+        expect(find.byType(LoginScreen), findsOneWidget);
+        await h.finish();
+      });
+
+      testWidgets('no ticket at $r goes to the event page', (tester) async {
+        final h = await pumpGuide(tester, now: confNow, setup: confSetup(tickets: []), route: r);
+        expect(find.byType(EventDetailScreen), findsOneWidget);
+        expect(find.byKey(const Key('programmeAll')), findsNothing);
+        expect(find.byKey(const Key('sessionDoors')), findsNothing);
+        await h.finish();
+      });
+
+      testWidgets('only a refunded ticket at $r goes to the event page', (tester) async {
+        final h = await pumpGuide(tester, now: confNow, setup: confSetup(tickets: [refunded('tk-conf-r', [_g1])]), route: r);
+        expect(find.byType(EventDetailScreen), findsOneWidget);
+        expect(find.byKey(const Key('programmeAll')), findsNothing);
+        expect(find.byKey(const Key('sessionDoors')), findsNothing);
+        await h.finish();
+      });
+
+      testWidgets('with the early saved copy showing (session and tickets still loading) $r renders for the owner', (tester) async {
+        final meGate = Completer<void>();
+        final ticketGate = Completer<void>();
+        final h = await pumpGuide(
+          tester,
+          now: confNow,
+          settle: false,
+          prefs: {
+            MyTicketsNotifier.cacheKey: jsonEncode({'owner': 'u1', 'tickets': [MyTicket.fromApi(cTicket('tk-conf-1', groups: [_g1])).toJson()]}),
+            SessionNotifier.userIdKey: 'u1',
+          },
+          setup: (a) {
+            confSetup()(a);
+            a.meGate = meGate;
+            a.ticketGate = ticketGate;
+          },
+        );
+        h.router.go(r);
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(h.container.read(sessionProvider).isLoading, isTrue);
+        expect(h.container.read(myTicketsProvider.notifier).updating, isTrue);
+        expect(find.byType(EventDetailScreen), findsNothing);
+        expect(find.byKey(Key(r.endsWith('programme') ? 'programmeAll' : 'sessionDoors')), findsOneWidget);
+        meGate.complete();
+        ticketGate.complete();
+        await tester.pumpAndSettle();
+        await h.finish();
+      });
+    }
+
+    testWidgets('a refunded ticket\'s groups do not count: guide and programme', (tester) async {
+      final setup = confSetup(tickets: [cTicket('tk-conf-1', groups: [_g1]), refunded('tk-conf-r', [_g2])]);
+      final h = await pumpGuide(tester, now: confNow, setup: setup, route: '/event/conf/guide');
+      expect(_within('guideNext', 'Delegate workshop'), findsOneWidget);
+      expect(_within('guideNext', 'Speaker briefing'), findsNothing);
+      await h.go('/event/conf/guide/programme');
+      expect(find.byKey(const Key('programmeRow-c2')), findsOneWidget);
+      expect(find.byKey(const Key('programmeRow-c3')), findsNothing);
+      await h.finish();
+    });
+
+    Future<int> selectedDay(WidgetTester tester) async => DefaultTabController.of(tester.element(find.byKey(const Key('programmeDayTab-2026-12-10')))).index;
+
+    testWidgets('opens on today\'s tab when it is a later programme day', (tester) async {
+      final h = await pumpGuide(tester, now: base.add(const Duration(hours: 48)), setup: confSetup(), route: '/event/conf/guide/programme');
+      expect(await selectedDay(tester), 2);
+      await h.finish();
+    });
+
+    testWidgets('00:10 in Yangon on the 11th opens on the 11th (17:40 UTC on the 10th)', (tester) async {
+      final h = await pumpGuide(tester, now: DateTime.utc(2026, 12, 10, 17, 40), setup: confSetup(), route: '/event/conf/guide/programme');
+      expect(await selectedDay(tester), 1);
+      await h.finish();
+    });
+
+    testWidgets('a day with no programme opens on the first day', (tester) async {
+      final h = await pumpGuide(tester, now: base.subtract(const Duration(days: 5)), setup: (a) {
+        confSetup()(a);
+        a.tickets = [cTicket('tk-conf-1', groups: [_g1])];
+      }, route: '/event/conf/guide/programme');
+      expect(await selectedDay(tester), 0);
+      await h.finish();
+    });
+
+    testWidgets('the public session page of a switch-off event goes to the event page; of a conference event it is titled by the event', (tester) async {
+      final off = await pumpGuide(tester, signedIn: false, now: confNow, setup: confSetup(on: false), route: '/event/conf/session/c2');
+      expect(find.byType(EventDetailScreen), findsOneWidget);
+      expect(find.byKey(const Key('sessionDoors')), findsNothing);
+      await off.finish();
+      final on = await pumpGuide(tester, signedIn: false, now: confNow, setup: confSetup(), route: '/event/conf/session/c2');
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Event conf')), findsOneWidget);
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Programme')), findsNothing);
+      await on.finish();
     });
   });
 
