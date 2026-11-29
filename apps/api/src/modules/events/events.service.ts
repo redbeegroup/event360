@@ -7,6 +7,7 @@ import { MicroCache, publicCacheMs } from '../../common/micro-cache';
 import { currentPrice, nextStep } from '../payments/pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { reserveFreed } from '../waitlist/waitlist-stock';
+import { toGroupDto, toInfoCardDto } from './conference-groups';
 import {
   CreateEventDto,
   FaqItemDto,
@@ -47,7 +48,16 @@ type EventWithRelations = Prisma.EventGetPayload<{ include: typeof cardInclude }
 /** Single-event views also load schedule, lineup, gallery and FAQ. */
 const fullInclude = {
   ...cardInclude,
-  sessions: { orderBy: { startsAt: 'asc' as const } },
+  sessions: {
+    orderBy: { startsAt: 'asc' as const },
+    include: {
+      groups: { select: { groupId: true, group: { select: { sortOrder: true, name: true } } } },
+      performers: { orderBy: { sortOrder: 'asc' as const }, select: { performerId: true } },
+    },
+  },
+  groups: { orderBy: [{ sortOrder: 'asc' as const }, { name: 'asc' as const }] },
+  dayNotes: { orderBy: { day: 'asc' as const } },
+  infoCards: { where: { isPublic: true }, orderBy: { sortOrder: 'asc' as const } },
   performers: { orderBy: { sortOrder: 'asc' as const } },
   media: { orderBy: { sortOrder: 'asc' as const } },
   faqs: { orderBy: { sortOrder: 'asc' as const } },
@@ -127,9 +137,20 @@ export class EventsService implements OnModuleDestroy {
   /** Practical info, terms and (when loaded) schedule, lineup, gallery, FAQ. */
   private details(e: EventWithRelations | EventFull) {
     const full = 'sessions' in e ? e : null;
+    const guide = e.conferenceGuide;
     return {
       ...pick(e, PRACTICAL),
-      sessions: full?.sessions.map((x) => pick(x, ['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt'] as const)) ?? [],
+      sessions:
+        full?.sessions.map((x) => ({
+          ...pick(x, ['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt'] as const),
+          ...(guide
+            ? {
+                ...pick(x, ['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'doorsAt', 'note', 'noteMy'] as const),
+                groupIds: [...x.groups].sort((a, b) => a.group.sortOrder - b.group.sortOrder || a.group.name.localeCompare(b.group.name)).map((g) => g.groupId),
+                performerIds: x.performers.map((p) => p.performerId),
+              }
+            : {}),
+        })) ?? [],
       performers:
         full?.performers.map((x) => ({
           ...pick(x, ['id', 'name', 'nameMy', 'role', 'roleMy', 'bio', 'bioMy'] as const),
@@ -138,6 +159,15 @@ export class EventsService implements OnModuleDestroy {
         })) ?? [],
       media: full?.media.map((x) => ({ id: x.id, key: x.key, url: this.media.url(x.key), caption: x.caption, captionMy: x.captionMy })) ?? [],
       faqs: full?.faqs.map((x) => pick(x, ['id', 'question', 'questionMy', 'answer', 'answerMy'] as const)) ?? [],
+      conferenceGuide: guide,
+      ...(guide
+        ? {
+            groups: full?.groups.map(toGroupDto) ?? [],
+            dayNotes:
+              full?.dayNotes.map((n) => ({ day: n.day.toISOString().slice(0, 10), title: n.title, titleMy: n.titleMy, body: n.body, bodyMy: n.bodyMy })) ?? [],
+            infoCards: full?.infoCards.map(toInfoCardDto) ?? [], // public cards only (see fullInclude)
+          }
+        : {}),
     };
   }
 

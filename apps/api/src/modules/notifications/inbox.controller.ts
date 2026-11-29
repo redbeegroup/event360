@@ -3,6 +3,7 @@ import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
+import { toInfoCardDto } from '../events/conference-groups';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotifyService } from './notify.service';
 import { PushSettingsService } from './settings.service';
@@ -68,6 +69,21 @@ export class InboxController {
       select: { id: true, title: true, titleMy: true, body: true, bodyMy: true, createdAt: true },
     });
     return rows.map((a) => ({ id: a.id, title: a.title, titleMy: a.titleMy, body: a.body, bodyMy: a.bodyMy, createdAt: a.createdAt }));
+  }
+
+  /** Holder-only info cards (Wi-Fi, staff phones) for one event: same access as the announcements; [] while the guide is off. */
+  @Get('events/:eventId/info')
+  async eventInfo(@CurrentUser() u: AuthUser, @Param('eventId', ParseUUIDPipe) eventId: string) {
+    const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, conferenceGuide: true } });
+    if (!event) throw new NotFoundException('Event not found');
+    const held = await this.prisma.ticket.findFirst({
+      where: { holderUserId: u.sub, ticketType: { eventId }, status: { in: ['VALID', 'CHECKED_IN'] } },
+      select: { id: true },
+    });
+    if (!held) throw new ForbiddenException('You do not hold a ticket for this event');
+    if (!event.conferenceGuide) return [];
+    const rows = await this.prisma.eventInfoCard.findMany({ where: { eventId }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] });
+    return rows.map(toInfoCardDto);
   }
 
   @Get('notifications')

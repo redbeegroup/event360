@@ -15,7 +15,7 @@ import { PrismaService } from '../src/modules/prisma/prisma.service';
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(90_000);
 
-// Every key of a ticket item before this round (checkedInAt is the only addition)
+// Every key of a ticket item before this round (checkedInAt and, for the conference guide, groups are the only additions)
 const OLD_TICKET_KEYS = ['id', 'status', 'createdAt', 'seatKey', 'seatLabel', 'seatLabelMy', 'isComplimentary', 'compLabel', 'ticketType', 'event', 'qr', 'canCancel', 'canTransfer'];
 
 run('Event guide server', () => {
@@ -176,7 +176,7 @@ run('Event guide server', () => {
     expect(before).toHaveLength(2);
     for (const t of before) {
       expect(t.checkedInAt).toBeNull();
-      expect(Object.keys(t).sort()).toEqual([...OLD_TICKET_KEYS, 'checkedInAt'].sort());
+      expect(Object.keys(t).sort()).toEqual([...OLD_TICKET_KEYS, 'checkedInAt', 'groups'].sort());
     }
     const [a, b] = before;
     const scan = await http.post(`/v1/crew/events/${E1.eventId}/scan`).set(O).send({ qr: a.qr, gate: 'Main' }).expect(200);

@@ -10,6 +10,7 @@ import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-cl
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketTokenService } from './ticket-token.service';
 import { reserveFreed } from '../waitlist/waitlist-stock';
+import { effectiveGroups } from '../events/conference-groups';
 
 @Injectable()
 export class TicketsService {
@@ -97,6 +98,9 @@ export class TicketsService {
       const cur = checkedInAt.get(c.ticketId);
       if (!cur || c.scannedAt > cur) checkedInAt.set(c.ticketId, c.scannedAt);
     }
+    // Groups only for events with the conference guide on (two queries for all of the user's tickets)
+    const guided = rows.filter((t) => t.ticketType.event.conferenceGuide);
+    const groups = await effectiveGroups(this.prisma, guided);
     return rows.map((t) => {
       const e = t.ticketType.event;
       return {
@@ -131,6 +135,7 @@ export class TicketsService {
           !['CANCELLED', 'COMPLETED'].includes(e.status) &&
           t.transferCount < TicketsService.MAX_TRANSFERS &&
           Date.now() < e.startsAt.getTime() - e.transferCutoffHours * 3600e3,
+        groups: groups.get(t.id) ?? [],
       };
     });
   }
@@ -221,9 +226,11 @@ export class TicketsService {
       // Conditional update: a concurrent check-in or second transfer can't slip through
       const n = await tx.ticket.updateMany({
         where: { id: ticketId, holderUserId: userId, status: 'VALID', transferCount: { lt: TicketsService.MAX_TRANSFERS } },
-        data: { holderUserId: to.id, qrVersion: { increment: 1 }, transferCount: { increment: 1 } },
+        data: { holderUserId: to.id, qrVersion: { increment: 1 }, transferCount: { increment: 1 }, groupsOverridden: false },
       });
       if (n.count !== 1) throw new ConflictException('This ticket changed meanwhile; please refresh');
+      // The new holder starts on the ticket type's groups
+      await tx.ticketGroup.deleteMany({ where: { ticketId } });
       await tx.ticketTransfer.create({ data: { ticketId, fromUserId: userId, toUserId: to.id } });
     });
     const from = t.holder.displayName || `${t.holder.phone?.slice(0, 6)}•••`;

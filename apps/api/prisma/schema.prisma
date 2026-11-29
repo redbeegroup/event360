@@ -307,6 +307,8 @@ model Event {
   refundPolicyMy      String?         @map("refund_policy_my")
   transfersEnabled    Boolean         @default(true) @map("transfers_enabled")
   transferCutoffHours Int             @default(2) @map("transfer_cutoff_hours") // no transfers this close to the start
+  /// Conference guide switch: groups, day notes and holder info cards are only shown when on.
+  conferenceGuide     Boolean         @default(false) @map("conference_guide")
   submittedAt         DateTime?       @map("submitted_at")
   coverImageUrl       String?         @map("cover_image_url")
   status              EventStatus     @default(DRAFT)
@@ -342,6 +344,9 @@ model Event {
   seatMapVersion SeatMapVersion?   @relation(fields: [seatMapVersionId], references: [id], onDelete: Restrict)
   eventSections  EventSection[]
   eventSeats     EventSeat[]
+  groups         EventGroup[]
+  dayNotes       EventDayNote[]
+  infoCards      EventInfoCard[]
 
   @@index([status, startsAt])
   @@index([categoryId, startsAt])
@@ -351,17 +356,26 @@ model Event {
 
 /// Schedule / agenda item.
 model EventSession {
-  id            String       @id @default(uuid()) @db.Uuid
-  eventId       String       @map("event_id") @db.Uuid
+  id            String             @id @default(uuid()) @db.Uuid
+  eventId       String             @map("event_id") @db.Uuid
   title         String
-  titleMy       String?      @map("title_my")
+  titleMy       String?            @map("title_my")
   description   String?
-  descriptionMy String?      @map("description_my")
+  descriptionMy String?            @map("description_my")
   location      String? // e.g. "Main stage", "Hall B"
-  startsAt      DateTime     @map("starts_at")
-  endsAt        DateTime     @map("ends_at")
-  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  startsAt      DateTime           @map("starts_at")
+  endsAt        DateTime           @map("ends_at")
+  kind          String? // conference guide: label such as "Keynote"
+  kindMy        String?            @map("kind_my")
+  dressCode     String?            @map("dress_code")
+  dressCodeMy   String?            @map("dress_code_my")
+  doorsAt       DateTime?          @map("doors_at")
+  note          String?
+  noteMy        String?            @map("note_my")
+  event         Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
   liveChannel   LiveChannel?
+  groups        SessionGroup[]
+  performers    SessionPerformer[]
 
   @@index([eventId, startsAt])
   @@map("event_sessions")
@@ -369,17 +383,18 @@ model EventSession {
 
 /// Lineup: performers, speakers, hosts.
 model EventPerformer {
-  id        String  @id @default(uuid()) @db.Uuid
-  eventId   String  @map("event_id") @db.Uuid
+  id        String             @id @default(uuid()) @db.Uuid
+  eventId   String             @map("event_id") @db.Uuid
   name      String
-  nameMy    String? @map("name_my")
+  nameMy    String?            @map("name_my")
   role      String? // e.g. "Headliner", "Keynote speaker"
-  roleMy    String? @map("role_my")
+  roleMy    String?            @map("role_my")
   bio       String?
-  bioMy     String? @map("bio_my")
-  photoKey  String? @map("photo_key")
-  sortOrder Int     @default(0) @map("sort_order")
-  event     Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  bioMy     String?            @map("bio_my")
+  photoKey  String?            @map("photo_key")
+  sortOrder Int                @default(0) @map("sort_order")
+  event     Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessions  SessionPerformer[]
 
   @@index([eventId, sortOrder])
   @@map("event_performers")
@@ -445,6 +460,7 @@ model TicketType {
   eventSeats    EventSeat[]
   priceSteps    TicketPriceStep[]
   waitlist      WaitlistEntry[]
+  groups        TicketTypeGroup[]
 
   @@map("ticket_types")
 }
@@ -541,26 +557,29 @@ enum TicketStatus {
 }
 
 model Ticket {
-  id              String           @id @default(uuid()) @db.Uuid
-  orderId         String           @map("order_id") @db.Uuid
-  ticketTypeId    String           @map("ticket_type_id") @db.Uuid
-  holderUserId    String           @map("holder_user_id") @db.Uuid
-  status          TicketStatus     @default(VALID)
-  qrVersion       Int              @default(1) @map("qr_version")
-  transferCount   Int              @default(0) @map("transfer_count")
-  seatKey         String?          @map("seat_key")
-  seatLabel       String?          @map("seat_label")
-  seatLabelMy     String?          @map("seat_label_my")
-  isComplimentary Boolean          @default(false) @map("is_complimentary")
-  compLabel       String?          @map("comp_label")
-  guestName       String?          @map("guest_name")
-  createdAt       DateTime         @default(now()) @map("created_at")
-  eventSeat       EventSeat?
-  order           Order            @relation(fields: [orderId], references: [id])
-  ticketType      TicketType       @relation(fields: [ticketTypeId], references: [id])
-  holder          User             @relation("TicketHolder", fields: [holderUserId], references: [id])
-  checkins        Checkin[]
-  transfers       TicketTransfer[]
+  id               String           @id @default(uuid()) @db.Uuid
+  orderId          String           @map("order_id") @db.Uuid
+  ticketTypeId     String           @map("ticket_type_id") @db.Uuid
+  holderUserId     String           @map("holder_user_id") @db.Uuid
+  status           TicketStatus     @default(VALID)
+  qrVersion        Int              @default(1) @map("qr_version")
+  transferCount    Int              @default(0) @map("transfer_count")
+  seatKey          String?          @map("seat_key")
+  seatLabel        String?          @map("seat_label")
+  seatLabelMy      String?          @map("seat_label_my")
+  isComplimentary  Boolean          @default(false) @map("is_complimentary")
+  compLabel        String?          @map("comp_label")
+  guestName        String?          @map("guest_name")
+  /// True once an organizer set this ticket's groups by hand; otherwise it follows its ticket type.
+  groupsOverridden Boolean          @default(false) @map("groups_overridden")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  groups           TicketGroup[]
+  eventSeat        EventSeat?
+  order            Order            @relation(fields: [orderId], references: [id])
+  ticketType       TicketType       @relation(fields: [ticketTypeId], references: [id])
+  holder           User             @relation("TicketHolder", fields: [holderUserId], references: [id])
+  checkins         Checkin[]
+  transfers        TicketTransfer[]
 
   @@map("tickets")
 }
@@ -1175,7 +1194,7 @@ model WaitlistEntry {
   offeredAt       DateTime?      @map("offered_at")
   offerExpiresAt  DateTime?      @map("offer_expires_at")
   /// Set (claimed) once the offer's push and SMS have been handed out; the inbox notice is written with the offer.
-/// Defaults to now: only an offer made by the current code sets it to NULL ("push and SMS pending"), so rows from older code are never re-sent.
+  /// Defaults to now: only an offer made by the current code sets it to NULL ("push and SMS pending"), so rows from older code are never re-sent.
   offerNotifiedAt DateTime?      @default(now()) @map("offer_notified_at")
   orderId         String?        @map("order_id") @db.Uuid
   createdAt       DateTime       @default(now()) @map("created_at")
@@ -1190,4 +1209,107 @@ model WaitlistEntry {
   @@index([userId, status])
   @@index([status, offerExpiresAt])
   @@map("waitlist_entries")
+}
+
+// ───────────── Conference guide ─────────────
+
+/// A label attendees are sorted into (e.g. "Group A"); never access control.
+model EventGroup {
+  id          String            @id @default(uuid()) @db.Uuid
+  eventId     String            @map("event_id") @db.Uuid
+  name        String
+  nameMy      String?           @map("name_my")
+  color       String?
+  sortOrder   Int               @default(0) @map("sort_order")
+  event       Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketTypes TicketTypeGroup[]
+  sessions    SessionGroup[]
+  tickets     TicketGroup[]
+
+  @@index([eventId, sortOrder])
+  @@map("event_groups")
+}
+
+model TicketTypeGroup {
+  ticketTypeId String     @map("ticket_type_id") @db.Uuid
+  groupId      String     @map("group_id") @db.Uuid
+  ticketType   TicketType @relation(fields: [ticketTypeId], references: [id], onDelete: Cascade)
+  group        EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([ticketTypeId, groupId])
+  @@index([groupId])
+  @@map("ticket_type_groups")
+}
+
+model SessionGroup {
+  sessionId String       @map("session_id") @db.Uuid
+  groupId   String       @map("group_id") @db.Uuid
+  session   EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  group     EventGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, groupId])
+  @@index([groupId])
+  @@map("session_groups")
+}
+
+model TicketGroup {
+  ticketId String     @map("ticket_id") @db.Uuid
+  groupId  String     @map("group_id") @db.Uuid
+  ticket   Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  group    EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([ticketId, groupId])
+  @@index([groupId])
+  @@map("ticket_groups")
+}
+
+model SessionPerformer {
+  sessionId   String         @map("session_id") @db.Uuid
+  performerId String         @map("performer_id") @db.Uuid
+  sortOrder   Int            @default(0) @map("sort_order")
+  session     EventSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  performer   EventPerformer @relation(fields: [performerId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, performerId])
+  @@index([performerId])
+  @@map("session_performers")
+}
+
+model EventDayNote {
+  id      String   @id @default(uuid()) @db.Uuid
+  eventId String   @map("event_id") @db.Uuid
+  day     DateTime @db.Date
+  title   String?
+  titleMy String?  @map("title_my")
+  body    String
+  bodyMy  String?  @map("body_my")
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, day])
+  @@map("event_day_notes")
+}
+
+enum InfoCardKind {
+  CARD
+  EMERGENCY
+  CONTACT
+}
+
+/// Holder-only information (Wi-Fi, staff phones) unless isPublic.
+model EventInfoCard {
+  id        String       @id @default(uuid()) @db.Uuid
+  eventId   String       @map("event_id") @db.Uuid
+  kind      InfoCardKind @default(CARD)
+  icon      String
+  title     String
+  titleMy   String?      @map("title_my")
+  body      String?
+  bodyMy    String?      @map("body_my")
+  phones    Json         @default("[]")
+  isPublic  Boolean      @default(false) @map("is_public")
+  sortOrder Int          @default(0) @map("sort_order")
+  event     Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, sortOrder])
+  @@map("event_info_cards")
 }
