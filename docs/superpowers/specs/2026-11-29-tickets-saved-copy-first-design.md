@@ -1,6 +1,10 @@
 # Tickets: saved copy first — design (small change)
 
-Date: 2026-11-29. Status: approved.
+Date: 2026-11-29. Status: approved and built.
+
+Change during the build: a session check that fails for any reason other than "signed out" (for example venue Wi-Fi
+answering with its login page) now keeps the buyer signed in on the saved copy, as being offline already did; and the
+"Happening today" card also shows from the saved copy while the update is pending.
 
 ## Why
 
