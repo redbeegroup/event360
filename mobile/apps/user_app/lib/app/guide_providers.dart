@@ -14,11 +14,17 @@ export 'providers.dart' show eventCacheProvider, PrefsKeyValueStore;
 /// What the guide shows: the event and its announcements, live or from the saved copy.
 @immutable
 class GuideData {
-  const GuideData({required this.event, this.announcements = const [], this.savedAt, this.neverSaved = false});
+  const GuideData({required this.event, this.announcements = const [], this.infoCards = const [], this.savedAt, this.neverSaved = false});
 
   /// Null only when [neverSaved].
   final EventSummary? event;
   final List<EventAnnouncement> announcements;
+
+  /// The holder-only info cards (conference guide), live or from the saved copy; empty when the guide is off or the ticket no longer counts.
+  final List<InfoCard> infoCards;
+
+  /// What the Info section and the search show: every holder card, else the event's own (public) ones.
+  List<InfoCard> get cards => infoCards.isNotEmpty ? infoCards : (event?.infoCards ?? const []);
 
   /// Non-null when this came from the saved copy (the network was down); the time it was saved.
   final DateTime? savedAt;
@@ -64,7 +70,7 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
     Future<GuideData> fromSaved() async {
       final found = await findSavedEvent(cache, idOrSlug);
       if (found == null) return const GuideData(event: null, neverSaved: true);
-      return GuideData(event: EventSummary.fromJson(found.saved.event), announcements: found.saved.announcements, savedAt: found.saved.savedAt);
+      return GuideData(event: EventSummary.fromJson(found.saved.event), announcements: found.saved.announcements, infoCards: found.saved.infoCards, savedAt: found.saved.savedAt);
     }
 
     final Map<String, dynamic> raw;
@@ -92,13 +98,27 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
       }
       if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) rethrow;
     }
+    // Conference guide only: the holder's cards. Refused or gone (401, 403, 404: the ticket was refunded or moved) means none, and the
+    // saved ones go. No network is treated as for announcements; any other failure keeps the cards that are already saved.
+    var infoCards = const <InfoCard>[];
+    if (event.conferenceGuide) {
+      try {
+        infoCards = await api.eventInfo(event.id);
+      } on ApiException catch (e) {
+        if (e.isNetwork) {
+          if (!kIsWeb && (await findSavedEvent(cache, event.id)) != null) return fromSaved();
+          return GuideData(event: event, announcements: announcements);
+        }
+        if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) infoCards = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.infoCards ?? const [];
+      }
+    }
     // Only while signed in: a fetch that finishes after sign-out must not leave a copy behind.
     if (!kIsWeb && ref.read(sessionProvider).value != null) {
       try {
-        await cache.write(event.id, raw, announcements);
+        await cache.write(event.id, raw, announcements, infoCards: infoCards);
       } catch (_) {} // a full or failing disk must not hide the live guide
     }
-    return GuideData(event: event, announcements: announcements);
+    return GuideData(event: event, announcements: announcements, infoCards: infoCards);
   },
   retry: (_, __) => null,
 );
@@ -298,8 +318,18 @@ class EventSaver {
         } on ApiException catch (e) {
           if (!e.isForbidden && !e.isNotFound) rethrow;
         }
+        // The holder's cards (conference guide only). Refused or gone (401, 403, 404): none, and the saved ones go. Any other failure keeps
+        // the cards already saved: a copy must not lose them because the network blinked.
+        var infoCards = const <InfoCard>[];
+        if (raw['conferenceGuide'] == true) {
+          try {
+            infoCards = await api.eventInfo(t.eventId);
+          } on ApiException catch (e) {
+            if (!e.isForbidden && !e.isNotFound && !e.isUnauthorized) infoCards = saved?.infoCards ?? const [];
+          }
+        }
         if (!same()) return; // signed out or switched while loading: nothing fetched for the previous user is written
-        await cache.write(t.eventId, raw, announcements);
+        await cache.write(t.eventId, raw, announcements, infoCards: infoCards);
       } catch (_) {} // one event failing must not stop the others
     }
     if (!same()) return;

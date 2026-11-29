@@ -932,4 +932,24 @@ class L10nEn extends L10n {
 
   @override
   String get performerSessions => 'Sessions';
+
+  @override
+  String get infoTitle => 'Info';
+
+  @override
+  String get emergency => 'Emergency';
+
+  @override
+  String get eventTeam => 'Event team';
+
+  @override
+  String get searchDayNotes => 'Day introductions';
+
+  @override
+  String get searchGroups => 'Groups';
+
+  @override
+  String infoCallNumber(String number) {
+    return 'Call $number';
+  }
 }

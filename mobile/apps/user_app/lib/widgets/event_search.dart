@@ -1,11 +1,16 @@
 import 'package:event360_core/event360_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../screens/programme_screen.dart' show programmeDayLabel;
+import '../screens/session_screen.dart' show sessionPath;
 import 'event_sections.dart';
+import 'group_chips.dart';
+import 'info_cards.dart';
 
 /// The texts behind the 'info' hits, in the order of [infoFields].
 List<LocalizedText> infoTexts(EventSummary e) => [
@@ -22,39 +27,49 @@ List<LocalizedText> infoTexts(EventSummary e) => [
 /// Localized labels for [infoFields] (same order). The practical-info rows use the same strings.
 List<String> infoLabels(L10n t) => [t.dressCode, t.languages, t.parking, t.accessibility, t.whatToBring, t.terms, t.refundPolicy, t.directions];
 
-/// Whether the event has anything to search; without it the search action is not shown.
-bool eventIsSearchable(EventSummary? e) =>
-    e != null && (e.schedule.isNotEmpty || e.performers.isNotEmpty || e.faqs.isNotEmpty || infoTexts(e).any((x) => !x.isEmpty));
+/// Whether the event has anything to search; without it the search action is not shown. [cards] as for [showEventSearch].
+bool eventIsSearchable(EventSummary? e, {List<InfoCard>? cards}) =>
+    e != null &&
+    (e.schedule.isNotEmpty ||
+        e.performers.isNotEmpty ||
+        e.faqs.isNotEmpty ||
+        infoTexts(e).any((x) => !x.isEmpty) ||
+        e.dayNotes.isNotEmpty ||
+        e.groups.isNotEmpty ||
+        (cards ?? e.infoCards).isNotEmpty);
 
 /// The search icon for an app bar. Null when there is nothing to search.
-Widget? eventSearchAction(BuildContext context, EventSummary? e, {Key key = const Key('eventSearchAction')}) {
-  if (!eventIsSearchable(e)) return null;
+Widget? eventSearchAction(BuildContext context, EventSummary? e, {Key key = const Key('eventSearchAction'), List<InfoCard>? cards, bool inGuide = false}) {
+  if (!eventIsSearchable(e, cards: cards)) return null;
   return IconButton(
     key: key,
     tooltip: L10n.of(context).searchThisEvent,
     constraints: const BoxConstraints.tightFor(width: 48, height: 48),
     icon: const Icon(Icons.search),
-    onPressed: () => showEventSearch(context, e!),
+    onPressed: () => showEventSearch(context, e!, cards: cards, inGuide: inGuide),
   );
 }
 
 /// A full-height sheet with a search field and grouped results; tapping a hit closes it and opens the item.
 /// Works on the event object it is given and never touches the network.
-Future<void> showEventSearch(BuildContext context, EventSummary event) async {
+/// [cards] are the info cards to search: the guide passes the holder's, the public page passes none and gets the event's own (public) ones.
+/// [inGuide] says which session pages a hit opens (the guide's own, or the public ones).
+Future<void> showEventSearch(BuildContext context, EventSummary event, {List<InfoCard>? cards, bool inGuide = false}) async {
   final hit = await showModalBottomSheet<GuideHit>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _SearchSheet(event: event),
+    builder: (_) => _SearchSheet(event: event, cards: cards),
   );
   if (hit == null || !context.mounted) return;
-  _openHit(context, event, hit, ProviderScope.containerOf(context).read(langProvider));
+  _openHit(context, event, cards ?? event.infoCards, inGuide, hit, ProviderScope.containerOf(context).read(langProvider));
 }
 
 class _SearchSheet extends ConsumerStatefulWidget {
-  const _SearchSheet({required this.event});
+  const _SearchSheet({required this.event, this.cards});
   final EventSummary event;
+  final List<InfoCard>? cards;
   @override
   ConsumerState<_SearchSheet> createState() => _SearchSheetState();
 }
@@ -74,12 +89,15 @@ class _SearchSheetState extends ConsumerState<_SearchSheet> {
     final theme = Theme.of(context);
     final lang = ref.watch(langProvider);
     final query = _controller.text.trim();
-    final hits = searchEvent(widget.event, query, lang: lang);
+    final hits = searchEvent(widget.event, query, lang: lang, cards: widget.cards);
     final labels = infoLabels(t);
     String groupTitle(String g) => switch (g) {
           'schedule' => t.schedule,
           'lineup' => t.lineup,
           'faq' => t.faq,
+          'dayNote' => t.searchDayNotes,
+          'group' => t.searchGroups,
+          'card' => t.infoTitle,
           _ => t.goodToKnow,
         };
 
@@ -156,7 +174,7 @@ class _SearchSheetState extends ConsumerState<_SearchSheet> {
 
 String _norm(String x) => x.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
 
-void _openHit(BuildContext context, EventSummary e, GuideHit hit, String lang) {
+void _openHit(BuildContext context, EventSummary e, List<InfoCard> cards, bool inGuide, GuideHit hit, String lang) {
   final t = L10n.of(context);
   switch (hit.group) {
     case 'schedule':
@@ -178,7 +196,55 @@ void _openHit(BuildContext context, EventSummary e, GuideHit hit, String lang) {
         if (description.isNotEmpty) ...[const SizedBox(height: 12), Text(description, style: Theme.of(context).textTheme.bodyLarge)],
       ]);
     case 'lineup':
-      if (hit.index < e.performers.length) showPerformerSheet(context, e.performers[hit.index], lang);
+      if (hit.index >= e.performers.length) return;
+      final p = e.performers[hit.index];
+      // A conference-guide event opens the same sheet as elsewhere: the person's sessions, each opening its page.
+      if (!e.conferenceGuide || p.id == null) return showPerformerSheet(context, p, lang);
+      showPerformerSheet(context, p, lang,
+          sessions: sessionsOfPerformer(e.schedule, p.id!), onSession: (s) => s.id == null ? null : context.push(sessionPath(e.id, s.id!, inGuide: inGuide)));
+    case 'dayNote':
+      if (hit.index >= e.dayNotes.length) return;
+      final n = e.dayNotes[hit.index];
+      final title = pickLang(lang, n.title, n.titleMy);
+      final body = pickLang(lang, n.body, n.bodyMy); // may be empty: the sheet then only has the title
+      _showTextSheet(context, const Key('searchDayNoteSheet'), title.isNotEmpty ? title : programmeDayLabel(n.day, lang), [
+        if (body.isNotEmpty) Text(body, style: Theme.of(context).textTheme.bodyLarge),
+      ]);
+    case 'group':
+      if (hit.index >= e.groups.length) return;
+      final g = e.groups[hit.index];
+      final sessions = e.schedule.where((s) => s.groupIds.contains(g.id)).toList();
+      _showTextSheet(context, const Key('searchGroupSheet'), pickLang(lang, g.name, g.nameMy), [
+        GroupChips(groups: [g], lang: lang),
+        if (sessions.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(t.performerSessions, style: Theme.of(context).textTheme.titleMedium),
+          for (final s in sessions)
+            Builder(
+              builder: (sheetContext) => InkWell(
+              key: Key('searchGroupSession-${s.id}'),
+              onTap: s.id == null
+                  ? null
+                  : () {
+                      Navigator.of(sheetContext).pop(); // the sheet; the page is pushed from the one that opened it
+                      context.push(sessionPath(e.id, s.id!, inGuide: inGuide));
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(pickLang(lang, s.title, s.titleMy), style: Theme.of(context).textTheme.titleSmall),
+                    Text('${formatDay(s.startsAt, lang)} · ${formatTimeRange(s.startsAt, s.endsAt, lang)}', style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+                ),
+              ),
+            ),
+            ),
+        ],
+      ]);
+    case 'card':
+      if (hit.index < cards.length) showInfoCardSheet(context, cards[hit.index], lang);
     case 'faq':
       if (hit.index >= e.faqs.length) return;
       final f = e.faqs[hit.index];

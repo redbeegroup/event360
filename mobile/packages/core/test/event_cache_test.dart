@@ -124,4 +124,18 @@ void main() {
     store.m['${EventCache.prefix}old'] = jsonEncode({'savedAt': now.toIso8601String(), 'event': {'id': 'o'}, 'announcements': []});
     expect(cache.read('old')!.infoCards, isEmpty);
   });
+
+  test('one malformed saved card leaves the event readable, with no cards', () async {
+    await cache.write('e1', ev(now), const []);
+    final j = jsonDecode(store.m['${EventCache.prefix}e1']!) as Map<String, dynamic>;
+    j['infoCards'] = [
+      {'id': 'ok', 'kind': 'CARD', 'icon': 'wifi', 'title': 'Wi-Fi'},
+      {'kind': 'CARD'}, // no id, no title
+    ];
+    store.m['${EventCache.prefix}e1'] = jsonEncode(j);
+    final saved = cache.read('e1');
+    expect(saved, isNotNull);
+    expect(saved!.event['id'], isNotNull);
+    expect(saved.infoCards, isEmpty);
+  });
 }

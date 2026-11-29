@@ -87,11 +87,16 @@ class EventCache {
     if (raw == null) return null;
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
+      // The holder's cards are parsed on their own: one malformed card must not make the whole saved event unreadable.
+      var cards = const <InfoCard>[];
+      try {
+        cards = ((j['infoCards'] as List?) ?? const []).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList();
+      } catch (_) {}
       return SavedEvent(
         event: j['event'] as Map<String, dynamic>,
         announcements: ((j['announcements'] as List?) ?? const []).map((a) => EventAnnouncement.fromJson(a as Map<String, dynamic>)).toList(),
         savedAt: DateTime.parse(j['savedAt'] as String).toUtc(),
-        infoCards: ((j['infoCards'] as List?) ?? const []).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList(),
+        infoCards: cards,
       );
     } catch (_) {
       return null;

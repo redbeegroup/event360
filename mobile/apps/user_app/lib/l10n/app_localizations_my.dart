@@ -908,4 +908,24 @@ class L10nMy extends L10n {
 
   @override
   String get performerSessions => 'ပါဝင်သော အစီအစဉ်များ';
+
+  @override
+  String get infoTitle => 'အချက်အလက်';
+
+  @override
+  String get emergency => 'အရေးပေါ်';
+
+  @override
+  String get eventTeam => 'ပွဲစီစဉ်သူအဖွဲ့';
+
+  @override
+  String get searchDayNotes => 'နေ့စဉ် နိဒါန်းများ';
+
+  @override
+  String get searchGroups => 'အဖွဲ့များ';
+
+  @override
+  String infoCallNumber(String number) {
+    return '$number သို့ ဖုန်းခေါ်ရန်';
+  }
 }

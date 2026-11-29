@@ -482,5 +482,18 @@
   "programmeNothingMine": "Nothing for you on this day.",
   "programmeNothing": "No sessions on this day.",
   "sessionGone": "This session is no longer on the programme.",
-  "performerSessions": "Sessions"
+  "performerSessions": "Sessions",
+  "infoTitle": "Info",
+  "emergency": "Emergency",
+  "eventTeam": "Event team",
+  "searchDayNotes": "Day introductions",
+  "searchGroups": "Groups",
+  "infoCallNumber": "Call {number}",
+  "@infoCallNumber": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  }
 }

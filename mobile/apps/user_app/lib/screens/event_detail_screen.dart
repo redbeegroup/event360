@@ -17,6 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../widgets/discount_lines.dart';
 import '../widgets/event_card.dart';
 import '../widgets/event_search.dart';
+import '../widgets/info_cards.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
@@ -334,6 +335,9 @@ class _Detail extends ConsumerWidget {
                   ),
                 ),
               ]),
+            // Conference guide: the cards the organizer made public. The holder's other cards live in the guide only.
+            if (e.conferenceGuide && e.infoCards.isNotEmpty)
+              KeyedSubtree(key: const Key('eventInfoCards'), child: section(t.infoTitle, [InfoSection(cards: e.infoCards, lang: lang)])),
             if (practical.isNotEmpty)
               section(t.practicalInfo, [PracticalInfoRows(items: practical)]),
             if (e.venue != null)

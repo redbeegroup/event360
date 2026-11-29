@@ -80,6 +80,22 @@ class GuideApi extends Event360Api {
 
   ApiException get _net => ApiException(null, 'Network error');
 
+  /// The holder's info cards per event id (conference guide); the info endpoint answers with these.
+  final infoData = <String, List<Map<String, dynamic>>>{};
+
+  /// The info endpoint fails with this status (403, 404, 500), or with a network error when [infoNetworkError] is set.
+  int? infoError;
+  bool infoNetworkError = false;
+  int infoCalls = 0;
+
+  @override
+  Future<List<InfoCard>> eventInfo(String eventId) async {
+    infoCalls++;
+    if (offline || infoNetworkError) throw _net;
+    if (infoError != null) throw ApiException(infoError, 'nope');
+    return (infoData[eventId] ?? const []).map(InfoCard.fromJson).toList();
+  }
+
   @override
   Future<Map<String, dynamic>> eventRaw(String idOrSlug) async {
     rawCalls++;

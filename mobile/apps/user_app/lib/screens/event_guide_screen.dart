@@ -13,6 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../widgets/event_search.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/group_chips.dart';
+import '../widgets/info_cards.dart';
 import 'session_screen.dart' show sessionPath;
 
 /// How often the open guide refetches the event.
@@ -24,6 +25,7 @@ class GuideContext {
     required this.eventId,
     required this.event,
     required this.announcements,
+    this.infoCards = const [],
     required this.tickets,
     required this.streams,
     required this.savedAt,
@@ -37,6 +39,9 @@ class GuideContext {
   /// Null only while nothing was ever saved and there is no network ([neverSaved]).
   final EventSummary? event;
   final List<EventAnnouncement> announcements;
+
+  /// Conference guide: the cards of the Info section (every holder card, else the public ones).
+  final List<InfoCard> infoCards;
 
   /// The viewer's usable tickets for this event.
   final List<MyTicket> tickets;
@@ -81,7 +86,12 @@ final List<GuideSection> guideSections = [
 /// The sections for this event. With the conference guide on, "My programme" takes the place of "Now and next"; otherwise the list is [guideSections].
 List<GuideSection> guideSectionsFor(EventSummary? event) {
   if (event == null || !event.conferenceGuide) return guideSections;
-  return [for (final s in guideSections) s.id == 'nowNext' ? GuideSection('myProgramme', _myProgrammeSection) : s];
+  return [
+    for (final s in guideSections) ...[
+      s.id == 'nowNext' ? GuideSection('myProgramme', _myProgrammeSection) : s,
+      if (s.id == 'venue') GuideSection('conferenceInfo', _conferenceInfoSection),
+    ],
+  ];
 }
 
 class EventGuideScreen extends ConsumerStatefulWidget {
@@ -206,6 +216,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
       eventId: id,
       event: data.event,
       announcements: data.announcements,
+      infoCards: data.cards,
       tickets: access.tickets,
       streams: data.offline ? null : ref.watch(guideStreamsProvider(id)).value,
       savedAt: data.savedAt,
@@ -236,7 +247,8 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
 }
 
 /// The app bar's action slot: search this event (from the live or the saved copy).
-List<Widget> _appBarActions(BuildContext context, GuideContext g) => [if (eventSearchAction(context, g.event) case final w?) w];
+List<Widget> _appBarActions(BuildContext context, GuideContext g) =>
+    [if (eventSearchAction(context, g.event, cards: g.infoCards, inGuide: g.event?.conferenceGuide == true) case final w?) w];
 
 // ───── Building blocks ─────
 
@@ -616,6 +628,12 @@ Widget? _venueSection(BuildContext context, GuideContext g) {
       ),
     ]);
   });
+}
+
+/// Conference guide: emergency and team buttons, then the cards. Holders see every card; offline they come from the saved copy.
+Widget? _conferenceInfoSection(BuildContext context, GuideContext g) {
+  if (g.infoCards.isEmpty || g.phase == GuidePhase.cancelled) return null;
+  return _titled(context, key: const Key('guideConferenceInfo'), title: L10n.of(context).infoTitle, children: [InfoSection(cards: g.infoCards, lang: g.lang)]);
 }
 
 /// Online-only events: the Watch entry takes the venue's place.

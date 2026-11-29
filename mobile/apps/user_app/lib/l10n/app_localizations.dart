@@ -1692,6 +1692,42 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Sessions'**
   String get performerSessions;
+
+  /// No description provided for @infoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Info'**
+  String get infoTitle;
+
+  /// No description provided for @emergency.
+  ///
+  /// In en, this message translates to:
+  /// **'Emergency'**
+  String get emergency;
+
+  /// No description provided for @eventTeam.
+  ///
+  /// In en, this message translates to:
+  /// **'Event team'**
+  String get eventTeam;
+
+  /// No description provided for @searchDayNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Day introductions'**
+  String get searchDayNotes;
+
+  /// No description provided for @searchGroups.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups'**
+  String get searchGroups;
+
+  /// No description provided for @infoCallNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Call {number}'**
+  String infoCallNumber(String number);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

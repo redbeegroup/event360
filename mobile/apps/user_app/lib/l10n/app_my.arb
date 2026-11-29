@@ -265,5 +265,18 @@
   "programmeNothingMine": "ဤနေ့အတွက် သင့်အစီအစဉ် မရှိပါ။",
   "programmeNothing": "ဤနေ့တွင် အစီအစဉ် မရှိပါ။",
   "sessionGone": "ဤအစီအစဉ်ကို အစီအစဉ်စာရင်းမှ ဖယ်ရှားလိုက်ပါပြီ။",
-  "performerSessions": "ပါဝင်သော အစီအစဉ်များ"
+  "performerSessions": "ပါဝင်သော အစီအစဉ်များ",
+  "infoTitle": "အချက်အလက်",
+  "emergency": "အရေးပေါ်",
+  "eventTeam": "ပွဲစီစဉ်သူအဖွဲ့",
+  "searchDayNotes": "နေ့စဉ် နိဒါန်းများ",
+  "searchGroups": "အဖွဲ့များ",
+  "infoCallNumber": "{number} သို့ ဖုန်းခေါ်ရန်",
+  "@infoCallNumber": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  }
 }
