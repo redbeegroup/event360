@@ -9,6 +9,7 @@ import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-acc
 import { maskPhone, mmk } from '../../common/util';
 import { priceView } from '../payments/pricing';
 import { normalizeCode } from '../payments/promo';
+import { effectiveGroups } from '../events/conference-groups';
 import { PrismaService } from '../prisma/prisma.service';
 
 class PromoDto {
@@ -173,7 +174,9 @@ export class OrgToolsService {
       return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
     };
     const fmt = (d?: Date | null) => (d ? new Date(d.getTime() + TZ_OFFSET_MS).toISOString().slice(0, 16).replace('T', ' ') : '');
-    const header = ['ticket', 'holder', 'phone', 'ticket_type', 'price_mmk', 'status', 'order', 'order_status', 'promo_code', 'discount', 'purchased_at_mmt', 'checked_in_at_mmt', 'gate', 'transfers', 'complimentary', 'seat'];
+    const guide = e.conferenceGuide;
+    const header = ['ticket', 'holder', 'phone', 'ticket_type', 'price_mmk', 'status', 'order', 'order_status', 'promo_code', 'discount', 'purchased_at_mmt', 'checked_in_at_mmt', 'gate', 'transfers', 'complimentary', 'seat', ...(guide ? ['groups'] : [])];
+    const groups = guide ? await effectiveGroups(this.prisma, tickets) : null;
     const lines = tickets.map((t) =>
       [
         t.id.slice(0, 8).toUpperCase(),
@@ -192,6 +195,7 @@ export class OrgToolsService {
         t.transferCount,
         t.isComplimentary ? 'yes' : '',
         t.seatLabel ?? '',
+        ...(groups ? [(groups.get(t.id) ?? []).map((g) => g.name).join('; ')] : []),
       ]
         .map(esc)
         .join(','),

@@ -122,10 +122,12 @@ run('Conference guide data', () => {
     const p = await prisma.eventPerformer.create({ data: { eventId: ev.eventId, name: 'Ada' } });
 
     const check = async () => {
-      for (const body of [await publicDetail(ev), await orgDetail(ev)]) {
+      const pubBody = await publicDetail(ev);
+      for (const body of [pubBody, await orgDetail(ev)]) {
         expect(Object.keys(body)).toEqual([...EVENT_KEYS.slice(0, EVENT_KEYS.indexOf('ticketTypes')), 'conferenceGuide', ...EVENT_KEYS.slice(EVENT_KEYS.indexOf('ticketTypes'))]);
         expect(body.conferenceGuide).toBe(false);
-        expect(Object.keys(body.sessions[0])).toEqual(SESSION_KEYS);
+        // the staff view always lists the link ids (so a line-up edit can warn); the public detail is today's keys
+        expect(Object.keys(body.sessions[0])).toEqual(body === pubBody ? SESSION_KEYS : [...SESSION_KEYS, 'groupIds', 'performerIds']);
         expect(JSON.stringify(body)).not.toContain('hidden');
       }
       const t = (await mine(H))[0];
@@ -160,8 +162,12 @@ run('Conference guide data', () => {
     const p1 = await prisma.eventPerformer.create({ data: { eventId: ev.eventId, name: 'P1', sortOrder: 0 } });
     const p2 = await prisma.eventPerformer.create({ data: { eventId: ev.eventId, name: 'P2', sortOrder: 1 } });
     await prisma.sessionPerformer.createMany({ data: [{ sessionId: s.id, performerId: p2.id, sortOrder: 0 }, { sessionId: s.id, performerId: p1.id, sortOrder: 1 }] });
-    await prisma.eventDayNote.create({ data: { eventId: ev.eventId, day: new Date('2026-12-11'), title: 'Day two', titleMy: 'နေ့ ၂', body: 'B2', bodyMy: 'B2 my' } });
-    await prisma.eventDayNote.create({ data: { eventId: ev.eventId, day: new Date('2026-12-10'), body: 'B1' } });
+    // two event days (Yangon), so both notes are in range
+    const evRow = await prisma.event.update({ where: { id: ev.eventId }, data: { endsAt: new Date(day.getTime() + 30 * 3600e3), startsAt: day } });
+    const d1 = new Date(evRow.startsAt.getTime() + 6.5 * 3600e3).toISOString().slice(0, 10);
+    const d2 = new Date(evRow.startsAt.getTime() + 6.5 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+    await prisma.eventDayNote.create({ data: { eventId: ev.eventId, day: new Date(d2), title: 'Day two', titleMy: 'နေ့ ၂', body: 'B2', bodyMy: 'B2 my' } });
+    await prisma.eventDayNote.create({ data: { eventId: ev.eventId, day: new Date(d1), body: 'B1' } });
     const open = await prisma.eventInfoCard.create({ data: { eventId: ev.eventId, kind: 'CARD', icon: 'info', title: 'Open card', titleMy: 'ဖွင့်', body: 'public text', bodyMy: 'ပြည်သူ', isPublic: true, sortOrder: 1 } });
     const wifi = await prisma.eventInfoCard.create({ data: { eventId: ev.eventId, kind: 'CARD', icon: 'wifi', title: 'Wi-Fi', body: 'code-HOLDER-ONLY', isPublic: false, sortOrder: 0 } });
     const emer = await prisma.eventInfoCard.create({ data: { eventId: ev.eventId, kind: 'EMERGENCY', icon: 'phone', title: 'Medic', phones: [{ label: 'Medic', labelMy: 'ဆရာဝန်', number: '+959111222333' }], isPublic: false, sortOrder: 2 } });
@@ -180,8 +186,8 @@ run('Conference guide data', () => {
       expect(body.sessions[0]).toMatchObject({ kind: 'Keynote', kindMy: 'ဟောပြောပွဲ', dressCode: 'Formal', dressCodeMy: 'ဖော်မယ်', note: 'Bring ID', noteMy: 'မှတ်ပုံတင်', groupIds: [gA.id, gB.id], performerIds: [p2.id, p1.id] });
       expect(body.sessions[0].doorsAt).toBe(new Date(day.getTime() - 1800e3).toISOString());
       expect(body.dayNotes).toEqual([
-        { day: '2026-12-10', title: null, titleMy: null, body: 'B1', bodyMy: null },
-        { day: '2026-12-11', title: 'Day two', titleMy: 'နေ့ ၂', body: 'B2', bodyMy: 'B2 my' },
+        { day: d1, title: null, titleMy: null, body: 'B1', bodyMy: null },
+        { day: d2, title: 'Day two', titleMy: 'နေ့ ၂', body: 'B2', bodyMy: 'B2 my' },
       ]);
       expect(Object.keys(body.dayNotes[0])).toEqual(['day', 'title', 'titleMy', 'body', 'bodyMy']);
       expect(Object.keys(body.infoCards[0])).toEqual(CARD_KEYS);

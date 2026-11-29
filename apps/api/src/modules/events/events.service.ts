@@ -75,6 +75,9 @@ const staffInclude = {
   infoCards: { orderBy: { sortOrder: 'asc' as const } },
 } satisfies Prisma.EventInclude;
 
+/** The Yangon calendar date (fixed +6:30) of an instant, as YYYY-MM-DD. */
+const yangonDay = (d: Date) => new Date(d.getTime() + 6.5 * 3600_000).toISOString().slice(0, 10);
+
 const pick = <T extends object, K extends keyof T>(o: T, keys: readonly K[]) =>
   Object.fromEntries(keys.map((k) => [k, o[k]])) as Pick<T, K>;
 const PRACTICAL = [
@@ -154,9 +157,10 @@ export class EventsService implements OnModuleDestroy {
       sessions:
         full?.sessions.map((x) => ({
           ...pick(x, ['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt'] as const),
-          ...(guide
+          ...(guide ? pick(x, ['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'doorsAt', 'note', 'noteMy'] as const) : {}),
+          // Staff always see the links (even with the switch off, so a line-up edit can warn before dropping a speaker); the public detail only with the switch on
+          ...(guide || staff
             ? {
-                ...pick(x, ['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'doorsAt', 'note', 'noteMy'] as const),
                 groupIds: [...x.groups].sort((a, b) => a.group.sortOrder - b.group.sortOrder || a.group.name.localeCompare(b.group.name)).map((g) => g.groupId),
                 performerIds: x.performers.map((p) => p.performerId),
               }
@@ -179,7 +183,7 @@ export class EventsService implements OnModuleDestroy {
                 return staff ? { ...toGroupDto(g), ticketTypeIds: links?.map((l) => l.ticketTypeId) ?? [] } : toGroupDto(g);
               }) ?? [],
             dayNotes:
-              full?.dayNotes.map((n) => ({ day: n.day.toISOString().slice(0, 10), title: n.title, titleMy: n.titleMy, body: n.body, bodyMy: n.bodyMy })) ?? [],
+              full?.dayNotes.filter((n) => staff || (n.day.toISOString().slice(0, 10) >= yangonDay(e.startsAt) && n.day.toISOString().slice(0, 10) <= yangonDay(e.endsAt))).map((n) => ({ day: n.day.toISOString().slice(0, 10), title: n.title, titleMy: n.titleMy, body: n.body, bodyMy: n.bodyMy })) ?? [],
             infoCards: full?.infoCards.map(toInfoCardDto) ?? [], // public cards only, unless staffInclude loaded them all
           }
         : {}),

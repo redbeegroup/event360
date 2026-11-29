@@ -334,7 +334,9 @@ run('Conference guide organizer editors', () => {
     const g = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'G' } });
     const [s1] = await addSessions(ev, 1);
     const r = await put(ev, 'sessions', { items: [{ ...sessionItems([s1])[0], kind: 'Keynote', note: 'secret note', doorsAt: s1.startsAt, groupIds: [g.id], performerIds: [p1.id] }] }).expect(200);
-    expect(Object.keys(r.body.sessions[0])).toEqual(['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt']);
+    // staff always see the link lists (empty here: nothing was saved while off); the extras stay out
+    expect(Object.keys(r.body.sessions[0])).toEqual(['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt', 'groupIds', 'performerIds']);
+    expect(r.body.sessions[0]).toMatchObject({ groupIds: [], performerIds: [] });
     const row = await prisma.eventSession.findUniqueOrThrow({ where: { id: s1.id }, include: { groups: true, performers: true } });
     expect(row).toMatchObject({ kind: null, note: null, doorsAt: null });
     expect(row.groups).toEqual([]);
@@ -575,6 +577,48 @@ run('Conference guide organizer editors', () => {
     await prisma.event.update({ where: { id: ev.eventId }, data: { conferenceGuide: false } });
     rows = (await http.get(`${ev.base}/attendees`).set(ev.org.F).expect(200)).body;
     expect(Object.keys(rows[0])).toEqual(todays);
+  });
+
+  it('switch off keeps the speaker and group links; the staff view still lists them, the public view does not', async () => {
+    const ev = await publishedEvent(V, 'OffLinks');
+    await on(ev);
+    const [p1] = await addPerformers(ev, ['P1']);
+    const [g] = (await put(ev, 'groups', { items: [{ name: 'G', ticketTypeIds: [] }] }).expect(200)).body.groups;
+    const [s1] = await addSessions(ev, 1);
+    await put(ev, 'sessions', { items: [{ ...sessionItems([s1])[0], groupIds: [g.id], performerIds: [p1.id] }] }).expect(200);
+    await put(ev, 'conference-guide', { enabled: false }).expect(200);
+    const staff = (await http.get(ev.base).set(ev.org.O).expect(200)).body;
+    expect(staff.sessions[0]).toMatchObject({ groupIds: [g.id], performerIds: [p1.id] });
+    const pub = await publicDetail(ev);
+    expect(Object.keys(pub.sessions[0])).toEqual(['id', 'title', 'titleMy', 'description', 'descriptionMy', 'location', 'startsAt', 'endsAt']);
+    expect(pub).not.toHaveProperty('groups');
+  });
+
+  it('attendee CSV: a groups column only with the switch on; the switch-off file is today\'s', async () => {
+    const ev = await publishedEvent(V, 'Csv');
+    const H = await consumer();
+    await register(H, ev);
+    const csv = async () => (await http.get(`${ev.base}/attendees.csv`).set(ev.org.O).expect(200)).text as string;
+    const off = await csv();
+    expect(off.split('\r\n')[0]).toBe('ticket,holder,phone,ticket_type,price_mmk,status,order,order_status,promo_code,discount,purchased_at_mmt,checked_in_at_mmt,gate,transfers,complimentary,seat'.replace(/^/, '\uFEFF'));
+    await on(ev);
+    await put(ev, 'groups', { items: [{ name: 'Alpha', ticketTypeIds: [ev.ttId] }, { name: 'Beta', ticketTypeIds: [ev.ttId] }] }).expect(200);
+    const lines = (await csv()).split('\r\n');
+    expect(lines[0].endsWith(',complimentary,seat,groups')).toBe(true);
+    expect(lines[1].endsWith(',"Alpha; Beta"')).toBe(true);
+    await put(ev, 'conference-guide', { enabled: false }).expect(200);
+    expect(await csv()).toBe(off);
+  });
+
+  it('day notes outside the event dates after the dates moved: the staff view keeps them, the public view leaves them out', async () => {
+    const startsAt = new Date('2027-05-10T03:30:00Z');
+    const ev = await publishedEvent(V, 'NotesMoved', { startsAt, endsAt: new Date(startsAt.getTime() + 3 * 3600e3) });
+    await on(ev);
+    await put(ev, 'day-notes', { items: [{ day: '2027-05-10', body: 'In' }] }).expect(200);
+    await prisma.eventDayNote.create({ data: { eventId: ev.eventId, day: new Date('2027-05-20T00:00:00Z'), body: 'Left behind' } });
+    const staff = (await http.get(ev.base).set(ev.org.O).expect(200)).body;
+    expect(staff.dayNotes.map((n: any) => n.day)).toEqual(['2027-05-10', '2027-05-20']);
+    expect((await publicDetail(ev)).dayNotes.map((n: any) => n.day)).toEqual(['2027-05-10']);
   });
 
   // ───────────── re-review ─────────────
