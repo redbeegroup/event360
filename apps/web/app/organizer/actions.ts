@@ -257,6 +257,11 @@ export async function saveGroupsAction(_: FormState, fd: FormData): Promise<Form
 export async function saveDayNotesAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
     const days = JSON.parse(String(fd.get('days') ?? '[]')) as string[];
+    const outside = JSON.parse(String(fd.get('outside') ?? '[]')) as string[];
+    if (outside.length && fd.get('removeOutside') !== 'on') return { error: 'outsideNotConfirmed' };
+    for (const day of days) {
+      if (!text(fd.get(`body_${day}`)) && (text(fd.get(`title_${day}`)) || text(fd.get(`titleMy_${day}`)) || text(fd.get(`bodyMy_${day}`)))) return { error: 'needsText' };
+    }
     const items = days.flatMap((day) => {
       const body = text(fd.get(`body_${day}`));
       if (!body) return [];

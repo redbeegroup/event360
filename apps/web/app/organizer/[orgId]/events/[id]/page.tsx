@@ -40,6 +40,14 @@ import { EventFields } from '../../../EventFields';
 
 export const dynamic = 'force-dynamic';
 
+/** Changes whenever the saved rows change, so an editor is rebuilt from the server's rows (with their ids) after a save. */
+const rowsKey = (v: unknown) => {
+  const str = JSON.stringify(v);
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
 interface CrewCode {
   id: string;
   label: string;
@@ -178,6 +186,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
     const last = yangon(e.endsAt);
     for (let d = yangon(e.startsAt); d <= last && eventDays.length < 60; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) eventDays.push(d);
   }
+  const outsideNotes = (e.dayNotes ?? []).filter((n) => !eventDays.includes(n.day));
   const dayLabel = (d: string) => new Intl.DateTimeFormat(tr.lang === 'my' ? 'my-MM' : 'en-GB', { timeZone: 'UTC', dateStyle: 'full' }).format(new Date(`${d}T00:00:00Z`));
   const iconLabels: Record<string, string> = {
     wifi: tr.cgIconWifi, arrival: tr.cgIconArrival, hotel: tr.cgIconHotel, dress: tr.cgIconDress, info: tr.cgIconInfo, food: tr.cgIconFood,
@@ -590,6 +599,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                   <input type="hidden" name="kind" value={sec.kind} />
                   {sec.kind === 'sessions' && guideOn && <input type="hidden" name="guide" value="1" />}
                   <ListEditor
+                    key={rowsKey(sec.initial)}
                     fields={[...sec.fields]}
                     initial={sec.initial.map((r) => ({ ...r }))}
                     labels={{ add: tr.add, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet }}
@@ -624,10 +634,11 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                       <ActionForm action={saveGroupsAction} submitLabel={tr.cgSaveGroups} okText={okText}>
                         {hidden}
                         <GroupsEditor
+                          key={rowsKey(e.groups)}
                           initial={e.groups ?? []}
                           ticketTypes={e.ticketTypes.map((tt) => ({ id: tt.id, name: pick(tr.lang, tt.name, tt.nameMy) }))}
                           labels={{
-                            name: tr.cgGroupName, nameMy: tr.cgGroupNameMy, color: tr.cgColor, ticketTypes: tr.cgGroupTickets, noTicketTypes: tr.cgNoTicketTypes,
+                            name: tr.cgGroupName, nameMy: tr.cgGroupNameMy, color: tr.cgColor, noColor: tr.cgNoColor, ticketTypes: tr.cgGroupTickets, noTicketTypes: tr.cgNoTicketTypes,
                             add: tr.cgAddGroup, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet, full: tr.cgGroupsFull,
                           }}
                         />
@@ -636,9 +647,19 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                     <h3>{tr.cgDays}</h3>
                     <div className="card">
                       <p className="muted">{tr.cgDaysHint}</p>
-                      <ActionForm action={saveDayNotesAction} submitLabel={tr.cgSaveDays} okText={okText}>
+                      <ActionForm action={saveDayNotesAction} submitLabel={tr.cgSaveDays} okText={okText} errorText={{ needsText: tr.cgDayNeedsText, outsideNotConfirmed: tr.cgDayOutsideConfirm }}>
                         {hidden}
                         <input type="hidden" name="days" value={JSON.stringify(eventDays)} />
+                        <input type="hidden" name="outside" value={JSON.stringify(outsideNotes.map((n) => n.day))} />
+                        {outsideNotes.length > 0 && (
+                          <div className="error">
+                            <p>{tr.cgDayOutside}</p>
+                            <ul className="fine-list">
+                              {outsideNotes.map((n) => <li key={n.day}><strong>{dayLabel(n.day)}</strong>{n.title ? ` · ${pick(tr.lang, n.title, n.titleMy)}` : ''}: {pick(tr.lang, n.body, n.bodyMy)}</li>)}
+                            </ul>
+                            <label className="check"><input type="checkbox" name="removeOutside" /> {tr.cgDayOutsideRemove}</label>
+                          </div>
+                        )}
                         {eventDays.map((d) => {
                           const n = (e.dayNotes ?? []).find((x) => x.day === d);
                           return (
@@ -661,6 +682,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                       <ActionForm action={saveInfoCardsAction} submitLabel={tr.cgSaveCards} okText={okText}>
                         {hidden}
                         <InfoCardsEditor
+                          key={rowsKey(e.infoCards)}
                           initial={e.infoCards ?? []}
                           lang={tr.lang}
                           labels={{
@@ -770,6 +792,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                   {guideOn && (
                     <td>
                       <TicketGroupsControl
+                        key={`${a.id}:${(a.groups ?? []).map((g) => g.id).join(',')}:${a.groupsOverridden ? 1 : 0}`}
                         orgId={orgId}
                         eventId={id}
                         ticketId={a.id}

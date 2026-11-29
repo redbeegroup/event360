@@ -15,6 +15,7 @@ export interface GroupsLabels {
   name: string;
   nameMy: string;
   color: string;
+  noColor: string;
   ticketTypes: string;
   noTicketTypes: string;
   add: string;
@@ -37,11 +38,11 @@ export function GroupsEditor({
   labels: GroupsLabels;
 }) {
   const [rows, setRows] = useState<GroupRow[]>(
-    initial.map((g, i) => ({
+    initial.map((g) => ({
       id: g.id,
       name: g.name,
       nameMy: g.nameMy ?? '',
-      color: g.color ?? DEFAULT_SEAT_COLORS[i % DEFAULT_SEAT_COLORS.length],
+      color: g.color ?? '',
       ticketTypeIds: g.ticketTypeIds ?? [],
     })),
   );
@@ -66,7 +67,8 @@ export function GroupsEditor({
             </div>
             <div className="field">
               <label>{labels.color}</label>
-              <input type="color" value={row.color} onChange={(e) => update(i, { color: e.target.value })} style={{ width: 64, padding: 2 }} />
+              <input type="color" value={row.color || '#cccccc'} onChange={(e) => update(i, { color: e.target.value })} style={{ width: 64, padding: 2 }} />
+              {!row.color && <span className="muted small">{labels.noColor}</span>}
             </div>
           </div>
           <div className="field">

@@ -53,7 +53,15 @@ export function ListEditor({
     const cur = (rows[i]?.[k] ?? '').split(',').filter(Boolean);
     update(i, k, (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]).join(','));
   };
-  const serialized = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('_'))));
+  // Ticks for a speaker or group that no longer exists are dropped when saving (the API would answer 400 for a foreign id)
+  const known = Object.fromEntries(fields.filter((f) => f.type === 'multi').map((f) => [f.name, new Set((f.options ?? []).map((o) => o.value))]));
+  const serialized = rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row)
+        .filter(([k]) => !k.startsWith('_'))
+        .map(([k, v]) => [k, known[k] ? v.split(',').filter((x) => known[k].has(x)).join(',') : v]),
+    ),
+  );
 
   return (
     <div>
