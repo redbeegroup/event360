@@ -151,9 +151,30 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
     super.dispose();
   }
 
-  void _refresh() {
+  /// When the ticket list was last asked for (by the app or by this guide); the timer and the resume handler leave it alone for a minute.
+  late DateTime _ticketsAt = ref.read(nowProvider)();
+  static const _ticketsEvery = Duration(seconds: 60);
+
+  /// Refetches the event, announcements and cards, and (online only) the ticket list, so a change to the holder's groups or ticket
+  /// status shows without a restart. [force] (a pull) ignores the one-minute spacing. The list reloads in place: the current tickets
+  /// stay on screen until the new ones arrive, and a failed reload keeps them.
+  void _refresh({bool force = false}) {
+    final offline = ref.read(guideProvider(widget.eventId)).value?.offline == true; // on the saved copy: nothing to ask
     ref.invalidate(guideProvider(widget.eventId));
     ref.invalidate(guideStreamsProvider(widget.eventId));
+    if (!offline) _refreshTickets(force: force);
+  }
+
+  Future<void> _refreshTickets({required bool force}) async {
+    final now = ref.read(nowProvider)();
+    if (!force && now.difference(_ticketsAt).abs() < _ticketsEvery) return;
+    final tickets = ref.read(myTicketsProvider);
+    if (tickets.isLoading || ref.read(myTicketsProvider.notifier).updating) return; // already on its way
+    _ticketsAt = now;
+    ref.invalidate(myTicketsProvider);
+    try {
+      await ref.read(myTicketsProvider.future);
+    } catch (_) {} // a failed reload keeps what is shown
   }
 
   void _leave(String to) {
@@ -227,7 +248,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
     return scaffold(
       RefreshIndicator(
         onRefresh: () async {
-          _refresh();
+          _refresh(force: true);
           await ref.read(guideProvider(id).future).catchError((_) => data);
         },
         child: ListView(
