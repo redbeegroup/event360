@@ -273,6 +273,34 @@ void main() {
       expect(one('shuttle', 'card', cards: holder), isNull);
     });
 
+    test('the excerpt follows the app language when that text exists, else the other language', () {
+      // Found through the English body; shown in Myanmar.
+      final my = one('registration', 'dayNote', lang: 'my')!;
+      expect(my.title, 'ပွင့်လင်းနေ့');
+      expect(my.snippet, 'မှတ်ပုံတင်');
+      expect(one('registration', 'dayNote')!.snippet, 'Registration from 8');
+      // No Myanmar text for the card body: the English one is shown.
+      final c = one('departs', 'card', lang: 'my')!;
+      expect(c.snippet, 'Departs hourly');
+      // The holder card has a Myanmar body: found through the English one, shown in Myanmar.
+      expect(one('hunter2', 'card', lang: 'my', cards: holder)!.snippet, 'စကားဝှက်');
+      expect(one('hunter2', 'card', cards: holder)!.snippet, 'Password hunter2');
+      // A long English body found in a Myanmar app shows the start of the Myanmar one.
+      final long = EventSummary.fromJson({
+        ...{
+          'id': 'e', 'slug': 's', 'status': 'PUBLISHED', 'title': 'T', 'format': 'IN_PERSON', 'isFree': true, 'minPriceMmk': 0,
+          'startsAt': '2027-01-15T03:00:00Z', 'endsAt': '2027-01-15T10:00:00Z',
+          'category': {'nameEn': 'Business'}, 'organization': {'name': 'Org', 'kycStatus': 'APPROVED'}, 'ticketTypes': [], 'soldOut': false,
+        },
+        'conferenceGuide': true,
+        'dayNotes': [
+          {'day': '2027-01-15', 'title': null, 'body': 'Join the closing gala in the main hall', 'bodyMy': 'ညစာစားပွဲသို့ လာရောက်ပါ'}
+        ],
+      });
+      final h = searchEvent(long, 'gala', lang: 'my').single;
+      expect(h.snippet, 'ညစာစားပွဲသို့ လာရောက်ပါ');
+    });
+
     test('cards: [] finds no card, not even the public ones on the event', () {
       expect(one('shuttle', 'card', cards: const []), isNull);
       expect(one('hunter2', 'card', cards: const []), isNull);

@@ -567,6 +567,23 @@ void main() {
       await h.finish();
     });
 
+    testWidgets('in Myanmar the excerpt of a day introduction and of a card follows the app language', (tester) async {
+      final notes = [
+        {'day': '2026-12-12', 'title': 'Closing', 'titleMy': 'ပိတ်ပွဲနေ့', 'body': 'Join the closing gala in the main hall', 'bodyMy': 'ညစာစားပွဲသို့ လာရောက်ပါ'},
+      ];
+      final wifi = card('wifi', 'Wi-Fi', titleMy: 'ဝိုင်ဖိုင်', body: 'Network CONF, code ZEBRA42', bodyMy: 'ကွန်ရက် CONF၊ ကုဒ် ZEBRA42x');
+      final h = await pumpGuide(tester, lang: 'my', now: confNow, setup: infoSetup(extra: {'dayNotes': notes}, holder: [wifi]), route: '/event/conf/guide');
+      await openSearch(tester, 'gala');
+      final hit = find.byKey(const Key('searchHit-dayNote-0'));
+      expect(_in('searchHit-dayNote-0', find.text('ပိတ်ပွဲနေ့')), findsOneWidget);
+      expect(_in('searchHit-dayNote-0', find.text('ညစာစားပွဲသို့ လာရောက်ပါ')), findsOneWidget);
+      expect(find.descendant(of: hit, matching: find.textContaining('closing gala')), findsNothing, reason: 'no English excerpt under a Myanmar title');
+      await tester.enterText(find.byKey(const Key('eventSearchField')), 'code zebra42');
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('searchHit-card-0')), matching: find.textContaining('ကွန်ရက်')), findsOneWidget);
+      await h.finish();
+    });
+
     testWidgets('a group hit opens the group with its sessions', (tester) async {
       final h = await pumpGuide(tester, now: confNow, setup: infoSetup(), route: '/event/conf/guide');
       await openSearch(tester, 'delegates');

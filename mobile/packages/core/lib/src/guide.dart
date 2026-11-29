@@ -87,6 +87,19 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
     return null;
   }
 
+  // For day introductions, groups and cards: the first (en, my) pair that matches in either language, shown in the app language when
+  // that text exists (the other language only when it does not). Centred on the match when the shown text has it, else its start.
+  String? matchPairs(Iterable<(String?, String?)> pairs) {
+    for (final (en, my) in pairs) {
+      final found = [en, my].whereType<String>().any((t) => t.toLowerCase().contains(q));
+      if (!found) continue;
+      final shown = pickLang(lang, en, my);
+      if (shown.isEmpty) continue;
+      return shown.toLowerCase().contains(q) ? _snippet(shown, q) : _head(shown);
+    }
+    return null;
+  }
+
   final hits = <GuideHit>[];
   for (var i = 0; i < event.schedule.length; i++) {
     final s = event.schedule[i];
@@ -119,21 +132,27 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
   }
   for (var i = 0; i < event.dayNotes.length; i++) {
     final n = event.dayNotes[i];
-    final m = match([n.title, n.titleMy, n.body, n.bodyMy]);
+    final m = matchPairs([(n.title, n.titleMy), (n.body, n.bodyMy)]);
     if (m != null) hits.add(GuideHit(group: 'dayNote', index: i, title: pickLang(lang, n.title ?? n.day, n.titleMy), snippet: m));
   }
   for (var i = 0; i < event.groups.length; i++) {
     final g = event.groups[i];
-    final m = match([g.name, g.nameMy]);
+    final m = matchPairs([(g.name, g.nameMy)]);
     if (m != null) hits.add(GuideHit(group: 'group', index: i, title: pickLang(lang, g.name, g.nameMy), snippet: m));
   }
   final searched = cards ?? event.infoCards;
   for (var i = 0; i < searched.length; i++) {
     final c = searched[i];
-    final m = match([c.title, c.titleMy, c.body, c.bodyMy, for (final p in c.phones) ...[p.label, p.labelMy, p.number]]);
+    final m = matchPairs([(c.title, c.titleMy), (c.body, c.bodyMy), for (final p in c.phones) ...[(p.label, p.labelMy), (p.number, null)]]);
     if (m != null) hits.add(GuideHit(group: 'card', index: i, title: pickLang(lang, c.title, c.titleMy), snippet: m));
   }
   return hits;
+}
+
+/// The start of a text, for a hit whose match is in the other language.
+String _head(String text) {
+  const n = 80;
+  return text.length <= n ? text : '${text.substring(0, n).trim()}…';
 }
 
 String _snippet(String text, String q) {
