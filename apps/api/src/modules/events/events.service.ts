@@ -599,7 +599,9 @@ export class EventsService implements OnModuleDestroy {
       const changed = items.some((x) => {
         const ex = x.id && keep.has(x.id) ? byId.get(x.id)! : null;
         if (!ex) return true; // added
-        if (['title', 'titleMy', 'description', 'descriptionMy', 'location'].some((f) => (x as any)[f] !== undefined && !same((x as any)[f], (ex as any)[f]))) return true;
+        // "" and null are the same (nothing entered)
+        const blank = (v: unknown) => (v === '' ? null : v);
+        if (['title', 'titleMy', 'description', 'descriptionMy', 'location'].some((f) => (x as any)[f] !== undefined && !same(blank((x as any)[f]), blank((ex as any)[f])))) return true;
         if (!same(new Date(x.startsAt), ex.startsAt) || !same(new Date(x.endsAt), ex.endsAt)) return true;
         const cur = ex.performers.map((p) => p.performerId);
         return x.performerIds !== undefined && [...new Set(x.performerIds)].join() !== cur.join();
@@ -611,7 +613,8 @@ export class EventsService implements OnModuleDestroy {
     const writes = items.map(({ id: sid, groupIds, performerIds, kind, kindMy, dressCode, dressCodeMy, doorsAt, note, noteMy, ...x }) => {
       const data: Prisma.EventSessionUncheckedUpdateInput = { ...x, startsAt: new Date(x.startsAt), endsAt: new Date(x.endsAt) };
       if (guide) {
-        Object.assign(data, { kind, kindMy, dressCode, dressCodeMy, note, noteMy });
+        const nz = (v: string | null | undefined) => (v === '' ? null : v); // "" stores as nothing; undefined keeps
+        Object.assign(data, { kind: nz(kind), kindMy: nz(kindMy), dressCode: nz(dressCode), dressCodeMy: nz(dressCodeMy), note: nz(note), noteMy: nz(noteMy) });
         if (doorsAt !== undefined) data.doorsAt = doorsAt ? new Date(doorsAt) : null;
       }
       const kept = !!sid && keep.has(sid);

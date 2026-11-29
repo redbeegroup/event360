@@ -692,6 +692,37 @@ run('Conference guide organizer editors', () => {
       }
     });
 
+    it('empty strings are nothing entered: "" against a stored null does not re-review, and empty extras are not content', async () => {
+      const ev = await guideEvent('ReBlank');
+      const s = await seed(ev);
+      const [s1, s2] = s.sessions;
+      const send = async (path: string, items: object[]) => {
+        await setStatus(ev, 'PUBLISHED');
+        const r = await put(ev, path, { items }).expect(200);
+        return [r.body.reReviewRequired, await status(ev)];
+      };
+      expect(await send('sessions', [sess(s1, { titleMy: '', description: '', descriptionMy: '', location: '', kind: '', kindMy: '', dressCode: '', dressCodeMy: '', note: '', noteMy: '' }), sess(s2)])).toEqual([false, 'PUBLISHED']);
+      expect(await prisma.eventSession.findUniqueOrThrow({ where: { id: s1.id } })).toMatchObject({ kind: null, note: null, dressCode: null });
+      expect(await send('groups', [{ id: s.g.id, name: 'G', nameMy: 'ဂ', color: '#112233', ticketTypeIds: [] }, { id: s.g2.id, name: 'G2', nameMy: '', ticketTypeIds: [] }])).toEqual([false, 'PUBLISHED']);
+      expect(await send('info-cards', [card(s.pub1, { titleMy: '', bodyMy: '' }), card(s.hold), card(s.pub2, { bodyMy: '' })])).toEqual([false, 'PUBLISHED']);
+      expect(await prisma.eventInfoCard.findUniqueOrThrow({ where: { id: s.pub1.id } })).toMatchObject({ titleMy: null, bodyMy: null });
+      // switching on with only empty-string extras is not public content
+      const ev2 = await publishedEvent(U, 'BlankSwitch');
+      await prisma.eventSession.create({ data: { eventId: ev2.eventId, title: 'S', startsAt: ev2.startsAt, endsAt: new Date(ev2.startsAt.getTime() + 3600e3), kind: '', kindMy: '', dressCode: '', dressCodeMy: '', note: '', noteMy: '' } });
+      const r = await put(ev2, 'conference-guide', { enabled: true }).expect(200);
+      expect([r.body.reReviewRequired, await status(ev2)]).toEqual([false, 'PUBLISHED']);
+    });
+
+    it('an equal time written with an offset (+06:30) is no change', async () => {
+      const ev = await guideEvent('ReOffset');
+      const s = await seed(ev);
+      const [s1, s2] = s.sessions;
+      const yangon = (iso: string) => new Date(new Date(iso).getTime() + 6.5 * 3600e3).toISOString().replace('Z', '+06:30');
+      await setStatus(ev, 'PUBLISHED');
+      const r = await put(ev, 'sessions', { items: [sess(s1, { startsAt: yangon(s1.startsAt), endsAt: yangon(s1.endsAt) }), sess(s2)] }).expect(200);
+      expect([r.body.reReviewRequired, await status(ev)]).toEqual([false, 'PUBLISHED']);
+    });
+
     it('sessions with the switch off keep today\'s rule: any save re-reviews', async () => {
       const ev = await publishedEvent(U, 'ReSessionsOff');
       const [s1] = await addSessions(ev, 1);
@@ -827,6 +858,26 @@ run('Conference guide organizer editors', () => {
       ]) expect(r.body.reReviewRequired).toBe(false);
       expect(await status(ev)).toBe('PUBLISHED');
     });
+  });
+
+  it('another organization\'s event and ticket are 404 on the new routes', async () => {
+    const mine_ = await publishedEvent(U, 'XOrgMine');
+    const theirs = await publishedEvent(V, 'XOrgTheirs');
+    await on(mine_);
+    await on(theirs);
+    const H = await consumer();
+    await register(H, theirs);
+    const theirTicket = (await mine(H))[0];
+    const via = (ev: Ev, path: string) => `/v1/organizations/${U.id}/events/${ev.eventId}/${path}`; // U's token, V's event
+    for (const [path, body] of [['conference-guide', { enabled: false }], ['groups', { items: [] }], ['day-notes', { items: [] }], ['info-cards', { items: [] }], ['sessions', { items: [] }], ['performers', { items: [] }]] as const) {
+      await http.put(via(theirs, path)).set(U.O).send(body).expect(404);
+    }
+    await http.put(via(theirs, `tickets/${theirTicket.id}/groups`)).set(U.O).send({ groupIds: [] }).expect(404);
+    await http.delete(via(theirs, `tickets/${theirTicket.id}/groups`)).set(U.O).expect(404);
+    // U's own event with V's ticket id
+    await http.put(via(mine_, `tickets/${theirTicket.id}/groups`)).set(U.O).send({ groupIds: [] }).expect(404);
+    await http.delete(via(mine_, `tickets/${theirTicket.id}/groups`)).set(U.O).expect(404);
+    expect((await prisma.ticket.findUniqueOrThrow({ where: { id: theirTicket.id } })).groupsOverridden).toBe(false);
   });
 
   it('guide edits send no SMS, inbox or push notifications', async () => {

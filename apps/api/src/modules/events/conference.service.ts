@@ -8,6 +8,7 @@ import { EventsService } from './events.service';
 
 const YANGON_OFFSET_MS = 6.5 * 3600e3; // fixed +6:30
 const yangonDay = (d: Date) => new Date(d.getTime() + YANGON_OFFSET_MS).toISOString().slice(0, 10);
+const nz = (v: string | null | undefined) => (v === undefined || v === '' ? null : v); // "" is nothing entered
 const dupe = (ids: (string | undefined)[]) => {
   const given = ids.filter((x): x is string => !!x);
   return new Set(given).size !== given.length;
@@ -46,7 +47,10 @@ export class ConferenceGuideService {
           this.prisma.eventDayNote.count({ where: inEvent }),
           this.prisma.eventInfoCard.count({ where: { ...inEvent, isPublic: true } }),
           this.prisma.eventSession.count({
-            where: { ...inEvent, OR: ['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'doorsAt', 'note', 'noteMy'].map((f) => ({ [f]: { not: null } })) },
+            where: {
+              ...inEvent,
+              OR: [{ doorsAt: { not: null } }, ...['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'note', 'noteMy'].map((f) => ({ AND: [{ [f]: { not: null } }, { [f]: { not: '' } }] }))],
+            },
           }),
           this.prisma.sessionGroup.count({ where: { session: inEvent } }),
           this.prisma.sessionPerformer.count({ where: { session: inEvent } }),
@@ -74,14 +78,14 @@ export class ConferenceGuideService {
       existing.some((g) => !keep.has(g.id)) ||
       items.some((x) => {
         const g = x.id ? byId.get(x.id) : null;
-        return !g || g.name !== x.name || g.nameMy !== (x.nameMy ?? null) || g.color !== (x.color ?? null);
+        return !g || g.name !== x.name || nz(g.nameMy) !== nz(x.nameMy) || nz(g.color) !== nz(x.color);
       });
 
     const rows = items.map((x, sortOrder) => ({ ...x, rowId: x.id ?? randomUUID(), sortOrder }));
     await this.prisma.$transaction([
       this.prisma.eventGroup.deleteMany({ where: { eventId: id, id: { notIn: [...keep] } } }),
       ...rows.map((r) => {
-        const data = { name: r.name, nameMy: r.nameMy ?? null, color: r.color ?? null, sortOrder: r.sortOrder };
+        const data = { name: r.name, nameMy: nz(r.nameMy), color: nz(r.color), sortOrder: r.sortOrder };
         return r.id ? this.prisma.eventGroup.update({ where: { id: r.id }, data }) : this.prisma.eventGroup.create({ data: { ...data, id: r.rowId, eventId: id } });
       }),
       this.prisma.ticketTypeGroup.deleteMany({ where: { groupId: { in: rows.map((r) => r.rowId) } } }),
@@ -104,7 +108,7 @@ export class ConferenceGuideService {
     await this.prisma.$transaction([
       this.prisma.eventDayNote.deleteMany({ where: { eventId: id } }),
       this.prisma.eventDayNote.createMany({
-        data: items.map((x) => ({ eventId: id, day: new Date(`${x.day}T00:00:00Z`), title: x.title ?? null, titleMy: x.titleMy ?? null, body: x.body, bodyMy: x.bodyMy ?? null })),
+        data: items.map((x) => ({ eventId: id, day: new Date(`${x.day}T00:00:00Z`), title: nz(x.title), titleMy: nz(x.titleMy), body: x.body, bodyMy: nz(x.bodyMy) })),
       }),
     ]);
     return this.events.afterListEdit(id, false); // day introductions never send an event back to review
@@ -125,11 +129,11 @@ export class ConferenceGuideService {
     // What the public sees: the public cards, in order. Any difference there sends the event back to review.
     const sig = (c: { id: string; kind: string; icon: string; title: string; titleMy: string | null; body: string | null; bodyMy: string | null; phones: { label: string; labelMy: string; number: string }[] }) =>
       JSON.stringify([c.id, c.kind, c.icon, c.title, c.titleMy, c.body, c.bodyMy, c.phones]);
-    const before = existing.filter((c) => c.isPublic).map((c) => sig(toInfoCardDto(c)));
+    const before = existing.filter((c) => c.isPublic).map((c) => sig({ ...toInfoCardDto(c), titleMy: nz(c.titleMy), body: nz(c.body), bodyMy: nz(c.bodyMy) }));
     const phonesOf = (x: InfoCardItemDto) => x.phones.map((p) => ({ label: p.label, labelMy: p.labelMy ?? '', number: p.number }));
     const after = items
       .filter((x) => x.isPublic)
-      .map((x) => sig({ id: x.id ?? 'new', kind: x.kind, icon: x.icon, title: x.title, titleMy: x.titleMy ?? null, body: x.body ?? null, bodyMy: x.bodyMy ?? null, phones: phonesOf(x) }));
+      .map((x) => sig({ id: x.id ?? 'new', kind: x.kind, icon: x.icon, title: x.title, titleMy: nz(x.titleMy), body: nz(x.body), bodyMy: nz(x.bodyMy), phones: phonesOf(x) }));
     const changed = before.length !== after.length || before.some((s, i) => s !== after[i]);
 
     const keep = items.map((x) => x.id).filter((x): x is string => !!x);
@@ -140,9 +144,9 @@ export class ConferenceGuideService {
           kind: x.kind,
           icon: x.icon,
           title: x.title,
-          titleMy: x.titleMy ?? null,
-          body: x.body ?? null,
-          bodyMy: x.bodyMy ?? null,
+          titleMy: nz(x.titleMy),
+          body: nz(x.body),
+          bodyMy: nz(x.bodyMy),
           phones: phonesOf(x) as Prisma.InputJsonValue,
           isPublic: x.isPublic,
           sortOrder,
