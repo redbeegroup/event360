@@ -1,6 +1,6 @@
 # Conference guide — design (round 2 of 3)
 
-Date: 2026-11-29. Status: awaiting approval.
+Date: 2026-11-29. Status: approved.
 
 Round 1 (event guide, offline, search) is live. Round 3 (who's attending, companies, needs and leads) is designed
 later. Nothing here should make round 3 harder.
@@ -46,6 +46,10 @@ that need it.
 
 - Round 2 scope: groups/tracks per ticket holder, a richer info section, fuller session pages; opt-in per event.
 - Groups come from the ticket type (option 1), and the organizer can move individual people.
+- Re-review on conference-guide events: for an unverified organizer, changes to a session's what-to-wear, doors
+  time, note, type label and groups, and to day introductions, never send a published event back to review.
+  Changing a session's title, times, description, location or speakers, or adding or removing a session, still
+  does, as today.
 
 Calls made by the designer, for the owner to correct:
 - A ticket (and so a person) can be in several groups, so "Day 1 stream" and "Day 2 route" both work.
@@ -115,8 +119,8 @@ access control, so nothing is exposed).
 - Re-review (unverified organizer, published event): triggered only when public content actually changes — for the
   info cards that means a public card added, edited, removed or reordered, or a card switched between public and
   holder-only; for groups, a name or colour change. Ticket-type links, individual moves and holder-only cards
-  never change the event's status. The existing sessions and line-up editors keep their current rule (see the open
-  question in "Decisions").
+  never change the event's status. The sessions editor follows the owner's decision above (it compares what changed); the line-up
+  editor keeps its current rule.
 - Saves: in the sessions editor a missing `groupIds`/`performerIds` means keep, an empty list means clear, an id
   that is not on this event is a 400. The line-up editor gains item ids; removing a speaker removes their session
   links (the portal warns first).
