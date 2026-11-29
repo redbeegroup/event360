@@ -92,9 +92,14 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
     final lang = ref.watch(langProvider);
     final theme = Theme.of(context);
     final tickets = ref.watch(myTicketsProvider);
-    final MyTicket? ticket = tickets.value
-        ?.where((x) => x.id == widget.ticketId)
-        .firstOrNull;
+    final notifier = ref.read(myTicketsProvider.notifier);
+    // Only a list known to be the signed-in user's (the saved copy shown early included): a list being reloaded for another
+    // session, or dropped by a 401, still holds its old value and must not open.
+    final MyTicket? ticket = notifier.owner == null
+        ? null
+        : tickets.value?.where((x) => x.id == widget.ticketId).firstOrNull;
+    // A ticket missing from the saved copy may be in the live list: wait for it.
+    final waiting = tickets.isLoading || notifier.updating;
     const onNavy = Colors.white;
 
     // Outline pill for the navy page: white text and a 60% white border (the mockup's secondary buttons)
@@ -498,7 +503,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
               bar(),
               Expanded(
                 child: ticket == null
-                    ? (tickets.isLoading
+                    ? (waiting
                           ? const Center(
                               child: CircularProgressIndicator(
                                 color: Colors.white,

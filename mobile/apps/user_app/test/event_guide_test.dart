@@ -50,6 +50,12 @@ class GuideApi extends Event360Api {
   /// `me()` fails with this (a 401, or a network error for the offline start).
   ApiException? meError;
 
+  /// `me()` waits for this when set.
+  Completer<void>? meGate;
+
+  /// `myTickets()` fails with this when set (a 5xx, a 401, a timeout, or any other error).
+  Object? ticketsError;
+
   /// The user id the verify response carries (null: none).
   String? verifyUserId;
   Completer<void>? removeDeviceGate;
@@ -99,12 +105,14 @@ class GuideApi extends Event360Api {
     if (queued != null) await queued.future;
     if (ticketGate != null) await ticketGate!.future;
     if (offline) throw _net;
+    if (ticketsError != null) throw ticketsError!;
     return tickets.map(MyTicket.fromApi).toList();
   }
 
   @override
   Future<Me> me() async {
     if (meDelay > Duration.zero) await Future<void>.delayed(meDelay);
+    if (meGate != null) await meGate!.future;
     if (meError != null) throw meError!;
     return Me(id: meId, phone: '+959790000001');
   }
@@ -275,6 +283,7 @@ Future<Harness> pumpGuide(
   void Function(GuideApi)? setup,
   String? route,
   List<Override> Function(SharedPreferences prefs, DateTime Function() now)? extraOverrides,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = const Size(412 * 3, 915 * 3);
   tester.view.devicePixelRatio = 3;
@@ -300,6 +309,12 @@ Future<Harness> pumpGuide(
     ],
     child: const UserApp(),
   ));
+  if (!settle) {
+    // Requests held by a gate keep spinners going: only let the first frames through.
+    await tester.pump();
+    await tester.pump();
+    return h;
+  }
   await tester.pumpAndSettle();
   if (route != null) await h.go(route);
   return h;

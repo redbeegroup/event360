@@ -251,5 +251,6 @@
   "guideStreamNotStarted": "တိုက်ရိုက်ထုတ်လွှင့်မှု မစတင်သေးပါ",
   "searchThisEvent": "ဤပွဲတွင် ရှာဖွေရန်",
   "searchEventHint": "အစီအစဉ်၊ တင်ဆက်သူ၊ မေးခွန်းများ",
-  "searchNoResults": "“{query}” အတွက် ရလဒ် မတွေ့ပါ"
+  "searchNoResults": "“{query}” အတွက် ရလဒ် မတွေ့ပါ",
+  "ticketsUpdating": "အသစ်ရယူနေသည်…"
 }

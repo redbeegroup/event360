@@ -265,23 +265,62 @@ class MyTicketsNotifier extends AsyncNotifier<List<MyTicket>> {
   /// Whether the last list came from the offline cache.
   bool fromCache = false;
 
+  /// True while the list on screen is the saved copy shown before the live answer (the Tickets tab shows "Updating…"). Like
+  /// [fromCache] and [owner] it only ever changes together with the provider's state, so watching [myTicketsProvider] and then
+  /// reading it is reactive: set before the early list is emitted, cleared before the fresh list, the fallback, an error, or a
+  /// dropped list (sign-out, another account) is.
+  bool updating = false;
+
   /// The id of the signed-in user the current list belongs to (null when signed out or not loaded yet). A list is never shown to
-  /// another session: when the session user changes the value is dropped before the reload starts.
+  /// another session: when the session user changes the value is dropped before the reload starts. While [updating] it is the
+  /// user the early copy was proven to belong to without the network (see [_showSaved]).
   String? owner;
+
+  /// Shows the saved copy at once, before the session check and the ticket request answer, when it provably belongs to whoever is
+  /// signed in: a token is stored, the user id is known without the network (the token's `sub`, else the id stored at the last
+  /// sign-in), and the copy is tagged with exactly that id. Anything less (no token, an unknown id, an untagged copy, one whose
+  /// owner was not known, or someone else's) shows nothing early; the slower fallback below still applies. [self] is this build's
+  /// ref: a build that has been replaced in the meantime emits nothing.
+  Future<void> _showSaved(Ref self) async {
+    final String? token;
+    try {
+      token = await ref.read(apiProvider).tokens.accessToken();
+    } catch (_) {
+      return;
+    }
+    if (token == null || !self.mounted || owner != null) return;
+    final prefs = ref.read(prefsProvider);
+    final id = userIdFromToken(token) ?? prefs.getString(SessionNotifier.userIdKey) ?? '';
+    if (id.isEmpty || ownerOf(prefs.getString(cacheKey)) != id) return;
+    final saved = _cached(id);
+    if (saved == null || saved.isEmpty) return; // nothing worth showing: the spinner stays until the answer
+    owner = id;
+    fromCache = false;
+    updating = true;
+    state = AsyncData(saved);
+  }
 
   @override
   Future<List<MyTicket>> build() async {
+    final self = ref;
     void drop() {
       owner = null;
       fromCache = false;
+      updating = false;
       state = const AsyncLoading<List<MyTicket>>();
     }
 
     final session = ref.read(sessionProvider);
     if (owner != null && (session.isLoading || owner != session.value?.id)) drop();
-    final me = await ref.watch(sessionProvider.future);
+    final pendingMe = ref.watch(sessionProvider.future);
+    // Nothing for a known user on screen (a first load, or the list was just dropped): the saved copy, if it is provably theirs.
+    if (owner == null) await _showSaved(self);
+    final me = await pendingMe;
+    if (!self.mounted) return const []; // replaced by a newer build: its result is ignored
     if (me == null) {
       owner = null;
+      fromCache = false;
+      updating = false;
       return const [];
     }
     if (owner != null && owner != me.id) drop(); // a different user signed in: their list starts empty, not as the previous one's
@@ -289,35 +328,54 @@ class MyTicketsNotifier extends AsyncNotifier<List<MyTicket>> {
     // Still the session of the user that started this fetch (nobody signed out or switched while it was running).
     bool current() {
       try {
-        return ref.mounted && ref.read(sessionProvider).value?.id == me.id;
+        return self.mounted && ref.read(sessionProvider).value?.id == me.id;
       } catch (_) {
         return false;
       }
     }
 
+    final List<MyTicket> fresh;
     try {
-      final fresh = await ref.read(apiProvider).myTickets();
-      // A fetch that was already in flight when the session ended must not write the signed-out (or the next user's) cache.
-      if (current()) {
-        final list = fresh.map((t) => t.toJson()).toList();
+      fresh = await ref.read(apiProvider).myTickets();
+    } catch (e) {
+      // Signed out on the server: nothing saved is shown (the Tickets tab shows its error and retry).
+      if (e is ApiException && e.isUnauthorized) {
+        if (self.mounted) {
+          owner = null;
+          fromCache = false;
+          updating = false;
+        }
+        rethrow;
+      }
+      // A failure that comes back after the account changed must not relabel the list of whoever is signed in now.
+      if (!current()) rethrow;
+      // No connection, a timeout, a server error or an unreadable answer: the saved copy, labelled. With nothing saved, only a
+      // network failure shows the empty list (as before); anything else is an error with a retry.
+      final cached = !(e is ApiException && e.isNetwork) && prefs.getString(cacheKey) == null ? null : _cached(me.id);
+      if (cached == null) {
+        // Nothing saved, someone else's copy, or an unreadable one: the Tickets tab shows its error and retry.
+        updating = false;
+        rethrow;
+      }
+      fromCache = true;
+      updating = false;
+      owner = me.id;
+      return cached;
+    }
+    // A fetch that was already in flight when the session ended must not write the signed-out (or the next user's) cache.
+    if (current()) {
+      final list = fresh.map((t) => t.toJson()).toList();
+      try {
         // Never tagged with an empty owner: when whose tickets these are is not known, the older plain list stays.
         await prefs.setString(cacheKey, jsonEncode(me.id.isEmpty ? list : {'owner': me.id, 'tickets': list}));
-        owner = me.id;
-      }
-      fromCache = false;
-      return fresh;
-    } on ApiException catch (e) {
-      if (e.isNetwork) {
-        // A failure that comes back after the account changed must not relabel the list of whoever is signed in now.
-        if (!current()) rethrow;
-        final cached = _cached(me.id);
-        if (cached == null) rethrow; // someone else's copy (or unreadable): the Tickets tab shows its error and retry
-        fromCache = true;
-        owner = me.id;
-        return cached;
-      }
-      rethrow;
+      } catch (_) {} // a full or failing disk must not hide the fresh list
+      if (self.mounted) owner = me.id;
     }
+    if (self.mounted) {
+      fromCache = false;
+      updating = false;
+    }
+    return fresh;
   }
 
   Future<void> refresh() async => ref.invalidateSelf();

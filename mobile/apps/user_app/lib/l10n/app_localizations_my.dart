@@ -864,4 +864,7 @@ class L10nMy extends L10n {
   String searchNoResults(String query) {
     return '“$query” အတွက် ရလဒ် မတွေ့ပါ';
   }
+
+  @override
+  String get ticketsUpdating => 'အသစ်ရယူနေသည်…';
 }

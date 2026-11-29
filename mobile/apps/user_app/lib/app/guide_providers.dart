@@ -111,20 +111,31 @@ bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.st
 
 /// [ticketsOwner] is the user id the ticket list belongs to ([MyTicketsNotifier.owner]): a list that is not the current session's (or
 /// is still being reloaded for a new session) is never trusted. A refresh for the same user, and the offline copy of their list, are.
+/// [ticketsEarly] ([MyTicketsNotifier.updating]) marks the saved copy shown before the live answer: its owner was proven without the
+/// network (the stored token), so it opens the guide even while the session check is still pending. It never sends anyone away: a
+/// ticket missing from it may be in the live list, so that waits for the answer.
 ({GuideAccess access, List<MyTicket> tickets}) guideAccessOf({
   required AsyncValue<Me?> session,
   required AsyncValue<List<MyTicket>> tickets,
   required String idOrSlug,
   required String? ticketsOwner,
+  bool ticketsEarly = false,
 }) {
-  if (session.isLoading) return (access: GuideAccess.loading, tickets: const []);
-  if (session.hasValue && session.value == null) return (access: GuideAccess.signedOut, tickets: const []);
-  if (session.hasError && !session.hasValue) return (access: GuideAccess.error, tickets: const []);
-  if (tickets.hasError && !tickets.hasValue) return (access: GuideAccess.error, tickets: const []);
-  if (!tickets.hasValue) return (access: GuideAccess.loading, tickets: const []);
-  if (ticketsOwner == null || ticketsOwner != session.value?.id) return (access: GuideAccess.loading, tickets: const []);
+  const loading = (access: GuideAccess.loading, tickets: <MyTicket>[]);
+  final early = ticketsEarly && ticketsOwner != null && ticketsOwner.isNotEmpty && tickets.hasValue && !tickets.isLoading && !tickets.hasError;
+  if (session.isLoading) {
+    if (!early) return loading;
+  } else {
+    if (session.hasValue && session.value == null) return (access: GuideAccess.signedOut, tickets: const []);
+    if (session.hasError && !session.hasValue) return (access: GuideAccess.error, tickets: const []);
+    // An error after the list was dropped (a 401) keeps the old value in the AsyncError; it is not shown.
+    if (tickets.hasError && (!tickets.hasValue || ticketsOwner == null)) return (access: GuideAccess.error, tickets: const []);
+    if (!tickets.hasValue) return loading;
+    if (ticketsOwner == null || ticketsOwner != session.value?.id) return loading;
+  }
   final usable = tickets.value!.where((t) => isUsableTicket(t, idOrSlug)).toList();
-  return (access: usable.isEmpty ? GuideAccess.noTicket : GuideAccess.allowed, tickets: usable);
+  if (usable.isEmpty) return ticketsEarly ? loading : (access: GuideAccess.noTicket, tickets: const []);
+  return (access: GuideAccess.allowed, tickets: usable);
 }
 
 /// Live sessions and recordings for the guide's Watch buttons; null when they can't be loaded (offline, or none).
@@ -157,7 +168,9 @@ final todayEventsProvider = Provider.autoDispose<List<MyTicket>>((ref) {
   final timer = Timer(const Duration(minutes: 1), ref.invalidateSelf);
   ref.onDispose(timer.cancel);
   if (ref.watch(sessionProvider).value == null) return _TodayEvents(const []);
-  final tickets = ref.watch(myTicketsProvider).value ?? const <MyTicket>[];
+  final watched = ref.watch(myTicketsProvider);
+  // A list with no owner (dropped by a 401, or being reloaded for another session) still holds its old value: it is not used.
+  final tickets = ref.read(myTicketsProvider.notifier).owner == null ? const <MyTicket>[] : watched.value ?? const <MyTicket>[];
   final now = ref.read(nowProvider)();
   final byEvent = <String, MyTicket>{};
   for (final t in tickets) {
@@ -243,12 +256,13 @@ class EventSaver {
     final notifier = _ref.read(myTicketsProvider.notifier);
     final tickets = _ref.read(myTicketsProvider).value;
     final owner = notifier.owner;
-    if (tickets == null || owner == null || notifier.fromCache) return;
+    if (tickets == null || owner == null || notifier.fromCache || notifier.updating) return;
     // Still the same signed-in user, with nothing reloading. Checked after every await.
     bool same() {
       if (_disposed) return false;
       final session = _ref.read(sessionProvider);
-      return !session.isLoading && session.value?.id == owner && _ref.read(myTicketsProvider.notifier).owner == owner && !_ref.read(myTicketsProvider).isLoading;
+      final n = _ref.read(myTicketsProvider.notifier);
+      return !session.isLoading && session.value?.id == owner && n.owner == owner && !n.updating && !_ref.read(myTicketsProvider).isLoading;
     }
 
     if (!same()) return;

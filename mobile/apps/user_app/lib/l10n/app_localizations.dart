@@ -1608,6 +1608,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Nothing found for “{query}”'**
   String searchNoResults(String query);
+
+  /// No description provided for @ticketsUpdating.
+  ///
+  /// In en, this message translates to:
+  /// **'Updating…'**
+  String get ticketsUpdating;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

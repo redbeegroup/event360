@@ -461,5 +461,6 @@
         "type": "String"
       }
     }
-  }
+  },
+  "ticketsUpdating": "Updating…"
 }

@@ -21,6 +21,8 @@ class TicketsScreen extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
     final tickets = ref.watch(myTicketsProvider);
     final fromCache = ref.read(myTicketsProvider.notifier).fromCache;
+    // The saved copy is on screen while the live list is on its way (it changes together with the list, so watching it is enough).
+    final updating = ref.read(myTicketsProvider.notifier).updating;
     final today = ref.watch(todayEventsProvider);
     final pending = (ref.watch(pendingOrdersProvider).value ?? const <Order>[]).where((o) => o.isOpen).toList();
 
@@ -66,6 +68,12 @@ class TicketsScreen extends ConsumerWidget {
               const OfferBanner(padding: EdgeInsets.only(bottom: 12)),
               if (fromCache)
                 Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [const Icon(Icons.cloud_off, size: 18), const SizedBox(width: 6), Text(t.offlineReady)])),
+              if (updating && !fromCache)
+                Padding(
+                  key: const Key('ticketsUpdating'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(children: [const Icon(Icons.sync, size: 18), const SizedBox(width: 6), Text(t.ticketsUpdating)]),
+                ),
               for (final x in today) TodayCard(key: Key('todayCard-${x.eventId}'), ticket: x, padding: const EdgeInsets.only(bottom: 12)),
               if (pending.isNotEmpty) _Header(t.pendingPayments),
               for (final o in pending) _PendingTile(order: o),

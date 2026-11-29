@@ -155,6 +155,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
       tickets: ref.watch(myTicketsProvider),
       idOrSlug: id,
       ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
+      ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
     );
 
     Widget scaffold(Widget body, {List<Widget> actions = const []}) => Scaffold(appBar: AppBar(title: Text(t.eventGuide), actions: actions), body: body);

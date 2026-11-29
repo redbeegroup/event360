@@ -888,4 +888,7 @@ class L10nEn extends L10n {
   String searchNoResults(String query) {
     return 'Nothing found for “$query”';
   }
+
+  @override
+  String get ticketsUpdating => 'Updating…';
 }

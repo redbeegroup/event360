@@ -562,3 +562,4 @@
 "searchThisEvent","Search this event","ဤပွဲတွင် ရှာဖွေရန်","user app"
 "searchEventHint","Sessions, line-up, questions","အစီအစဉ်၊ တင်ဆက်သူ၊ မေးခွန်းများ","user app"
 "searchNoResults","Nothing found for “{query}”","“{query}” အတွက် ရလဒ် မတွေ့ပါ","user app"
+"ticketsUpdating","Updating…","အသစ်ရယူနေသည်…","user app"
