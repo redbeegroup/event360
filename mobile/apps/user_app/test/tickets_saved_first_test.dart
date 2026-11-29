@@ -34,6 +34,24 @@ Future<void> frames(WidgetTester tester, [int n = 5]) async {
   }
 }
 
+/// Opens the concert ticket from the Tickets tab and checks its QR code.
+Future<void> expectQrOpens(Harness h) async {
+  await h.tester.tap(find.byKey(const Key('ticketHeader-concert')));
+  await h.tester.pumpAndSettle();
+  expect(find.text('Show this QR code at the entrance'), findsOneWidget);
+}
+
+/// A session check that fails with something no catch expects (it waits for [gate] first).
+class _FailingSession extends SessionNotifier {
+  _FailingSession(this.gate);
+  final Completer<void> gate;
+  @override
+  Future<Me?> build() async {
+    await gate.future;
+    throw StateError('session check failed');
+  }
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting('en');
@@ -137,11 +155,31 @@ void main() {
       });
     }
 
-    testWidgets('a 5xx with the session already known (no early display) also falls back to the saved copy', (tester) async {
-      final h = await pumpGuide(tester, now: base, prefs: {MyTicketsNotifier.cacheKey: tagged('u1', [concertTicket]), SessionNotifier.userIdKey: 'u1'}, setup: (a) {
+    testWidgets('a 5xx with no early display (unreadable token, no stored id) also falls back to the saved copy', (tester) async {
+      // The id is only learned from /auth/me, so nothing shows before it answers; the slower fallback still applies.
+      final (h, meGate, ticketGate) = await slowStart(tester, prefs: {MyTicketsNotifier.cacheKey: tagged('u1', [concertTicket])}, setup: (a) {
         a.ticketsError = ApiException(502, 'HTTP 502');
       });
+      expect(find.byKey(concertGroup), findsNothing);
+      expect(h.container.read(myTicketsProvider.notifier).updating, isFalse);
+      meGate.complete();
+      ticketGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(concertGroup), findsOneWidget);
+      expect(find.text('Available offline'), findsOneWidget);
+      expect(find.byKey(updatingKey), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('a 5xx after the session is already loaded (a refresh, no early display) falls back to the saved copy', (tester) async {
+      final h = await pumpGuide(tester, now: base, setup: (a) => a.tickets = [concertTicket]);
       h.router.go('/tickets');
+      await tester.pumpAndSettle();
+      expect(find.byKey(concertGroup), findsOneWidget);
+      h.api.ticketsError = ApiException(502, 'HTTP 502');
+      await h.container.read(myTicketsProvider.notifier).refresh();
+      await tester.pump();
+      expect(h.container.read(myTicketsProvider.notifier).updating, isFalse, reason: 'a list for this user is already showing');
       await tester.pumpAndSettle();
       expect(find.byKey(concertGroup), findsOneWidget);
       expect(find.text('Available offline'), findsOneWidget);
@@ -176,10 +214,13 @@ void main() {
 
     testWidgets('a 401 from /auth/me (signed out) drops the saved copy', (tester) async {
       final (h, meGate, ticketGate) = await slowStart(tester, setup: (a) => a.meError = ApiException(401, 'Unauthorized'));
+      final seeded = ticketCache(h);
       expect(find.byKey(concertGroup), findsOneWidget);
       meGate.complete();
       await tester.pumpAndSettle();
       expect(find.byKey(concertGroup), findsNothing);
+      expect(ticketCache(h), seeded, reason: 'a session that merely ended keeps the copy on disk, hidden');
+      expect(h.prefs.getString(SessionNotifier.userIdKey), 'u1');
       expect(find.byKey(updatingKey), findsNothing);
       expect(h.container.read(sessionProvider).value, isNull);
       expect(find.text('Sign in'), findsWidgets);
@@ -231,6 +272,119 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(concertGroup), findsNothing);
       expect(ticketCache(h), isNull);
+      await h.finish();
+    });
+
+    for (final (name, error) in [('a FormatException', const FormatException('<html>') as Object), ('a TypeError', TypeError())]) {
+      testWidgets('/auth/me failing with $name (a captive portal) after the early copy: the copy stays, labelled, still signed in', (tester) async {
+        final (h, meGate, ticketGate) = await slowStart(tester, setup: (a) {
+          a.meErrorAny = error;
+          a.ticketsError = error;
+        });
+        expect(find.byKey(updatingKey), findsOneWidget);
+        meGate.complete();
+        ticketGate.complete();
+        await tester.pumpAndSettle();
+        expect(h.container.read(sessionProvider).value?.id, 'u1');
+        expect(find.byKey(concertGroup), findsOneWidget);
+        expect(find.text('Available offline'), findsOneWidget);
+        expect(find.byKey(updatingKey), findsNothing);
+        expect(find.text('Sign in'), findsNothing);
+        await expectQrOpens(h);
+        await h.finish();
+      });
+    }
+
+    testWidgets('/auth/me failing with a non-API error and no early copy: the existing fallback path', (tester) async {
+      final (h, meGate, ticketGate) = await slowStart(tester, prefs: {...seedPrefs(tickets: [concertTicket]), SessionNotifier.userIdKey: 'u1'}, setup: (a) {
+        a.meErrorAny = const FormatException('<html>');
+        a.ticketsError = const FormatException('<html>');
+      });
+      expect(find.byKey(concertGroup), findsNothing, reason: 'an untagged copy is not shown early');
+      meGate.complete();
+      ticketGate.complete();
+      await tester.pumpAndSettle();
+      expect(h.container.read(sessionProvider).value?.id, 'u1');
+      expect(find.byKey(concertGroup), findsOneWidget);
+      expect(find.text('Available offline'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('a session check that errors anyway: the proven early copy stays, labelled; without one the list is an error', (tester) async {
+      for (final early in [true, false]) {
+        final gate = Completer<void>();
+        final h = await pumpGuide(
+          tester,
+          now: base,
+          settle: false,
+          prefs: {MyTicketsNotifier.cacheKey: tagged('u1', [concertTicket]), if (early) SessionNotifier.userIdKey: 'u1'},
+          setup: (a) => a.tickets = [concertTicket],
+          extraOverrides: (_, _) => [sessionProvider.overrideWith(() => _FailingSession(gate))],
+        );
+        h.router.go('/tickets');
+        await frames(tester);
+        final notifier = h.container.read(myTicketsProvider.notifier);
+        expect(notifier.updating, early);
+        gate.complete();
+        await frames(tester);
+        final tickets = h.container.read(myTicketsProvider);
+        expect(notifier.updating, isFalse);
+        expect(h.api.ticketCalls, 0);
+        if (early) {
+          expect(tickets.hasError, isFalse);
+          expect(tickets.value!.single.id, 'tk-concert-1');
+          expect(notifier.fromCache, isTrue);
+          expect(notifier.owner, 'u1');
+        } else {
+          expect(tickets.hasError, isTrue);
+          expect(notifier.owner, isNull);
+        }
+        await h.finish();
+      }
+    });
+
+    testWidgets('the Happening today card shows from the early copy while the session check is pending', (tester) async {
+      final todayTicket = ticketJson('tk-today-1', 'today', starts: const Duration(hours: 1));
+      final (h, meGate, ticketGate) = await slowStart(tester, prefs: {MyTicketsNotifier.cacheKey: tagged('u1', [todayTicket]), SessionNotifier.userIdKey: 'u1'}, setup: (a) {
+        a.tickets = [todayTicket];
+      });
+      expect(h.container.read(sessionProvider).isLoading, isTrue);
+      expect(find.byKey(const Key('todayCard-today')), findsOneWidget);
+      meGate.complete();
+      ticketGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('todayCard-today')), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('a build replaced while the early copy reads the token (pull-to-refresh) writes nothing stale; Updating clears', (tester) async {
+      final (h, meGate, ticketGate) = await slowStart(tester);
+      final seeded = ticketCache(h);
+      expect(find.byKey(updatingKey), findsOneWidget);
+      // A refresh while the session check is pending: the new build drops the list and waits on the token.
+      final tokenGate = h.api.tokenGate = Completer<void>();
+      await h.container.read(myTicketsProvider.notifier).refresh();
+      h.container.read(myTicketsProvider);
+      await frames(tester);
+      // ...and another one replaces it before the token answers.
+      h.container.invalidate(myTicketsProvider);
+      h.container.read(myTicketsProvider);
+      await frames(tester);
+      expect(find.byKey(updatingKey), findsNothing);
+      expect(h.container.read(myTicketsProvider.notifier).owner, isNull);
+      h.api.tokenGate = null;
+      tokenGate.complete();
+      await frames(tester);
+      expect(find.byKey(concertGroup), findsOneWidget);
+      expect(find.byKey(updatingKey), findsOneWidget);
+      expect(ticketCache(h), seeded);
+      meGate.complete();
+      ticketGate.complete();
+      await tester.pumpAndSettle();
+      expect(h.api.ticketCalls, 1, reason: 'the replaced builds never fetch');
+      expect(find.byKey(updatingKey), findsNothing);
+      expect(find.byKey(const Key('ticketGroup-jazz')), findsOneWidget);
+      expect((jsonDecode(ticketCache(h)!) as Map)['tickets'], hasLength(2));
       await h.finish();
     });
 

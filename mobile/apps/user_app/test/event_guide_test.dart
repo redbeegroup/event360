@@ -53,8 +53,18 @@ class GuideApi extends Event360Api {
   /// `me()` waits for this when set.
   Completer<void>? meGate;
 
+  /// `me()` throws this (anything, not only an [ApiException]) when set.
+  Object? meErrorAny;
+
   /// `myTickets()` fails with this when set (a 5xx, a 401, a timeout, or any other error).
   Object? ticketsError;
+
+  /// Reading the stored access token waits for this while it is set.
+  Completer<void>? tokenGate;
+  int ticketCalls = 0;
+
+  @override
+  TokenStore get tokens => _GatedTokens(this);
 
   /// The user id the verify response carries (null: none).
   String? verifyUserId;
@@ -101,6 +111,7 @@ class GuideApi extends Event360Api {
 
   @override
   Future<List<MyTicket>> myTickets() async {
+    ticketCalls++;
     final queued = ticketGates.isEmpty ? null : ticketGates.removeAt(0);
     if (queued != null) await queued.future;
     if (ticketGate != null) await ticketGate!.future;
@@ -114,6 +125,7 @@ class GuideApi extends Event360Api {
     if (meDelay > Duration.zero) await Future<void>.delayed(meDelay);
     if (meGate != null) await meGate!.future;
     if (meError != null) throw meError!;
+    if (meErrorAny != null) throw meErrorAny!;
     return Me(id: meId, phone: '+959790000001');
   }
 
@@ -153,6 +165,24 @@ class GuideApi extends Event360Api {
   Future<List<Order>> pendingOrders() async => [];
   @override
   Future<Inbox> notifications({DateTime? before, int limit = 30}) async => Inbox.fromJson({'items': [], 'unread': 0});
+}
+
+/// The fake's token store, with [GuideApi.tokenGate] in front of the access token.
+class _GatedTokens implements TokenStore {
+  _GatedTokens(this.api);
+  final GuideApi api;
+  @override
+  Future<String?> accessToken() async {
+    if (api.tokenGate != null) await api.tokenGate!.future;
+    return api.tokensStore.accessToken();
+  }
+
+  @override
+  Future<String?> refreshToken() => api.tokensStore.refreshToken();
+  @override
+  Future<void> save(String access, String refresh) => api.tokensStore.save(access, refresh);
+  @override
+  Future<void> clear() => api.tokensStore.clear();
 }
 
 // ───── Fixtures ─────

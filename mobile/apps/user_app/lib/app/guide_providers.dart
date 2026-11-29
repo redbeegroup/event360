@@ -167,10 +167,14 @@ Uri guideDirectionsUri(Venue v) {
 final todayEventsProvider = Provider.autoDispose<List<MyTicket>>((ref) {
   final timer = Timer(const Duration(minutes: 1), ref.invalidateSelf);
   ref.onDispose(timer.cancel);
-  if (ref.watch(sessionProvider).value == null) return _TodayEvents(const []);
+  final session = ref.watch(sessionProvider);
   final watched = ref.watch(myTicketsProvider);
+  final notifier = ref.read(myTicketsProvider.notifier);
+  // While the session check is pending, the saved copy shown early (its owner proven from the token) counts: that is the door case.
+  final early = session.isLoading && notifier.updating && (notifier.owner ?? '').isNotEmpty;
+  if (session.value == null && !early) return _TodayEvents(const []);
   // A list with no owner (dropped by a 401, or being reloaded for another session) still holds its old value: it is not used.
-  final tickets = ref.read(myTicketsProvider.notifier).owner == null ? const <MyTicket>[] : watched.value ?? const <MyTicket>[];
+  final tickets = notifier.owner == null ? const <MyTicket>[] : watched.value ?? const <MyTicket>[];
   final now = ref.read(nowProvider)();
   final byEvent = <String, MyTicket>{};
   for (final t in tickets) {

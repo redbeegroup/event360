@@ -122,9 +122,10 @@ class SessionNotifier extends AsyncNotifier<Me?> {
       final me = await api.me();
       await _adopt(me.id);
       return me;
-    } on ApiException catch (e) {
-      if (e.isUnauthorized) return null;
-      // Offline: keep the user signed in (tickets work offline); profile details load later. Whose session this is comes from the token,
+    } catch (e) {
+      if (e is ApiException && e.isUnauthorized) return null;
+      // Offline, or any other failure (a server error, or a captive portal answering with a page that is not the user): keep the user
+      // signed in (tickets work offline); profile details load later. Whose session this is comes from the token,
       // else from the id stored at the last sign-in (empty only for a phone that has never learned it: the cache is then trusted).
       final id = tokenUser ?? prefs.getString(userIdKey) ?? '';
       await _adopt(id);
@@ -315,7 +316,25 @@ class MyTicketsNotifier extends AsyncNotifier<List<MyTicket>> {
     final pendingMe = ref.watch(sessionProvider.future);
     // Nothing for a known user on screen (a first load, or the list was just dropped): the saved copy, if it is provably theirs.
     if (owner == null) await _showSaved(self);
-    final me = await pendingMe;
+    final Me? resolved;
+    try {
+      resolved = await pendingMe;
+    } catch (_) {
+      // The session check itself failed. The saved copy shown early was proven to be this phone's user without the network: it
+      // stays, labelled. Anything else is an error with a retry.
+      if (!self.mounted) rethrow;
+      final proven = updating ? owner : null;
+      updating = false;
+      final saved = proven == null ? null : _cached(proven);
+      if (saved != null) {
+        fromCache = true;
+        return saved;
+      }
+      owner = null;
+      fromCache = false;
+      rethrow;
+    }
+    final me = resolved;
     if (!self.mounted) return const []; // replaced by a newer build: its result is ignored
     if (me == null) {
       owner = null;
@@ -347,13 +366,16 @@ class MyTicketsNotifier extends AsyncNotifier<List<MyTicket>> {
         }
         rethrow;
       }
-      // A failure that comes back after the account changed must not relabel the list of whoever is signed in now.
+      // A failure that comes back after the account changed must not relabel the list of whoever is signed in now. Nothing is
+      // touched here (owner included): the newer build that the session change started owns those fields.
       if (!current()) rethrow;
       // No connection, a timeout, a server error or an unreadable answer: the saved copy, labelled. With nothing saved, only a
       // network failure shows the empty list (as before); anything else is an error with a retry.
       final cached = !(e is ApiException && e.isNetwork) && prefs.getString(cacheKey) == null ? null : _cached(me.id);
       if (cached == null) {
-        // Nothing saved, someone else's copy, or an unreadable one: the Tickets tab shows its error and retry.
+        // Nothing saved, someone else's copy, or an unreadable one: the Tickets tab shows its error and retry. `owner` stays: it is
+        // still this session's user (checked by current()), so a same-user refresh keeps the guide and QR working from the previous
+        // list, as before; it only goes for a 401 or a session change.
         updating = false;
         rethrow;
       }
