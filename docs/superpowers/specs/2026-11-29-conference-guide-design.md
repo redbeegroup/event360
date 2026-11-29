@@ -57,7 +57,8 @@ Calls made by the designer, for the owner to correct:
 - Cards are for ticket holders only unless marked public.
 - Entry is in the portal only.
 - Holder-only cards and group membership can be edited on a published event without re-review; public content
-  (sessions, speakers, day introductions, public cards, group names) follows the existing re-review rule.
+  (session titles, times and speakers, public cards, groups) follows the re-review rule; day introductions and the
+  small session details do not (owner's decision below).
 - A ticket that is transferred goes back to its ticket type's groups (an individual move does not follow it).
 - The event-team card is always for ticket holders only; the emergency card may be made public.
 - Someone holding several tickets for the event (bought for colleagues) sees the union of those tickets' groups in
