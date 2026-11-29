@@ -65,10 +65,20 @@ export interface EventDto {
   refundPolicyMy?: string | null;
   transfersEnabled?: boolean;
   transferCutoffHours?: number;
-  sessions?: { id: string; title: string; titleMy: string | null; description: string | null; descriptionMy: string | null; location: string | null; startsAt: string; endsAt: string }[];
+  sessions?: {
+    id: string; title: string; titleMy: string | null; description: string | null; descriptionMy: string | null; location: string | null; startsAt: string; endsAt: string;
+    // Conference guide only (switch on)
+    kind?: string | null; kindMy?: string | null; dressCode?: string | null; dressCodeMy?: string | null; doorsAt?: string | null;
+    note?: string | null; noteMy?: string | null; groupIds?: string[]; performerIds?: string[];
+  }[];
   performers?: { id: string; name: string; nameMy: string | null; role: string | null; roleMy: string | null; bio: string | null; bioMy: string | null; photoKey: string | null; photoUrl: string | null }[];
   media?: { id: string; key: string; url: string; caption: string | null; captionMy: string | null }[];
   faqs?: { id: string; question: string; questionMy: string | null; answer: string; answerMy: string | null }[];
+  /** Conference guide switch. The fields below are present only when it is on (organizer view: every card). */
+  conferenceGuide?: boolean;
+  groups?: GuideGroupDto[];
+  dayNotes?: { day: string; title: string | null; titleMy: string | null; body: string; bodyMy: string | null }[];
+  infoCards?: InfoCardDto[];
   ticketTypes: TicketTypeDto[];
   groupDiscounts?: { minQuantity: number; percentBp: number }[];
   /** Set when the event has a venue seat map */
@@ -82,4 +92,25 @@ export interface CategoryDto {
   nameEn: string;
   nameMy: string | null;
   children: { id: string; slug: string; nameEn: string; nameMy: string | null }[];
+}
+
+export interface GuideGroupDto {
+  id: string;
+  name: string;
+  nameMy: string | null;
+  color: string | null;
+  /** Organizer view only */
+  ticketTypeIds?: string[];
+}
+
+export interface InfoCardDto {
+  id: string;
+  kind: 'CARD' | 'EMERGENCY' | 'CONTACT';
+  icon: string;
+  title: string;
+  titleMy: string | null;
+  body: string | null;
+  bodyMy: string | null;
+  phones: { label: string; labelMy: string; number: string }[];
+  isPublic: boolean;
 }

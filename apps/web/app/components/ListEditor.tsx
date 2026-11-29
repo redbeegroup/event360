@@ -5,7 +5,7 @@ import { useState } from 'react';
 export interface FieldDef {
   name: string;
   label: string;
-  type?: 'text' | 'textarea' | 'datetime' | 'image' | 'number';
+  type?: 'text' | 'textarea' | 'datetime' | 'image' | 'number' | 'multi' | 'select';
   required?: boolean;
   lang?: 'my';
   /** For image fields: the row key holding the current image URL (for the preview). */
@@ -14,6 +14,12 @@ export interface FieldDef {
   min?: number;
   max?: number;
   step?: number | 'any';
+  /** For select and multi fields. A multi field's value is the chosen ids, comma-joined, in the order they were ticked. */
+  options?: { value: string; label: string }[];
+  /** For select fields: the label of the empty choice. */
+  blankLabel?: string;
+  /** Small help text under a multi field. */
+  hint?: string;
 }
 
 type Row = Record<string, string>;
@@ -26,15 +32,27 @@ export function ListEditor({
   fields,
   initial,
   labels,
+  removeGuard,
 }: {
   fields: FieldDef[];
   initial: Row[];
   labels: { add: string; remove: string; up: string; empty: string };
+  /** Asks before removing a row that other things point at: `counts` is by row id, `message` has `{n}` for the count. */
+  removeGuard?: { counts: Record<string, number>; message: string };
 }) {
   const blank = (): Row => Object.fromEntries(fields.map((f) => [f.name, '']));
   const [rows, setRows] = useState<Row[]>(initial);
   const update = (i: number, k: string, v: string) => setRows((r) => r.map((row, j) => (j === i ? { ...row, [k]: v } : row)));
   const move = (i: number) => setRows((r) => (i === 0 ? r : [...r.slice(0, i - 1), r[i], r[i - 1], ...r.slice(i + 1)]));
+  const remove = (i: number) => {
+    const n = removeGuard && rows[i]?.id ? removeGuard.counts[rows[i].id] ?? 0 : 0;
+    if (n > 0 && !window.confirm(removeGuard!.message.replace('{n}', String(n)))) return;
+    setRows((r) => r.filter((_, j) => j !== i));
+  };
+  const toggle = (i: number, k: string, id: string) => {
+    const cur = (rows[i]?.[k] ?? '').split(',').filter(Boolean);
+    update(i, k, (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]).join(','));
+  };
   const serialized = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('_'))));
 
   return (
@@ -49,6 +67,20 @@ export function ListEditor({
                 <label>{f.label}</label>
                 {f.type === 'textarea' ? (
                   <textarea lang={f.lang} value={row[f.name] ?? ''} onChange={(e) => update(i, f.name, e.target.value)} style={{ minHeight: 70 }} />
+                ) : f.type === 'select' ? (
+                  <select value={row[f.name] ?? ''} onChange={(e) => update(i, f.name, e.target.value)}>
+                    <option value="">{f.blankLabel ?? ''}</option>
+                    {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                ) : f.type === 'multi' ? (
+                  <>
+                    {(f.options ?? []).map((o) => (
+                      <label key={o.value} className="check">
+                        <input type="checkbox" checked={(row[f.name] ?? '').split(',').includes(o.value)} onChange={() => toggle(i, f.name, o.value)} /> {o.label}
+                      </label>
+                    ))}
+                    {f.hint && <span className="muted small">{f.hint}</span>}
+                  </>
                 ) : f.type === 'image' ? (
                   <>
                     {row[f.previewKey ?? '_url'] && (
@@ -76,7 +108,7 @@ export function ListEditor({
                 ↑ {labels.up}
               </button>
             )}
-            <button type="button" className="secondary" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>
+            <button type="button" className="secondary" onClick={() => remove(i)}>
               {labels.remove}
             </button>
           </div>

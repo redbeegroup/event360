@@ -167,6 +167,9 @@ export async function inviteTeamAction(_: FormState, fd: FormData): Promise<Form
   }
 }
 
+const SESSION_EXTRAS = ['kind', 'kindMy', 'dressCode', 'dressCodeMy', 'doorsAt', 'note', 'noteMy'] as const;
+const ids = (v: unknown): string[] => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
+
 /** Saves one of the replace-all lists: sessions | performers | media | faqs. Uploads any attached images first. */
 export async function saveListAction(_: FormState, fd: FormData): Promise<FormState> {
   const orgId = String(fd.get('orgId'));
@@ -192,6 +195,15 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
         if (!item.title || !item.startsAt || !item.endsAt) continue;
         item.startsAt = fromLocalInput(String(item.startsAt));
         item.endsAt = fromLocalInput(String(item.endsAt));
+        if (fd.get('guide') === '1') {
+          // Conference guide extras. A missing key means "keep" in the API, so an emptied field is sent as null.
+          for (const k of SESSION_EXTRAS) {
+            const v = typeof row[k] === 'string' ? row[k].trim() : '';
+            item[k] = v === '' ? null : k === 'doorsAt' ? fromLocalInput(v) : v;
+          }
+          item.groupIds = ids(row.groupIds);
+          item.performerIds = ids(row.performerIds);
+        }
       }
       if (kind === 'performers' && !item.name) continue;
       if (kind === 'media' && !item.key) continue;
@@ -201,6 +213,107 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
     const r = await api<{ reReviewRequired?: boolean }>(`/organizations/${orgId}/events/${id}/${kind}`, { method: 'PUT', json: { items } });
     revalidatePath(`/organizer/${orgId}/events/${id}`);
     return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+// ───────────── Conference guide ─────────────
+
+const guideUrl = (fd: FormData, path: string) => `/organizations/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}/${path}`;
+const guideDone = (fd: FormData, r: { reReviewRequired?: boolean }): FormState => {
+  revalidatePath(`/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`);
+  return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
+};
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const parseItems = (fd: FormData) => JSON.parse(String(fd.get('items') ?? '[]')) as Record<string, unknown>[];
+
+export async function setConferenceGuideAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'conference-guide'), { method: 'PUT', json: { enabled: fd.get('enabled') === 'true' } }));
+  } catch (e) {
+    return err(e);
+  }
+}
+
+export async function saveGroupsAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const items = parseItems(fd)
+      .filter((g) => text(g.name) !== '')
+      .map((g) => ({
+        ...(text(g.id) ? { id: text(g.id) } : {}),
+        name: text(g.name),
+        ...(text(g.nameMy) ? { nameMy: text(g.nameMy) } : {}),
+        ...(text(g.color) ? { color: text(g.color) } : {}),
+        ticketTypeIds: Array.isArray(g.ticketTypeIds) ? g.ticketTypeIds : [],
+      }));
+    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'groups'), { method: 'PUT', json: { items } }));
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/** One introduction per event day; a day left without text has no introduction. */
+export async function saveDayNotesAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const days = JSON.parse(String(fd.get('days') ?? '[]')) as string[];
+    const items = days.flatMap((day) => {
+      const body = text(fd.get(`body_${day}`));
+      if (!body) return [];
+      const title = text(fd.get(`title_${day}`));
+      const titleMy = text(fd.get(`titleMy_${day}`));
+      const bodyMy = text(fd.get(`bodyMy_${day}`));
+      return [{ day, body, ...(title ? { title } : {}), ...(titleMy ? { titleMy } : {}), ...(bodyMy ? { bodyMy } : {}) }];
+    });
+    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'day-notes'), { method: 'PUT', json: { items } }));
+  } catch (e) {
+    return err(e);
+  }
+}
+
+export async function saveInfoCardsAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const items = parseItems(fd)
+      .filter((c) => text(c.title) !== '')
+      .map((c) => {
+        const kind = c.kind === 'EMERGENCY' || c.kind === 'CONTACT' ? c.kind : 'CARD';
+        const phones = (Array.isArray(c.phones) ? (c.phones as Record<string, unknown>[]) : [])
+          .filter((p) => text(p.number) !== '' || text(p.label) !== '')
+          .map((p) => ({ label: text(p.label), ...(text(p.labelMy) ? { labelMy: text(p.labelMy) } : {}), number: text(p.number) }));
+        return {
+          ...(text(c.id) ? { id: text(c.id) } : {}),
+          kind,
+          icon: text(c.icon) || 'info',
+          title: text(c.title),
+          ...(text(c.titleMy) ? { titleMy: text(c.titleMy) } : {}),
+          ...(text(c.body) ? { body: text(c.body) } : {}),
+          ...(text(c.bodyMy) ? { bodyMy: text(c.bodyMy) } : {}),
+          phones,
+          isPublic: kind !== 'CONTACT' && c.isPublic === true,
+        };
+      });
+    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'info-cards'), { method: 'PUT', json: { items } }));
+  } catch (e) {
+    return err(e);
+  }
+}
+
+export async function setTicketGroupsAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const groupIds = fd.getAll('groupIds').map(String);
+    await api(guideUrl(fd, `tickets/${String(fd.get('ticketId'))}/groups`), { method: 'PUT', json: { groupIds } });
+    revalidatePath(`/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`);
+    return { ok: 'saved' };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+export async function resetTicketGroupsAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    await api(guideUrl(fd, `tickets/${String(fd.get('ticketId'))}/groups`), { method: 'DELETE' });
+    revalidatePath(`/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`);
+    return { ok: 'saved' };
   } catch (e) {
     return err(e);
   }

@@ -1,10 +1,14 @@
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { ActionForm } from '../../../../components/ActionForm';
 import { SaveBar } from '../../../../components/SaveBar';
 import { EventHeader } from '../../../../components/EventHeader';
 import { StatTile } from '../../../../components/StatTile';
 import { ApiError, api, getMe } from '../../../../lib/api';
-import { ListEditor } from '../../../../components/ListEditor';
+import { ListEditor, type FieldDef } from '../../../../components/ListEditor';
+import { GroupsEditor } from '../../../../components/GroupsEditor';
+import { InfoCardsEditor } from '../../../../components/InfoCardsEditor';
+import { TicketGroupsControl } from '../../../../components/TicketGroupsControl';
 import { AttendanceLive, CrewCodeForm, type CrewLabels } from '../../../../components/CrewCheckin';
 import { LiveStudio } from '../../../../components/LiveStudio';
 import { fmtDate, fmtMmk, pick, t, toLocalInput } from '../../../../lib/i18n';
@@ -20,6 +24,10 @@ import {
   cancelEventAction,
   deleteTicketTypeAction,
   saveListAction,
+  setConferenceGuideAction,
+  saveGroupsAction,
+  saveDayNotesAction,
+  saveInfoCardsAction,
   setPriceStepsAction,
   setGroupDiscountsAction,
   createPromoAction,
@@ -60,6 +68,9 @@ interface Attendee {
   guestName: string | null;
   ticketType: { name: string };
   holder: { displayName: string | null; phone: string | null };
+  /** Conference guide only (switch on) */
+  groups?: { id: string; name: string; nameMy: string | null; color: string | null }[];
+  groupsOverridden?: boolean;
 }
 
 interface Promo {
@@ -142,6 +153,36 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
   // One gold button per page: the in-card "Submit for review" while the event is a draft, otherwise the bar's "Save".
   const awaitingSubmit = ['DRAFT', 'REJECTED'].includes(e.status);
   const seatedList = attendees.some((a) => a.seatLabel);
+  const guideOn = !!e.conferenceGuide;
+  const groupOptions = (e.groups ?? []).map((g) => ({ value: g.id, label: pick(tr.lang, g.name, g.nameMy) }));
+  const speakerOptions = (e.performers ?? []).map((p) => ({ value: p.id, label: pick(tr.lang, p.name, p.nameMy) }));
+  const speakerSessions: Record<string, number> = {};
+  for (const x of e.sessions ?? []) for (const pid of x.performerIds ?? []) speakerSessions[pid] = (speakerSessions[pid] ?? 0) + 1;
+  const sessionExtras: FieldDef[] = guideOn
+    ? [
+        { name: 'kind', label: tr.cgSessionKind },
+        { name: 'kindMy', label: tr.cgSessionKindMy, lang: 'my' },
+        { name: 'groupIds', label: tr.cgSessionGroups, type: 'multi', options: groupOptions, hint: tr.cgEveryone },
+        { name: 'performerIds', label: tr.cgSessionSpeakers, type: 'multi', options: speakerOptions, hint: tr.cgSpeakersHint },
+        { name: 'dressCode', label: tr.cgDress },
+        { name: 'dressCodeMy', label: tr.cgDressMy, lang: 'my' },
+        { name: 'doorsAt', label: tr.cgDoors, type: 'datetime' },
+        { name: 'note', label: tr.cgNote, type: 'textarea' },
+        { name: 'noteMy', label: tr.cgNoteMy, type: 'textarea', lang: 'my' },
+      ]
+    : [];
+  // One introduction per event day, in Yangon time (fixed +6:30)
+  const eventDays: string[] = [];
+  {
+    const yangon = (iso: string) => new Date(new Date(iso).getTime() + 6.5 * 3600_000).toISOString().slice(0, 10);
+    const last = yangon(e.endsAt);
+    for (let d = yangon(e.startsAt); d <= last && eventDays.length < 60; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) eventDays.push(d);
+  }
+  const dayLabel = (d: string) => new Intl.DateTimeFormat(tr.lang === 'my' ? 'my-MM' : 'en-GB', { timeZone: 'UTC', dateStyle: 'full' }).format(new Date(`${d}T00:00:00Z`));
+  const iconLabels: Record<string, string> = {
+    wifi: tr.cgIconWifi, arrival: tr.cgIconArrival, hotel: tr.cgIconHotel, dress: tr.cgIconDress, info: tr.cgIconInfo, food: tr.cgIconFood,
+    map: tr.cgIconMap, parking: tr.cgIconParking, schedule: tr.cgIconSchedule, star: tr.cgIconStar, emergency: tr.cgIconEmergency, team: tr.cgIconTeam,
+  };
   const okText = { saved: tr.saved, rereview: tr.reReview, mapSaved: tr.stMapSaved, mapCleared: tr.stMapCleared };
   return (
     <>
@@ -484,11 +525,19 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                   { name: 'startsAt', label: tr.startsAt, type: 'datetime' as const, required: true },
                   { name: 'endsAt', label: tr.endsAt, type: 'datetime' as const, required: true },
                   { name: 'location', label: tr.location },
+                  ...sessionExtras,
                 ],
                 initial: (e.sessions ?? []).map((x) => ({
                   id: x.id,
                   title: x.title, titleMy: x.titleMy ?? '', location: x.location ?? '',
                   startsAt: toLocalInput(x.startsAt), endsAt: toLocalInput(x.endsAt),
+                  ...(guideOn
+                    ? {
+                        kind: x.kind ?? '', kindMy: x.kindMy ?? '', dressCode: x.dressCode ?? '', dressCodeMy: x.dressCodeMy ?? '',
+                        doorsAt: x.doorsAt ? toLocalInput(x.doorsAt) : '', note: x.note ?? '', noteMy: x.noteMy ?? '',
+                        groupIds: (x.groupIds ?? []).join(','), performerIds: (x.performerIds ?? []).join(','),
+                      }
+                    : {}),
                 })),
               },
               {
@@ -504,6 +553,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                   { name: 'bioMy', label: `${tr.bio} (${tr.myLabel})`, type: 'textarea' as const, lang: 'my' as const },
                 ],
                 initial: (e.performers ?? []).map((x) => ({
+                  id: x.id, // the API matches people by id: without it a save deletes and recreates everyone and unlinks every speaker
                   name: x.name, nameMy: x.nameMy ?? '', role: x.role ?? '', roleMy: x.roleMy ?? '',
                   bio: x.bio ?? '', bioMy: x.bioMy ?? '', photoKey: x.photoKey ?? '', _url: x.photoUrl ?? '',
                 })),
@@ -531,20 +581,103 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
               },
             ] as const
           ).map((sec) => (
-            <section key={sec.kind}>
+            <Fragment key={sec.kind}>
+            <section>
               <h2>{sec.title}</h2>
               <div className="card">
                 <ActionForm action={saveListAction} submitLabel={tr.saveList} okText={okText}>
                   {hidden}
                   <input type="hidden" name="kind" value={sec.kind} />
+                  {sec.kind === 'sessions' && guideOn && <input type="hidden" name="guide" value="1" />}
                   <ListEditor
                     fields={[...sec.fields]}
                     initial={sec.initial.map((r) => ({ ...r }))}
                     labels={{ add: tr.add, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet }}
+                    removeGuard={sec.kind === 'performers' && guideOn ? { counts: speakerSessions, message: tr.cgRemoveSpeaker } : undefined}
                   />
                 </ActionForm>
               </div>
             </section>
+            {sec.kind === 'performers' && canEditTiers && (
+              <section>
+                <h2>{tr.cgTitle}</h2>
+                <div className="card">
+                  <p className="muted">{tr.cgHint}</p>
+                  <p>{guideOn ? tr.cgIsOn : tr.cgIsOff}</p>
+                  {guideOn && <p className="muted small">{tr.cgOffNote}</p>}
+                  <ActionForm
+                    action={setConferenceGuideAction}
+                    submitLabel={guideOn ? tr.cgTurnOff : tr.cgTurnOn}
+                    variant="secondary"
+                    confirm={!guideOn && e.status === 'PUBLISHED' ? tr.cgOnConfirm : undefined}
+                    okText={okText}
+                  >
+                    {hidden}
+                    <input type="hidden" name="enabled" value={guideOn ? 'false' : 'true'} />
+                  </ActionForm>
+                </div>
+                {guideOn && (
+                  <>
+                    <h3>{tr.cgGroups}</h3>
+                    <div className="card">
+                      <p className="muted">{tr.cgGroupsHint}</p>
+                      <ActionForm action={saveGroupsAction} submitLabel={tr.cgSaveGroups} okText={okText}>
+                        {hidden}
+                        <GroupsEditor
+                          initial={e.groups ?? []}
+                          ticketTypes={e.ticketTypes.map((tt) => ({ id: tt.id, name: pick(tr.lang, tt.name, tt.nameMy) }))}
+                          labels={{
+                            name: tr.cgGroupName, nameMy: tr.cgGroupNameMy, color: tr.cgColor, ticketTypes: tr.cgGroupTickets, noTicketTypes: tr.cgNoTicketTypes,
+                            add: tr.cgAddGroup, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet, full: tr.cgGroupsFull,
+                          }}
+                        />
+                      </ActionForm>
+                    </div>
+                    <h3>{tr.cgDays}</h3>
+                    <div className="card">
+                      <p className="muted">{tr.cgDaysHint}</p>
+                      <ActionForm action={saveDayNotesAction} submitLabel={tr.cgSaveDays} okText={okText}>
+                        {hidden}
+                        <input type="hidden" name="days" value={JSON.stringify(eventDays)} />
+                        {eventDays.map((d) => {
+                          const n = (e.dayNotes ?? []).find((x) => x.day === d);
+                          return (
+                            <div key={d} className="card inset">
+                              <h4>{dayLabel(d)}</h4>
+                              <div className="grid">
+                                <div className="field"><label>{tr.cgDayTitle}</label><input name={`title_${d}`} maxLength={120} defaultValue={n?.title ?? ''} /></div>
+                                <div className="field"><label>{tr.cgDayTitleMy}</label><input name={`titleMy_${d}`} lang="my" maxLength={120} defaultValue={n?.titleMy ?? ''} /></div>
+                                <div className="field" style={{ gridColumn: '1 / -1' }}><label>{tr.cgDayBody}</label><textarea name={`body_${d}`} maxLength={1000} defaultValue={n?.body ?? ''} style={{ minHeight: 70 }} /></div>
+                                <div className="field" style={{ gridColumn: '1 / -1' }}><label>{tr.cgDayBodyMy}</label><textarea name={`bodyMy_${d}`} lang="my" maxLength={1000} defaultValue={n?.bodyMy ?? ''} style={{ minHeight: 70 }} /></div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </ActionForm>
+                    </div>
+                    <h3>{tr.cgInfo}</h3>
+                    <div className="card">
+                      <p className="muted">{tr.cgInfoHint}</p>
+                      <ActionForm action={saveInfoCardsAction} submitLabel={tr.cgSaveCards} okText={okText}>
+                        {hidden}
+                        <InfoCardsEditor
+                          initial={e.infoCards ?? []}
+                          lang={tr.lang}
+                          labels={{
+                            starter: tr.cgStarter, addBlank: tr.cgAddBlank, addEmergency: tr.cgAddEmergency, addTeam: tr.cgAddTeam, full: tr.cgCardsFull,
+                            icon: tr.cgIcon, icons: iconLabels, title: tr.cgCardTitle, titleMy: tr.cgCardTitleMy, body: tr.cgCardBody, bodyMy: tr.cgCardBodyMy,
+                            visibleToAll: tr.cgVisibleAll, teamNote: tr.cgTeamNote, emergencyTag: tr.cgEmergencyTag, teamTag: tr.cgTeamTag,
+                            phones: tr.cgPhones, phoneLabel: tr.cgPhoneLabel, phoneLabelMy: tr.cgPhoneLabelMy, phoneNumber: tr.cgPhoneNumber, addPhone: tr.cgAddPhone,
+                            remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet,
+                          }}
+                        />
+                      </ActionForm>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+            </Fragment>
           ))}
 
           <h2>{tr.save}</h2>
@@ -623,7 +756,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
       ) : (
         <div className="table-card">
           <table>
-            <thead><tr><th>{tr.name}</th><th>{tr.phone}</th><th>{tr.ticketTypes}</th>{seatedList && <th>{tr.stSeat}</th>}<th>{tr.registeredAt}</th><th>{tr.status}</th></tr></thead>
+            <thead><tr><th>{tr.name}</th><th>{tr.phone}</th><th>{tr.ticketTypes}</th>{seatedList && <th>{tr.stSeat}</th>}{guideOn && <th>{tr.cgGuestGroups}</th>}<th>{tr.registeredAt}</th><th>{tr.status}</th></tr></thead>
             <tbody>
               {attendees.map((a) => (
                 <tr key={a.id}>
@@ -634,6 +767,22 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                     {a.isComplimentary && <> <span className="badge">{tr.compTag}</span></>}
                   </td>
                   {seatedList && <td>{pick(tr.lang, a.seatLabel, a.seatLabelMy) || '—'}</td>}
+                  {guideOn && (
+                    <td>
+                      <TicketGroupsControl
+                        orgId={orgId}
+                        eventId={id}
+                        ticketId={a.id}
+                        groups={a.groups ?? []}
+                        overridden={!!a.groupsOverridden}
+                        allGroups={e.groups ?? []}
+                        lang={tr.lang}
+                        canEdit={canEditTiers && !closed}
+                        labels={{ edit: tr.cgChangeGroups, save: tr.cgSaveGuest, reset: tr.cgResetGroups, byHand: tr.cgByHand, none: tr.cgNoGroup }}
+                        okText={okText}
+                      />
+                    </td>
+                  )}
                   <td>{fmtDate(a.createdAt, tr.lang)}</td>
                   <td>{a.status}</td>
                 </tr>
