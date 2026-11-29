@@ -9,6 +9,7 @@ import '../app/guide_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/event_card.dart';
+import '../widgets/group_chips.dart';
 import '../widgets/today_card.dart';
 import '../widgets/waitlist_offer.dart';
 
@@ -192,6 +193,8 @@ class _TicketRow extends ConsumerWidget {
               Text(pickLang(lang, ticket.ticketTypeName, ticket.ticketTypeNameMy), style: theme.textTheme.bodyMedium),
               if (ticket.seatText(lang) != null)
                 Text(ticket.seatText(lang)!, key: Key('seat-${ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+              if (ticket.groups.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 4), child: GroupChips(key: Key('ticketGroups-${ticket.id}'), groups: ticket.groups, lang: lang)),
               if (ticket.isComplimentary)
                 Text(
                   ticket.compLabel == null || ticket.compLabel!.isEmpty ? t.complimentary : t.complimentaryLabel(ticket.compLabel!),

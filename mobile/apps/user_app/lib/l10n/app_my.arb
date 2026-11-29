@@ -252,5 +252,18 @@
   "searchThisEvent": "ဤပွဲတွင် ရှာဖွေရန်",
   "searchEventHint": "အစီအစဉ်၊ တင်ဆက်သူ၊ မေးခွန်းများ",
   "searchNoResults": "“{query}” အတွက် ရလဒ် မတွေ့ပါ",
-  "ticketsUpdating": "အသစ်ရယူနေသည်…"
+  "ticketsUpdating": "အသစ်ရယူနေသည်…",
+  "myProgramme": "ကျွန်ုပ်၏ အစီအစဉ်",
+  "allSessions": "အစီအစဉ်အားလုံး",
+  "doorsAt": "တံခါးဖွင့်ချိန် {time}",
+  "whatToWear": "ဝတ်စားဆင်ယင်ရန်",
+  "speakers": "ဟောပြောသူများ",
+  "programmeTitle": "အစီအစဉ်",
+  "fullProgramme": "အစီအစဉ်အပြည့်အစုံ",
+  "sessionFor": "သက်ဆိုင်သူများ",
+  "sessionNote": "မှတ်ချက်",
+  "programmeNothingMine": "ဤနေ့အတွက် သင့်အစီအစဉ် မရှိပါ။",
+  "programmeNothing": "ဤနေ့တွင် အစီအစဉ် မရှိပါ။",
+  "sessionGone": "ဤအစီအစဉ်ကို အစီအစဉ်စာရင်းမှ ဖယ်ရှားလိုက်ပါပြီ။",
+  "performerSessions": "ပါဝင်သော အစီအစဉ်များ"
 }

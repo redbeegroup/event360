@@ -15,10 +15,13 @@ import '../screens/notifications_screen.dart';
 import '../screens/organizer_screen.dart';
 import '../screens/seat_picker_screen.dart';
 import '../screens/profile_screen.dart';
+import '../screens/programme_screen.dart';
+import '../screens/session_screen.dart';
 import '../screens/ticket_screen.dart';
 import '../screens/tickets_screen.dart';
 import '../screens/watch_screen.dart';
 import '../widgets/guide_background.dart';
+import '../widgets/guide_gate.dart';
 import '../widgets/waitlist_offer.dart';
 import 'guide_providers.dart';
 import 'providers.dart';
@@ -57,6 +60,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
         builder: (_, s) => EventGuideScreen(eventId: s.pathParameters['id']!),
       ),
+      // The conference guide's pages follow the guide's access rules; the session page without /guide is public.
+      GoRoute(
+        path: '/event/:id/guide/programme',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => ProgrammeScreen(eventId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/event/:id/guide/session/:sessionId',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => GuideSessionScreen(eventId: s.pathParameters['id']!, sessionId: s.pathParameters['sessionId']!),
+      ),
+      GoRoute(path: '/event/:id/session/:sessionId', builder: (_, s) => PublicSessionScreen(idOrSlug: s.pathParameters['id']!, sessionId: s.pathParameters['sessionId']!)),
       GoRoute(path: '/ticket/:id', builder: (_, s) => TicketScreen(ticketId: s.pathParameters['id']!)),
       GoRoute(path: '/notifications', builder: (_, __) => const NotificationsScreen()),
       GoRoute(path: '/checkout/:id', builder: (_, s) => CheckoutScreen(orderId: s.pathParameters['id']!)),

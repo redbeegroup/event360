@@ -30,9 +30,13 @@ class PracticalInfoRows extends StatelessWidget {
 
 /// The schedule grouped by (Myanmar-time) day, in the order the organizer entered it.
 class ScheduleDayList extends StatelessWidget {
-  const ScheduleDayList({super.key, required this.items, required this.lang});
+  const ScheduleDayList({super.key, required this.items, required this.lang, this.performers = const [], this.onSession});
   final List<ScheduleItem> items;
   final String lang;
+
+  /// Conference guide only: with [onSession] set, rows also show the session type and its speakers (looked up in [performers]) and open the session.
+  final List<Performer> performers;
+  final void Function(ScheduleItem)? onSession;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +49,9 @@ class ScheduleDayList extends StatelessWidget {
       for (final day in days.entries) ...[
         Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: Text(day.key, style: theme.textTheme.labelLarge)),
         for (final s in day.value)
-          IntrinsicHeight(
+          _tappable(
+            s,
+            IntrinsicHeight(
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
                 width: 78,
@@ -57,16 +63,30 @@ class ScheduleDayList extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (onSession != null && pickLang(lang, s.kind, s.kindMy).isNotEmpty)
+                      Text(pickLang(lang, s.kind, s.kindMy), style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
                     Text(pickLang(lang, s.title, s.titleMy), style: theme.textTheme.titleSmall?.copyWith(fontSize: 15)),
                     Text([formatTimeRange(s.startsAt, s.endsAt, lang), if (s.location != null) s.location!].join(' · '), style: theme.textTheme.bodySmall),
+                    if (onSession != null && _speakers(s).isNotEmpty) Text(_speakers(s), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                     if (pickLang(lang, s.description, s.descriptionMy).isNotEmpty) Text(pickLang(lang, s.description, s.descriptionMy), style: theme.textTheme.bodyMedium),
                   ]),
                 ),
               ),
             ]),
           ),
+          ),
       ],
     ]);
+  }
+
+  String _speakers(ScheduleItem s) => [
+        for (final id in s.performerIds)
+          if (performers.where((p) => p.id == id).firstOrNull case final p?) pickLang(lang, p.name, p.nameMy),
+      ].join(', ');
+
+  Widget _tappable(ScheduleItem s, Widget row) {
+    if (onSession == null || s.id == null) return row;
+    return InkWell(key: Key('scheduleRow-${s.id}'), onTap: () => onSession!(s), child: row);
   }
 }
 
@@ -118,13 +138,17 @@ class PerformerAvatar extends StatelessWidget {
 }
 
 /// The performer bottom sheet (photo, name, role, bio). Shared by the event page and the event search.
-void showPerformerSheet(BuildContext context, Performer p, String lang) {
+/// Conference guide: [sessions] are the sessions this person is on; tapping one closes the sheet and calls [onSession].
+void showPerformerSheet(BuildContext context, Performer p, String lang, {List<ScheduleItem> sessions = const [], void Function(ScheduleItem)? onSession}) {
   final theme = Theme.of(context);
+  final t = L10n.of(context);
   final name = pickLang(lang, p.name, p.nameMy).trim();
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (_) => Padding(
+    isScrollControlled: sessions.isNotEmpty,
+    useSafeArea: sessions.isNotEmpty,
+    builder: (sheetContext) => SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         PerformerAvatar(performer: p, radius: 48, letterStyle: theme.textTheme.headlineMedium),
@@ -132,6 +156,33 @@ void showPerformerSheet(BuildContext context, Performer p, String lang) {
         Text(name, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
         if (pickLang(lang, p.role, p.roleMy).isNotEmpty) Text(pickLang(lang, p.role, p.roleMy), style: theme.textTheme.bodyMedium),
         if (pickLang(lang, p.bio, p.bioMy).isNotEmpty) ...[const SizedBox(height: 12), Text(pickLang(lang, p.bio, p.bioMy))],
+        if (sessions.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Align(alignment: AlignmentDirectional.centerStart, child: Text(t.performerSessions, style: theme.textTheme.titleMedium)),
+          const SizedBox(height: 4),
+          for (final s in sessions)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: InkWell(
+                key: Key('performerSession-${s.id}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  onSession?.call(s);
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(pickLang(lang, s.title, s.titleMy), style: theme.textTheme.titleSmall),
+                      Text('${formatDay(s.startsAt, lang)} · ${formatTimeRange(s.startsAt, s.endsAt, lang)}', style: theme.textTheme.bodySmall),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ]),
     ),
   );

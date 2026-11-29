@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/group_chips.dart';
 
 /// Full-screen QR for the entrance. Works offline from the cached ticket list; boosts brightness for scanners.
 class TicketScreen extends ConsumerStatefulWidget {
@@ -209,6 +210,10 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                           color: E360Colors.muted,
                         ),
                       ),
+                      if (x.groups.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        GroupChips(key: const Key('ticketScreenGroups'), groups: x.groups, lang: lang, textColor: E360Colors.ink),
+                      ],
                       if (x.isComplimentary) ...[
                         const SizedBox(height: 10),
                         Align(

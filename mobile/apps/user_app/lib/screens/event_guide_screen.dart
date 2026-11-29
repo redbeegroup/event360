@@ -12,6 +12,8 @@ import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/event_search.dart';
 import '../widgets/event_sections.dart';
+import '../widgets/group_chips.dart';
+import 'session_screen.dart' show sessionPath;
 
 /// How often the open guide refetches the event.
 const guideRefreshInterval = Duration(minutes: 5);
@@ -75,6 +77,12 @@ final List<GuideSection> guideSections = [
   GuideSection('info', _infoSection),
   GuideSection('thanks', _thanksSection),
 ];
+
+/// The sections for this event. With the conference guide on, "My programme" takes the place of "Now and next"; otherwise the list is [guideSections].
+List<GuideSection> guideSectionsFor(EventSummary? event) {
+  if (event == null || !event.conferenceGuide) return guideSections;
+  return [for (final s in guideSections) s.id == 'nowNext' ? GuideSection('myProgramme', _myProgrammeSection) : s];
+}
 
 class EventGuideScreen extends ConsumerStatefulWidget {
   const EventGuideScreen({super.key, required this.eventId});
@@ -216,7 +224,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
           children: [
-            for (final s in guideSections) ...[
+            for (final s in guideSectionsFor(g.event)) ...[
               if (s.build(context, g) case final w?) KeyedSubtree(key: Key('guideSection-${s.id}'), child: w),
             ],
           ],
@@ -347,6 +355,7 @@ Widget? _ticketsSection(BuildContext context, GuideContext g) {
                 key: Key('guideChecked-${x.id}'),
                 style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: dark ? E360DarkColors.success : E360Colors.success),
               ),
+            if (x.groups.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: GroupChips(key: Key('guideTicketGroups-${x.id}'), groups: x.groups, lang: g.lang)),
           ]),
         ),
         if (!single) const Icon(Icons.chevron_right),
@@ -449,6 +458,89 @@ Widget? _nowNextSection(BuildContext context, GuideContext g) {
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
         onPressed: () => _showFullSchedule(context, e, g.lang),
         child: Text(t.fullSchedule),
+      ),
+    ),
+  ]);
+}
+
+/// Conference guide: the same now/next as above, over the sessions for everyone plus those of the holder's groups, and the way to the whole programme.
+Widget? _myProgrammeSection(BuildContext context, GuideContext g) {
+  final e = g.event;
+  if (e == null || e.schedule.isEmpty) return null;
+  final phase = g.phase;
+  if (phase == GuidePhase.ended || phase == GuidePhase.cancelled) return null;
+  final t = L10n.of(context);
+  final theme = Theme.of(context);
+  final nn = nowAndNext(myProgramme(e.schedule, holderGroupIds(g.tickets)), g.now);
+
+  Widget session(ScheduleItem s) {
+    final live = _liveFor(g, s);
+    final where = [formatTimeRange(s.startsAt, s.endsAt, g.lang), if (s.location != null && s.location!.isNotEmpty) s.location!].join(' · ');
+    final kind = pickLang(g.lang, s.kind, s.kindMy);
+    final groups = groupsOf(s.groupIds, e.groups);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: _card(
+        context,
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          InkWell(
+            key: Key('guideSession-${s.id}'),
+            onTap: s.id == null ? null : () => context.push(sessionPath(e.id, s.id!, inGuide: true)),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (kind.isNotEmpty) Text(kind, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
+                Text(pickLang(g.lang, s.title, s.titleMy), style: theme.textTheme.titleSmall),
+                const SizedBox(height: 2),
+                Text(where, style: theme.textTheme.bodySmall),
+                if (groups.isNotEmpty) ...[const SizedBox(height: 8), GroupChips(groups: groups, lang: g.lang)],
+              ]),
+            ),
+          ),
+          if (live != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  key: Key('guideWatch-${s.id}'),
+                  style: E360Buttons.outline,
+                  onPressed: () => context.push('/watch/live/${live.channelId}?title=${Uri.encodeQueryComponent(pickLang(g.lang, live.title, live.titleMy))}'),
+                  icon: const Icon(Icons.live_tv),
+                  label: Text(t.watch),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  return _titled(context, key: const Key('guideMyProgramme'), title: t.myProgramme, children: [
+    if (nn.now.isNotEmpty) ...[
+      Text(t.nowTitle, style: theme.textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Column(key: const Key('guideNow'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final s in nn.now) session(s)]),
+    ],
+    if (nn.next.isNotEmpty) ...[
+      Padding(padding: const EdgeInsets.only(top: 8, bottom: 8), child: Text(t.nextTitle, style: theme.textTheme.titleMedium)),
+      Column(key: const Key('guideNext'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final s in nn.next) session(s)]),
+    ],
+    if (g.offline && e.format != 'IN_PERSON')
+      Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          OutlinedButton.icon(key: const Key('guideWatchOfflineSessions'), style: E360Buttons.outline, onPressed: null, icon: const Icon(Icons.live_tv), label: Text(t.watch)),
+          _needsConnection(context),
+        ]),
+      ),
+    Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: TextButton(
+        key: const Key('guideFullProgramme'),
+        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        onPressed: () => context.push('/event/${g.eventId}/guide/programme'),
+        child: Text(t.fullProgramme),
       ),
     ),
   ]);

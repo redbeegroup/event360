@@ -1614,6 +1614,84 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Updating…'**
   String get ticketsUpdating;
+
+  /// No description provided for @myProgramme.
+  ///
+  /// In en, this message translates to:
+  /// **'My programme'**
+  String get myProgramme;
+
+  /// No description provided for @allSessions.
+  ///
+  /// In en, this message translates to:
+  /// **'All sessions'**
+  String get allSessions;
+
+  /// No description provided for @doorsAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Doors {time}'**
+  String doorsAt(String time);
+
+  /// No description provided for @whatToWear.
+  ///
+  /// In en, this message translates to:
+  /// **'What to wear'**
+  String get whatToWear;
+
+  /// No description provided for @speakers.
+  ///
+  /// In en, this message translates to:
+  /// **'Speakers'**
+  String get speakers;
+
+  /// No description provided for @programmeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Programme'**
+  String get programmeTitle;
+
+  /// No description provided for @fullProgramme.
+  ///
+  /// In en, this message translates to:
+  /// **'Full programme'**
+  String get fullProgramme;
+
+  /// No description provided for @sessionFor.
+  ///
+  /// In en, this message translates to:
+  /// **'For'**
+  String get sessionFor;
+
+  /// No description provided for @sessionNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Note'**
+  String get sessionNote;
+
+  /// No description provided for @programmeNothingMine.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing for you on this day.'**
+  String get programmeNothingMine;
+
+  /// No description provided for @programmeNothing.
+  ///
+  /// In en, this message translates to:
+  /// **'No sessions on this day.'**
+  String get programmeNothing;
+
+  /// No description provided for @sessionGone.
+  ///
+  /// In en, this message translates to:
+  /// **'This session is no longer on the programme.'**
+  String get sessionGone;
+
+  /// No description provided for @performerSessions.
+  ///
+  /// In en, this message translates to:
+  /// **'Sessions'**
+  String get performerSessions;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

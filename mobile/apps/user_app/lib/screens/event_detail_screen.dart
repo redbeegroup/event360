@@ -20,6 +20,7 @@ import '../widgets/event_search.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
+import 'session_screen.dart' show sessionPath;
 
 class EventDetailScreen extends ConsumerWidget {
   const EventDetailScreen({super.key, required this.idOrSlug});
@@ -298,7 +299,13 @@ class _Detail extends ConsumerWidget {
                   ),
                 ),
               ]),
-            if (e.schedule.isNotEmpty) section(t.schedule, [ScheduleDayList(items: e.schedule, lang: lang)]),
+            if (e.schedule.isNotEmpty)
+              section(t.schedule, [
+                if (e.conferenceGuide)
+                  ScheduleDayList(items: e.schedule, lang: lang, performers: e.performers, onSession: (s) => context.push(sessionPath(e.id, s.id!, inGuide: false)))
+                else
+                  ScheduleDayList(items: e.schedule, lang: lang),
+              ]),
             if (e.performers.isNotEmpty)
               section(t.lineup, [
                 SizedBox(
@@ -517,7 +524,11 @@ class _Detail extends ConsumerWidget {
     );
   }
 
-  void _showPerformer(BuildContext context, Performer p, String lang) => showPerformerSheet(context, p, lang);
+  void _showPerformer(BuildContext context, Performer p, String lang) {
+    if (!event.conferenceGuide || p.id == null) return showPerformerSheet(context, p, lang);
+    showPerformerSheet(context, p, lang,
+        sessions: sessionsOfPerformer(event.schedule, p.id!), onSession: (s) => s.id == null ? null : context.push(sessionPath(event.id, s.id!, inGuide: false)));
+  }
 
   void _openGallery(BuildContext context, List<GalleryImage> images, int start, String lang) {
     Navigator.of(context).push(MaterialPageRoute<void>(

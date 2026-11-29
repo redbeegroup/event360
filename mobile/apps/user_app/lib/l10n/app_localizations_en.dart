@@ -891,4 +891,45 @@ class L10nEn extends L10n {
 
   @override
   String get ticketsUpdating => 'Updating…';
+
+  @override
+  String get myProgramme => 'My programme';
+
+  @override
+  String get allSessions => 'All sessions';
+
+  @override
+  String doorsAt(String time) {
+    return 'Doors $time';
+  }
+
+  @override
+  String get whatToWear => 'What to wear';
+
+  @override
+  String get speakers => 'Speakers';
+
+  @override
+  String get programmeTitle => 'Programme';
+
+  @override
+  String get fullProgramme => 'Full programme';
+
+  @override
+  String get sessionFor => 'For';
+
+  @override
+  String get sessionNote => 'Note';
+
+  @override
+  String get programmeNothingMine => 'Nothing for you on this day.';
+
+  @override
+  String get programmeNothing => 'No sessions on this day.';
+
+  @override
+  String get sessionGone => 'This session is no longer on the programme.';
+
+  @override
+  String get performerSessions => 'Sessions';
 }

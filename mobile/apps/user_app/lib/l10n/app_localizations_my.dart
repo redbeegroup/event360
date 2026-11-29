@@ -867,4 +867,45 @@ class L10nMy extends L10n {
 
   @override
   String get ticketsUpdating => 'အသစ်ရယူနေသည်…';
+
+  @override
+  String get myProgramme => 'ကျွန်ုပ်၏ အစီအစဉ်';
+
+  @override
+  String get allSessions => 'အစီအစဉ်အားလုံး';
+
+  @override
+  String doorsAt(String time) {
+    return 'တံခါးဖွင့်ချိန် $time';
+  }
+
+  @override
+  String get whatToWear => 'ဝတ်စားဆင်ယင်ရန်';
+
+  @override
+  String get speakers => 'ဟောပြောသူများ';
+
+  @override
+  String get programmeTitle => 'အစီအစဉ်';
+
+  @override
+  String get fullProgramme => 'အစီအစဉ်အပြည့်အစုံ';
+
+  @override
+  String get sessionFor => 'သက်ဆိုင်သူများ';
+
+  @override
+  String get sessionNote => 'မှတ်ချက်';
+
+  @override
+  String get programmeNothingMine => 'ဤနေ့အတွက် သင့်အစီအစဉ် မရှိပါ။';
+
+  @override
+  String get programmeNothing => 'ဤနေ့တွင် အစီအစဉ် မရှိပါ။';
+
+  @override
+  String get sessionGone => 'ဤအစီအစဉ်ကို အစီအစဉ်စာရင်းမှ ဖယ်ရှားလိုက်ပါပြီ။';
+
+  @override
+  String get performerSessions => 'ပါဝင်သော အစီအစဉ်များ';
 }

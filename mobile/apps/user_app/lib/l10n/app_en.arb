@@ -462,5 +462,25 @@
       }
     }
   },
-  "ticketsUpdating": "Updating…"
+  "ticketsUpdating": "Updating…",
+  "myProgramme": "My programme",
+  "allSessions": "All sessions",
+  "doorsAt": "Doors {time}",
+  "@doorsAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "whatToWear": "What to wear",
+  "speakers": "Speakers",
+  "programmeTitle": "Programme",
+  "fullProgramme": "Full programme",
+  "sessionFor": "For",
+  "sessionNote": "Note",
+  "programmeNothingMine": "Nothing for you on this day.",
+  "programmeNothing": "No sessions on this day.",
+  "sessionGone": "This session is no longer on the programme.",
+  "performerSessions": "Sessions"
 }
