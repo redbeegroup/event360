@@ -55,6 +55,14 @@ Calls made by the designer, for the owner to correct:
 - Holder-only cards and group membership can be edited on a published event without re-review; public content
   (sessions, speakers, day introductions, public cards, group names) follows the existing re-review rule.
 - A ticket that is transferred goes back to its ticket type's groups (an individual move does not follow it).
+- The event-team card is always for ticket holders only; the emergency card may be made public.
+- Someone holding several tickets for the event (bought for colleagues) sees the union of those tickets' groups in
+  My programme; each ticket row shows its own groups.
+- Switching the guide off keeps everything entered; switching it on with public guide content re-reviews for an
+  unverified organizer (that content was never public before).
+- The session extras (type, what to wear, doors, note, groups, speakers) and day introductions are entered and
+  shown only while the switch is on.
+- Round 1's "Good to know" (practical info and FAQ) stays, below the new Info section, which sits after Venue.
 
 ## Approaches considered
 
@@ -92,8 +100,7 @@ access control, so nothing is exposed).
 
 - Public event detail (`GET /v1/events/:idOrSlug`): `conferenceGuide`; and only when it is true: `groups`
   (`id, name, nameMy, color`), per session `kind, kindMy, dressCode, dressCodeMy, doorsAt, note, noteMy, groupIds,
-  performerIds`, per performer `id`, `dayNotes`, and `infoCards` where `isPublic`. With the switch off none of the
-  new fields carry data and existing fields are unchanged.
+  performerIds`, per performer `id`, `dayNotes`, and `infoCards` where `isPublic`. With the switch off see "Saves" below; existing fields are unchanged.
 - `GET /v1/me/tickets`: each ticket gains `groups: [{ id, name, nameMy, color }]` — its effective groups, empty
   when the event has the guide off.
 - `GET /v1/me/events/:eventId/info` — same access rule as the round-1 announcements endpoint (unknown event 404;
@@ -105,7 +112,22 @@ access control, so nothing is exposed).
   - replace day notes; replace info cards;
   - attendees list returns each ticket's groups and whether they were set by hand; set one ticket's groups, or
     reset it to follow its ticket type.
-- Re-review: as decided above. Group membership and holder-only cards never change the event's status.
+- Re-review (unverified organizer, published event): triggered only when public content actually changes — for the
+  info cards that means a public card added, edited, removed or reordered, or a card switched between public and
+  holder-only; for groups, a name or colour change. Ticket-type links, individual moves and holder-only cards
+  never change the event's status. The existing sessions and line-up editors keep their current rule (see the open
+  question in "Decisions").
+- Saves: in the sessions editor a missing `groupIds`/`performerIds` means keep, an empty list means clear, an id
+  that is not on this event is a 400. The line-up editor gains item ids; removing a speaker removes their session
+  links (the portal warns first).
+- With the switch off: the event response adds only `conferenceGuide: false` (no other new key); tickets always
+  carry `groups: []`; the info endpoint returns an empty list.
+- Day introductions must fall within the event's dates (Yangon time). The Programme screen's day tabs are the days
+  that have sessions plus any day with an introduction.
+- Changing a person's groups is for owners and managers; the guest list stays readable by everyone who can read it
+  today.
+- When the info endpoint answers 403 (ticket refunded or transferred away) the event is saved without holder
+  cards, as round 1 does for announcements.
 - A transfer clears `groupsOverridden` and the ticket's own links.
 
 ### Portal (`apps/web`, event page)
