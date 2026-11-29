@@ -1,6 +1,25 @@
 # Conference guide — design (round 2 of 3)
 
-Date: 2026-11-29. Status: approved.
+Date: 2026-11-29. Status: approved and built.
+
+Changes during the build:
+- Saving the speaker list on a conference-guide event sends a published event back to review only when the list
+  really changed; a save with no change keeps it on sale. (Events without the guide keep the old rule.)
+- The guide's refresh (pull down, return to the app, the five-minute timer) also reloads the holder's tickets, so
+  a group change made by the organizer shows without restarting the app.
+- A session that expires on its own no longer erases saved announcements and info cards from the phone; they are
+  hidden and kept, like tickets. This also corrects round 1's announcements.
+- The attendee export gains a groups column on conference-guide events.
+- The guest list shows group labels per person; the control to change them opens for one person at a time.
+- With the guide switched off the portal shows one extra card holding the switch; nothing else changes.
+- Public day introductions outside the event's dates are not shown; the portal lists them for removal.
+- Limits chosen by the builder: 20 groups per event; 12 icons; five starter cards.
+- Run-through on a local copy only.
+
+Known and left for later: the admin review page does not show guide content, and an unverified organizer is not
+warned before a save that will send the event to review; door staff do not see groups; no filter by group in the
+guest list; search results for sessions, speakers and FAQ may show an excerpt in the other language; other list
+editors (FAQ, gallery, speakers on events without the guide) still re-review on a save with no change.
 
 Round 1 (event guide, offline, search) is live. Round 3 (who's attending, companies, needs and leads) is designed
 later. Nothing here should make round 3 harder.
