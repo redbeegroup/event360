@@ -166,13 +166,15 @@ run('Conference guide data', () => {
     const wifi = await prisma.eventInfoCard.create({ data: { eventId: ev.eventId, kind: 'CARD', icon: 'wifi', title: 'Wi-Fi', body: 'code-HOLDER-ONLY', isPublic: false, sortOrder: 0 } });
     const emer = await prisma.eventInfoCard.create({ data: { eventId: ev.eventId, kind: 'EMERGENCY', icon: 'phone', title: 'Medic', phones: [{ label: 'Medic', labelMy: 'ဆရာဝန်', number: '+959111222333' }], isPublic: false, sortOrder: 2 } });
 
-    for (const body of [await publicDetail(ev), await orgDetail(ev)]) {
+    // the organizer detail is the staff view: groups carry ticketTypeIds and every card is listed (conference-guide-organizer tests)
+    for (const staff of [false, true]) {
+      const body = staff ? await orgDetail(ev) : await publicDetail(ev);
       const keys = Object.keys(body);
       expect(keys.filter((k) => !EVENT_KEYS.includes(k))).toEqual(['conferenceGuide', 'groups', 'dayNotes', 'infoCards']);
       expect(body.conferenceGuide).toBe(true);
       expect(body.groups).toEqual([
-        { id: gA.id, name: 'Group A', nameMy: null, color: null },
-        { id: gB.id, name: 'Group B', nameMy: 'အုပ်စု ဘီ', color: '#112233' },
+        { id: gA.id, name: 'Group A', nameMy: null, color: null, ...(staff ? { ticketTypeIds: [] } : {}) },
+        { id: gB.id, name: 'Group B', nameMy: 'အုပ်စု ဘီ', color: '#112233', ...(staff ? { ticketTypeIds: [] } : {}) },
       ]);
       expect(Object.keys(body.sessions[0])).toEqual([...SESSION_KEYS, ...SESSION_NEW_KEYS]);
       expect(body.sessions[0]).toMatchObject({ kind: 'Keynote', kindMy: 'ဟောပြောပွဲ', dressCode: 'Formal', dressCodeMy: 'ဖော်မယ်', note: 'Bring ID', noteMy: 'မှတ်ပုံတင်', groupIds: [gA.id, gB.id], performerIds: [p2.id, p1.id] });
@@ -182,8 +184,12 @@ run('Conference guide data', () => {
         { day: '2026-12-11', title: 'Day two', titleMy: 'နေ့ ၂', body: 'B2', bodyMy: 'B2 my' },
       ]);
       expect(Object.keys(body.dayNotes[0])).toEqual(['day', 'title', 'titleMy', 'body', 'bodyMy']);
-      expect(body.infoCards).toEqual([{ id: open.id, kind: 'CARD', icon: 'info', title: 'Open card', titleMy: 'ဖွင့်', body: 'public text', bodyMy: 'ပြည်သူ', phones: [], isPublic: true }]);
       expect(Object.keys(body.infoCards[0])).toEqual(CARD_KEYS);
+      if (staff) {
+        expect(body.infoCards.map((c: any) => c.id)).toEqual([wifi.id, open.id, emer.id]);
+        continue;
+      }
+      expect(body.infoCards).toEqual([{ id: open.id, kind: 'CARD', icon: 'info', title: 'Open card', titleMy: 'ဖွင့်', body: 'public text', bodyMy: 'ပြည်သူ', phones: [], isPublic: true }]);
       const text = JSON.stringify(body);
       for (const secret of ['code-HOLDER-ONLY', wifi.id, emer.id, '+959111222333', 'Medic', 'Wi-Fi']) expect(text).not.toContain(secret);
     }

@@ -140,12 +140,23 @@ export class SessionItemDto {
   @ApiPropertyOptional({ example: 'Main stage' }) @IsOptional() @IsString() @MaxLength(120) location?: string;
   @ApiProperty() @IsDateString() startsAt: string;
   @ApiProperty() @IsDateString() endsAt: string;
+  // Conference guide extras (switch on only; ignored otherwise). null clears, a missing key keeps.
+  @ApiPropertyOptional({ nullable: true, example: 'Keynote' }) @IsOptional() @IsString() @MaxLength(40) kind?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(40) kindMy?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(200) dressCode?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(200) dressCodeMy?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Not after startsAt' }) @IsOptional() @IsDateString() doorsAt?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(1000) note?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(1000) noteMy?: string | null;
+  @ApiPropertyOptional({ type: [String], description: 'Missing keeps, [] clears' }) @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('all', { each: true }) groupIds?: string[];
+  @ApiPropertyOptional({ type: [String], description: 'Missing keeps, [] clears; order is the display order' }) @IsOptional() @IsArray() @ArrayMaxSize(50) @IsUUID('all', { each: true }) performerIds?: string[];
 }
 export class SessionsDto {
   @ApiProperty({ type: [SessionItemDto] }) @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => SessionItemDto) items: SessionItemDto[];
 }
 
 export class PerformerItemDto {
+  @ApiPropertyOptional({ description: 'Existing performer id (kept, with its session links)' }) @IsOptional() @IsUUID() id?: string;
   @ApiProperty() @IsString() @Length(1, 120) name: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) nameMy?: string;
   @ApiPropertyOptional({ example: 'Headliner' }) @IsOptional() @IsString() @MaxLength(80) role?: string;

@@ -21,6 +21,8 @@ import {
   UpdateEventDto,
   UpdateTicketTypeDto,
 } from './events.dto';
+import { ConferenceGuideService } from './conference.service';
+import { ConferenceGuideSwitchDto, DayNotesDto, GroupsDto, InfoCardsDto, TicketGroupsDto } from './conference.dto';
 import { EventsService } from './events.service';
 
 @ApiTags('events')
@@ -64,6 +66,7 @@ export class PublicEventsController {
 export class OrganizerEventsController {
   constructor(
     private readonly events: EventsService,
+    private readonly guide: ConferenceGuideService,
     private readonly access: OrgAccessService,
   ) {}
 
@@ -126,6 +129,55 @@ export class OrganizerEventsController {
   async performers(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PerformersDto, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.events.replacePerformers(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+  }
+
+  // ── Conference guide editors ──
+
+  @Put(':id/conference-guide')
+  async guideSwitch(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ConferenceGuideSwitchDto, @CurrentUser() u: AuthUser) {
+    const org = await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.setSwitch(orgId, id, dto.enabled, org.kycStatus === 'APPROVED');
+  }
+
+  @Put(':id/groups')
+  async groups(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GroupsDto, @CurrentUser() u: AuthUser) {
+    const org = await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.replaceGroups(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+  }
+
+  @Put(':id/day-notes')
+  async dayNotes(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DayNotesDto, @CurrentUser() u: AuthUser) {
+    const org = await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.replaceDayNotes(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+  }
+
+  @Put(':id/info-cards')
+  async infoCards(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InfoCardsDto, @CurrentUser() u: AuthUser) {
+    const org = await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.replaceInfoCards(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+  }
+
+  @Put(':id/tickets/:ticketId/groups')
+  async setTicketGroups(
+    @Param('orgId', ParseUUIDPipe) orgId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Body() dto: TicketGroupsDto,
+    @CurrentUser() u: AuthUser,
+  ) {
+    await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.setTicketGroups(orgId, id, ticketId, dto.groupIds);
+  }
+
+  @Delete(':id/tickets/:ticketId/groups')
+  async resetTicketGroups(
+    @Param('orgId', ParseUUIDPipe) orgId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @CurrentUser() u: AuthUser,
+  ) {
+    await this.access.assert(u, orgId, ORG_EDITORS);
+    return this.guide.resetTicketGroups(orgId, id, ticketId);
   }
 
   @Put(':id/media')
@@ -248,6 +300,6 @@ export class PublicOrganizersController {
 @Module({
   imports: [TicketsModule],
   controllers: [PublicEventsController, OrganizerEventsController, AdminEventsController, OrgProfileController, PublicOrganizersController],
-  providers: [EventsService],
+  providers: [EventsService, ConferenceGuideService],
 })
 export class EventsModule {}
