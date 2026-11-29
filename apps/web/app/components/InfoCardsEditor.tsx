@@ -135,8 +135,10 @@ export function InfoCardsEditor({
                 <label>{labels.phones}</label>
                 {row.phones.map((p, k) => {
                   // Field-level messages in the portal's language (also block the submit), instead of the API's English ones
-                  const labelMsg = p.label.trim() === '' ? labels.phoneLabelRequired : '';
-                  const numberMsg = p.number.trim() === '' ? labels.phoneNumberRequired : !/^\+?[0-9 ()-]{3,30}$/.test(p.number.trim()) ? labels.phoneNumberBad : '';
+                  // A row left completely blank is dropped on save, so it must not block the form
+                  const empty = p.label.trim() === '' && p.number.trim() === '';
+                  const labelMsg = !empty && p.label.trim() === '' ? labels.phoneLabelRequired : '';
+                  const numberMsg = empty ? '' : p.number.trim() === '' ? labels.phoneNumberRequired : !/^\+?[0-9 ()-]{3,30}$/.test(p.number.trim()) ? labels.phoneNumberBad : '';
                   return (
                     <div key={k} style={{ marginBottom: 8 }}>
                       <div className="row">
