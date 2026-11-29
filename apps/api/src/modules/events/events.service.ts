@@ -650,10 +650,11 @@ export class EventsService implements OnModuleDestroy {
   }
 
   async replacePerformers(organizationId: string, id: string, items: PerformerItemDto[], orgVerified: boolean) {
-    const { needsReview } = await this.editableForLists(organizationId, id, orgVerified);
+    const { needsReview: published, event } = await this.editableForLists(organizationId, id, orgVerified);
     this.assertKeys(items.map((x) => x.photoKey));
     // Matched by id, so a line-up edit keeps each speaker's links to sessions; the ones left out go (with their links).
-    const existing = new Set((await this.prisma.eventPerformer.findMany({ where: { eventId: id }, select: { id: true } })).map((p) => p.id));
+    const current = await this.prisma.eventPerformer.findMany({ where: { eventId: id }, orderBy: { sortOrder: 'asc' } });
+    const existing = new Set(current.map((p) => p.id));
     const seen = new Set<string>();
     const rows = items.map(({ id: pid, ...x }, sortOrder) => {
       const kept = !!pid && existing.has(pid) && !seen.has(pid);
@@ -662,6 +663,19 @@ export class EventsService implements OnModuleDestroy {
       const data = { name: x.name, nameMy: x.nameMy ?? null, role: x.role ?? null, roleMy: x.roleMy ?? null, bio: x.bio ?? null, bioMy: x.bioMy ?? null, photoKey: x.photoKey ?? null, sortOrder };
       return { kept, id: kept ? pid! : randomUUID(), data };
     });
+    // Guide on: a save identical to what is stored (""/null alike) leaves the event as it is. Guide off: every save re-reviews, as before.
+    let needsReview = published;
+    if (published && event.conferenceGuide) {
+      const blank = (v: string | null | undefined) => v || null;
+      const byId = new Map(current.map((p) => [p.id, p]));
+      const fields = ['name', 'nameMy', 'role', 'roleMy', 'bio', 'bioMy', 'photoKey'] as const;
+      needsReview =
+        rows.length !== current.length ||
+        rows.some((r, i) => {
+          const ex = byId.get(r.id);
+          return !ex || current[i].id !== r.id || fields.some((f) => blank(ex[f]) !== blank(r.data[f]));
+        });
+    }
     await this.prisma.$transaction([
       this.prisma.eventPerformer.deleteMany({ where: { eventId: id, id: { notIn: [...seen] } } }),
       ...rows.map((r) => (r.kept ? this.prisma.eventPerformer.update({ where: { id: r.id }, data: r.data }) : this.prisma.eventPerformer.create({ data: { ...r.data, id: r.id, eventId: id } }))),
