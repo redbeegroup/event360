@@ -330,6 +330,12 @@ class Event360Api {
         (d) => (d as List).map((t) => MyTicket.fromApi(t as Map<String, dynamic>)).toList(),
       );
 
+  /// Holder-only information cards of an event (needs a usable ticket; empty when the guide is off).
+  Future<List<InfoCard>> eventInfo(String eventId) => _call(
+        () => _dio.get('/me/events/${Uri.encodeComponent(eventId)}/info'),
+        (d) => (d as List).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList(),
+      );
+
   Future<String> ticketPublicKey() => _call(
         () => _dio.get('/meta/ticket-public-key', options: Options(extra: {'auth': false})),
         (d) => (d as Map<String, dynamic>)['publicKey'] as String,

@@ -191,4 +191,91 @@ void main() {
     });
     test('no match', () => expect(searchEvent(event, 'zzz'), isEmpty));
   });
+
+  group('searchEvent conference fields', () {
+    final conf = EventSummary.fromJson({
+      'id': 'e1',
+      'slug': 'conf',
+      'status': 'PUBLISHED',
+      'title': 'Conf',
+      'format': 'IN_PERSON',
+      'isFree': false,
+      'startsAt': '2027-01-15T02:00:00Z',
+      'endsAt': '2027-01-16T10:00:00Z',
+      'category': {'nameEn': 'Business'},
+      'organization': {'name': 'Org', 'kycStatus': 'APPROVED'},
+      'ticketTypes': [],
+      'soldOut': false,
+      'conferenceGuide': true,
+      'sessions': [
+        {'id': 's1', 'title': 'Opening', 'startsAt': '2027-01-15T03:00:00Z', 'endsAt': '2027-01-15T04:00:00Z', 'kind': 'Workshop', 'kindMy': 'အလုပ်ရုံ'},
+        {'id': 's2', 'title': 'Lunch', 'startsAt': '2027-01-15T05:00:00Z', 'endsAt': '2027-01-15T06:00:00Z', 'note': 'Vegetarian option', 'noteMy': 'သက်သတ်လွတ်', 'dressCode': 'Batik', 'dressCodeMy': 'ဘတ်တစ်'},
+      ],
+      'groups': [
+        {'id': 'g1', 'name': 'Speakers', 'nameMy': 'ဆရာများ'}
+      ],
+      'dayNotes': [
+        {'day': '2027-01-15', 'title': 'Opening day', 'titleMy': 'ပွင့်လင်းနေ့', 'body': 'Registration from 8', 'bodyMy': 'မှတ်ပုံတင်'}
+      ],
+      'infoCards': [
+        {'id': 'c1', 'kind': 'CARD', 'icon': 'car', 'title': 'Shuttle', 'titleMy': 'ကား', 'body': 'Departs hourly', 'isPublic': true}
+      ],
+    });
+    final holder = [
+      InfoCard(
+        id: 'c9',
+        kind: 'CARD',
+        icon: 'wifi',
+        title: 'Wi-Fi',
+        titleMy: 'ဝိုင်ဖိုင်',
+        body: 'Password hunter2',
+        bodyMy: 'စကားဝှက်',
+        phones: [InfoPhone(label: 'Desk', labelMy: 'ကောင်တာ', number: '+95911')],
+      ),
+    ];
+
+    GuideHit? one(String q, String group, {String lang = 'en', List<InfoCard>? cards}) {
+      final h = searchEvent(conf, q, lang: lang, cards: cards).where((x) => x.group == group).toList();
+      return h.isEmpty ? null : h.single;
+    }
+
+    test('sessions match kind, note and dress code in both languages', () {
+      expect(one('workshop', 'schedule')!.id, 's1');
+      expect(one('အလုပ်ရုံ', 'schedule')!.id, 's1');
+      expect(one('vegetarian', 'schedule')!.id, 's2');
+      expect(one('သက်သတ်လွတ်', 'schedule')!.id, 's2');
+      expect(one('batik', 'schedule')!.id, 's2');
+      expect(one('ဘတ်တစ်', 'schedule')!.id, 's2');
+    });
+
+    test('day notes match title and body, index into dayNotes', () {
+      final h = one('registration', 'dayNote')!;
+      expect(h.index, 0);
+      expect(h.title, 'Opening day');
+      expect(one('မှတ်ပုံတင်', 'dayNote', lang: 'my')!.title, 'ပွင့်လင်းနေ့');
+      expect(one('opening day', 'dayNote'), isNotNull);
+    });
+
+    test('groups match name in both languages', () {
+      expect(one('speak', 'group')!.index, 0);
+      expect(one('ဆရာ', 'group', lang: 'my')!.title, 'ဆရာများ');
+    });
+
+    test('cards default to event.infoCards, or search the cards given', () {
+      expect(one('shuttle', 'card')!.index, 0);
+      expect(one('hunter2', 'card'), isNull);
+      final h = one('hunter2', 'card', cards: holder)!;
+      expect(h.index, 0);
+      expect(h.title, 'Wi-Fi');
+      expect(one('စကားဝှက်', 'card', cards: holder), isNotNull);
+      expect(one('ကောင်တာ', 'card', cards: holder), isNotNull);
+      expect(one('+95911', 'card', cards: holder), isNotNull);
+      expect(one('shuttle', 'card', cards: holder), isNull);
+    });
+
+    test('cards: [] finds no card, not even the public ones on the event', () {
+      expect(one('shuttle', 'card', cards: const []), isNull);
+      expect(one('hunter2', 'card', cards: const []), isNull);
+    });
+  });
 }

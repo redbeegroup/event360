@@ -55,10 +55,10 @@ bool guideLinkVisible({required DateTime endsAt, required DateTime now}) => now.
 class GuideHit {
   const GuideHit({required this.group, required this.index, required this.title, this.snippet, this.id});
 
-  /// 'schedule' | 'lineup' | 'faq' | 'info'
+  /// 'schedule' | 'lineup' | 'faq' | 'info' | 'dayNote' | 'group' | 'card'
   final String group;
 
-  /// Position in the event's own list for that group (`event.schedule`, `event.performers`, `event.faqs`, or [infoFields] for 'info'),
+  /// Position in the event's own list for that group (`event.schedule`, `event.performers`, `event.faqs`, [infoFields] for 'info', `event.dayNotes`, `event.groups`, or the cards searched),
   /// never in a re-sorted or day-grouped list.
   final int index;
 
@@ -73,7 +73,8 @@ const infoFields = ['Dress code', 'Languages', 'Parking', 'Accessibility', 'What
 
 /// Case-insensitive search of one event's guide content in both languages. One hit per item (never per field).
 /// [lang] only picks which language the hit's title and snippet are shown in.
-List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'}) {
+/// [cards] are the info cards to search; null means the event's own (public) ones, an empty list means none.
+List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en', List<InfoCard>? cards}) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
 
@@ -89,7 +90,7 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
   final hits = <GuideHit>[];
   for (var i = 0; i < event.schedule.length; i++) {
     final s = event.schedule[i];
-    final m = match([s.title, s.titleMy, s.description, s.descriptionMy, s.location]);
+    final m = match([s.title, s.titleMy, s.description, s.descriptionMy, s.location, s.kind, s.kindMy, s.note, s.noteMy, s.dressCode, s.dressCodeMy]);
     if (m != null) hits.add(GuideHit(group: 'schedule', index: i, title: pickLang(lang, s.title, s.titleMy), snippet: m, id: s.id));
   }
   for (var i = 0; i < event.performers.length; i++) {
@@ -115,6 +116,22 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
   for (var i = 0; i < info.length; i++) {
     final m = match([info[i].en, info[i].my]);
     if (m != null) hits.add(GuideHit(group: 'info', index: i, title: infoFields[i], snippet: m));
+  }
+  for (var i = 0; i < event.dayNotes.length; i++) {
+    final n = event.dayNotes[i];
+    final m = match([n.title, n.titleMy, n.body, n.bodyMy]);
+    if (m != null) hits.add(GuideHit(group: 'dayNote', index: i, title: pickLang(lang, n.title ?? n.day, n.titleMy), snippet: m));
+  }
+  for (var i = 0; i < event.groups.length; i++) {
+    final g = event.groups[i];
+    final m = match([g.name, g.nameMy]);
+    if (m != null) hits.add(GuideHit(group: 'group', index: i, title: pickLang(lang, g.name, g.nameMy), snippet: m));
+  }
+  final searched = cards ?? event.infoCards;
+  for (var i = 0; i < searched.length; i++) {
+    final c = searched[i];
+    final m = match([c.title, c.titleMy, c.body, c.bodyMy, for (final p in c.phones) ...[p.label, p.labelMy, p.number]]);
+    if (m != null) hits.add(GuideHit(group: 'card', index: i, title: pickLang(lang, c.title, c.titleMy), snippet: m));
   }
   return hits;
 }

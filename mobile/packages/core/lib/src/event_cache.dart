@@ -14,10 +14,13 @@ abstract class KeyValueStore {
 }
 
 class SavedEvent {
-  const SavedEvent({required this.event, required this.announcements, required this.savedAt});
+  const SavedEvent({required this.event, required this.announcements, required this.savedAt, this.infoCards = const []});
   final Map<String, dynamic> event;
   final List<EventAnnouncement> announcements;
   final DateTime savedAt;
+
+  /// The holder-only info cards (Wi-Fi, phones) fetched with the event; empty for copies saved before the conference guide.
+  final List<InfoCard> infoCards;
 }
 
 class EventCache {
@@ -30,12 +33,15 @@ class EventCache {
 
   SavedEvent? read(String eventId) => _parse(store.getString('$prefix$eventId'));
 
-  Future<void> write(String eventId, Map<String, dynamic> event, List<EventAnnouncement> announcements) => store.setString(
+  Future<void> write(String eventId, Map<String, dynamic> event, List<EventAnnouncement> announcements,
+          {List<InfoCard> infoCards = const []}) =>
+      store.setString(
         '$prefix$eventId',
         jsonEncode({
           'savedAt': _now().toUtc().toIso8601String(),
           'event': event,
           'announcements': announcements.map((a) => a.toJson()).toList(),
+          'infoCards': infoCards.map((c) => c.toJson()).toList(),
         }),
       );
 
@@ -85,6 +91,7 @@ class EventCache {
         event: j['event'] as Map<String, dynamic>,
         announcements: ((j['announcements'] as List?) ?? const []).map((a) => EventAnnouncement.fromJson(a as Map<String, dynamic>)).toList(),
         savedAt: DateTime.parse(j['savedAt'] as String).toUtc(),
+        infoCards: ((j['infoCards'] as List?) ?? const []).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList(),
       );
     } catch (_) {
       return null;

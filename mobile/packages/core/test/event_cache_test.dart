@@ -106,4 +106,22 @@ void main() {
       expect(cache.read('e$i'), isNotNull, reason: 'e$i');
     }
   });
+
+  test('info cards round trip and clearAll drops them', () async {
+    final card = InfoCard(id: 'c1', kind: 'CARD', icon: 'wifi', title: 'Wi-Fi', body: 'code 1234', phones: [InfoPhone(label: 'Desk', number: '+95911')]);
+    await cache.write('e1', ev(now), const [], infoCards: [card]);
+    final saved = cache.read('e1')!;
+    expect(saved.infoCards.single.body, 'code 1234');
+    expect(saved.infoCards.single.phones.single.number, '+95911');
+    await cache.clearAll();
+    expect(cache.read('e1'), isNull);
+    expect(store.m.values.any((v) => v.contains('code 1234')), isFalse);
+  });
+
+  test('a copy saved without cards loads with none', () async {
+    await cache.write('e1', ev(now), const []);
+    expect(cache.read('e1')!.infoCards, isEmpty);
+    store.m['${EventCache.prefix}old'] = jsonEncode({'savedAt': now.toIso8601String(), 'event': {'id': 'o'}, 'announcements': []});
+    expect(cache.read('old')!.infoCards, isEmpty);
+  });
 }

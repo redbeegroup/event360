@@ -64,7 +64,25 @@ class Venue {
 }
 
 class ScheduleItem {
-  ScheduleItem({this.id, required this.title, this.titleMy, this.description, this.descriptionMy, this.location, required this.startsAt, required this.endsAt});
+  ScheduleItem({
+    this.id,
+    required this.title,
+    this.titleMy,
+    this.description,
+    this.descriptionMy,
+    this.location,
+    required this.startsAt,
+    required this.endsAt,
+    this.kind,
+    this.kindMy,
+    this.dressCode,
+    this.dressCodeMy,
+    this.note,
+    this.noteMy,
+    this.doorsAt,
+    this.groupIds = const [],
+    this.performerIds = const [],
+  });
   final String? id;
   final String title;
   final String? titleMy;
@@ -73,6 +91,19 @@ class ScheduleItem {
   final String? location;
   final DateTime startsAt;
   final DateTime endsAt;
+
+  /// Conference guide: the session's type label ("Workshop"), what to wear, a note, when doors open.
+  final String? kind;
+  final String? kindMy;
+  final String? dressCode;
+  final String? dressCodeMy;
+  final String? note;
+  final String? noteMy;
+  final DateTime? doorsAt;
+
+  /// Groups the session is for (empty = for everyone) and its speakers, by id.
+  final List<String> groupIds;
+  final List<String> performerIds;
 
   factory ScheduleItem.fromJson(Map<String, dynamic> j) => ScheduleItem(
         id: j['id'] as String?,
@@ -83,11 +114,113 @@ class ScheduleItem {
         location: j['location'] as String?,
         startsAt: _dt(j['startsAt']),
         endsAt: _dt(j['endsAt']),
+        kind: j['kind'] as String?,
+        kindMy: j['kindMy'] as String?,
+        dressCode: j['dressCode'] as String?,
+        dressCodeMy: j['dressCodeMy'] as String?,
+        note: j['note'] as String?,
+        noteMy: j['noteMy'] as String?,
+        doorsAt: _dtn(j['doorsAt']),
+        groupIds: _strings(j['groupIds']),
+        performerIds: _strings(j['performerIds']),
       );
 }
 
+List<String> _strings(Object? v) => ((v as List?) ?? const []).map((x) => x as String).toList();
+
+/// A label for a set of attendees (a stream, a team). A group only decides what "My programme" shows; it never gates anything.
+class EventGroup {
+  const EventGroup({required this.id, required this.name, this.nameMy, this.color});
+  final String id;
+  final String name;
+  final String? nameMy;
+  final String? color;
+
+  factory EventGroup.fromJson(Map<String, dynamic> j) =>
+      EventGroup(id: j['id'] as String, name: j['name'] as String, nameMy: j['nameMy'] as String?, color: j['color'] as String?);
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'nameMy': nameMy, 'color': color};
+}
+
+class InfoPhone {
+  const InfoPhone({required this.label, this.labelMy, required this.number});
+  final String label;
+  final String? labelMy;
+  final String number;
+
+  factory InfoPhone.fromJson(Map<String, dynamic> j) =>
+      InfoPhone(label: (j['label'] as String?) ?? '', labelMy: j['labelMy'] as String?, number: j['number'] as String);
+  Map<String, dynamic> toJson() => {'label': label, 'labelMy': labelMy, 'number': number};
+}
+
+/// An information card of the conference guide. [kind] is CARD, EMERGENCY or CONTACT; cards that are not [isPublic] only reach ticket holders.
+class InfoCard {
+  const InfoCard({
+    required this.id,
+    required this.kind,
+    required this.icon,
+    required this.title,
+    this.titleMy,
+    this.body,
+    this.bodyMy,
+    this.phones = const [],
+    this.isPublic = false,
+  });
+  final String id;
+  final String kind;
+  final String icon;
+  final String title;
+  final String? titleMy;
+  final String? body;
+  final String? bodyMy;
+  final List<InfoPhone> phones;
+  final bool isPublic;
+
+  factory InfoCard.fromJson(Map<String, dynamic> j) => InfoCard(
+        id: j['id'] as String,
+        kind: j['kind'] as String,
+        icon: j['icon'] as String,
+        title: j['title'] as String,
+        titleMy: j['titleMy'] as String?,
+        body: j['body'] as String?,
+        bodyMy: j['bodyMy'] as String?,
+        phones: ((j['phones'] as List?) ?? const []).map((p) => InfoPhone.fromJson(p as Map<String, dynamic>)).toList(),
+        isPublic: j['isPublic'] as bool? ?? false,
+      );
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'icon': icon,
+        'title': title,
+        'titleMy': titleMy,
+        'body': body,
+        'bodyMy': bodyMy,
+        'phones': phones.map((p) => p.toJson()).toList(),
+        'isPublic': isPublic,
+      };
+}
+
+/// The organizer's introduction to one day of the programme; [day] is YYYY-MM-DD in Yangon time.
+class DayNote {
+  const DayNote({required this.day, this.title, this.titleMy, required this.body, this.bodyMy});
+  final String day;
+  final String? title;
+  final String? titleMy;
+  final String body;
+  final String? bodyMy;
+
+  factory DayNote.fromJson(Map<String, dynamic> j) => DayNote(
+        day: j['day'] as String,
+        title: j['title'] as String?,
+        titleMy: j['titleMy'] as String?,
+        body: (j['body'] as String?) ?? '',
+        bodyMy: j['bodyMy'] as String?,
+      );
+  Map<String, dynamic> toJson() => {'day': day, 'title': title, 'titleMy': titleMy, 'body': body, 'bodyMy': bodyMy};
+}
+
 class Performer {
-  Performer({required this.name, this.nameMy, this.role, this.roleMy, this.bio, this.bioMy, this.photoUrl});
+  Performer({this.id, required this.name, this.nameMy, this.role, this.roleMy, this.bio, this.bioMy, this.photoUrl});
+  final String? id;
   final String name;
   final String? nameMy;
   final String? role;
@@ -97,6 +230,7 @@ class Performer {
   final String? photoUrl;
 
   factory Performer.fromJson(Map<String, dynamic> j) => Performer(
+        id: j['id'] as String?,
         name: j['name'] as String,
         nameMy: j['nameMy'] as String?,
         role: j['role'] as String?,
@@ -296,6 +430,10 @@ class EventSummary {
     this.gallery = const [],
     this.faqs = const [],
     this.groupDiscounts = const [],
+    this.conferenceGuide = false,
+    this.groups = const [],
+    this.dayNotes = const [],
+    this.infoCards = const [],
   });
 
   final String id;
@@ -340,6 +478,12 @@ class EventSummary {
 
   /// Group discount tiers (empty when the organizer set none).
   final List<GroupTier> groupDiscounts;
+
+  /// Conference guide switch and its content (empty unless the organizer turned it on). [infoCards] here are the public ones only.
+  final bool conferenceGuide;
+  final List<EventGroup> groups;
+  final List<DayNote> dayNotes;
+  final List<InfoCard> infoCards;
 
   bool get hasPracticalInfo =>
       ageMin != null || !dressCode.isEmpty || !languages.isEmpty || !parking.isEmpty || !accessibility.isEmpty || !whatToBring.isEmpty;
@@ -386,6 +530,10 @@ class EventSummary {
       soldOut: (j['soldOut'] as bool?) ?? false,
       groupDiscounts: ((j['groupDiscounts'] as List?) ?? const []).map((g) => GroupTier.fromJson(g as Map<String, dynamic>)).toList(),
       seating: j['seating'] == null ? null : EventSeating.fromJson(j['seating'] as Map<String, dynamic>),
+      conferenceGuide: j['conferenceGuide'] as bool? ?? false,
+      groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
+      dayNotes: ((j['dayNotes'] as List?) ?? const []).map((x) => DayNote.fromJson(x as Map<String, dynamic>)).toList(),
+      infoCards: ((j['infoCards'] as List?) ?? const []).map((x) => InfoCard.fromJson(x as Map<String, dynamic>)).toList(),
     );
   }
 }
@@ -433,6 +581,7 @@ class MyTicket {
     this.checkedInAt,
     this.eventStatus,
     this.eventSlug,
+    this.groups = const [],
   });
 
   final String id;
@@ -472,6 +621,9 @@ class MyTicket {
   final String? eventStatus;
   final String? eventSlug;
 
+  /// Conference guide groups this ticket belongs to (empty when the guide is off or the ticket has none).
+  final List<EventGroup> groups;
+
   bool get isCheckedIn => status == 'CHECKED_IN';
 
   String? seatText(String lang) => pickLang(lang, seatLabel, seatLabelMy).isEmpty ? null : pickLang(lang, seatLabel, seatLabelMy);
@@ -507,6 +659,7 @@ class MyTicket {
       checkedInAt: _dtn(j['checkedInAt']),
       eventStatus: e['status'] as String?,
       eventSlug: e['slug'] as String?,
+      groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
     );
   }
 
@@ -535,6 +688,7 @@ class MyTicket {
         'checkedInAt': checkedInAt?.toIso8601String(),
         'eventStatus': eventStatus,
         'eventSlug': eventSlug,
+        'groups': groups.map((g) => g.toJson()).toList(),
       };
 
   factory MyTicket.fromJson(Map<String, dynamic> j) => MyTicket(
@@ -562,6 +716,7 @@ class MyTicket {
         checkedInAt: _dtn(j['checkedInAt']),
         eventStatus: j['eventStatus'] as String?,
         eventSlug: j['eventSlug'] as String?,
+        groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
       );
 }
 
