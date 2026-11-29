@@ -278,8 +278,13 @@ export async function saveDayNotesAction(_: FormState, fd: FormData): Promise<Fo
 
 export async function saveInfoCardsAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    const items = parseItems(fd)
-      .filter((c) => text(c.title) !== '')
+    const rows = parseItems(fd).filter((c) => text(c.title) !== '');
+    for (const c of rows) {
+      for (const p of Array.isArray(c.phones) ? (c.phones as Record<string, unknown>[]) : []) {
+        if (text(p.number) !== '' && text(p.label) === '') return { error: 'phoneNeedsLabel' };
+      }
+    }
+    const items = rows
       .map((c) => {
         const kind = c.kind === 'EMERGENCY' || c.kind === 'CONTACT' ? c.kind : 'CARD';
         const phones = (Array.isArray(c.phones) ? (c.phones as Record<string, unknown>[]) : [])

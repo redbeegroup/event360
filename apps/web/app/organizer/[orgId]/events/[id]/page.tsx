@@ -118,8 +118,9 @@ interface Sales {
   recent: { id: string; status: string; createdAt: string; totalMmk: number; quantity: number; buyer: string | null }[];
 }
 
-export default async function EventEditPage({ params }: { params: Promise<{ orgId: string; id: string }> }) {
+export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string }> }) {
   const { orgId, id } = await params;
+  const { guest: editingGuest } = await searchParams;
   const [tr, e, categories, attendees, attendance, codes, streaming, sales, ann, promos, seatMaps, waitlist, me] = await Promise.all([
     t(),
     api<EventDto>(`/organizations/${orgId}/events/${id}`),
@@ -603,7 +604,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                     fields={[...sec.fields]}
                     initial={sec.initial.map((r) => ({ ...r }))}
                     labels={{ add: tr.add, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet }}
-                    removeGuard={sec.kind === 'performers' && guideOn ? { counts: speakerSessions, message: tr.cgRemoveSpeaker } : undefined}
+                    removeGuard={sec.kind === 'performers' ? { counts: speakerSessions, message: tr.cgRemoveSpeaker } : undefined}
                   />
                 </ActionForm>
               </div>
@@ -679,7 +680,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                     <h3>{tr.cgInfo}</h3>
                     <div className="card">
                       <p className="muted">{tr.cgInfoHint}</p>
-                      <ActionForm action={saveInfoCardsAction} submitLabel={tr.cgSaveCards} okText={okText}>
+                      <ActionForm action={saveInfoCardsAction} submitLabel={tr.cgSaveCards} okText={okText} errorText={{ phoneNeedsLabel: tr.cgPhoneLabelRequired }}>
                         {hidden}
                         <InfoCardsEditor
                           key={rowsKey(e.infoCards)}
@@ -689,7 +690,7 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                             starter: tr.cgStarter, addBlank: tr.cgAddBlank, addEmergency: tr.cgAddEmergency, addTeam: tr.cgAddTeam, full: tr.cgCardsFull,
                             icon: tr.cgIcon, icons: iconLabels, title: tr.cgCardTitle, titleMy: tr.cgCardTitleMy, body: tr.cgCardBody, bodyMy: tr.cgCardBodyMy,
                             visibleToAll: tr.cgVisibleAll, teamNote: tr.cgTeamNote, emergencyTag: tr.cgEmergencyTag, teamTag: tr.cgTeamTag,
-                            phones: tr.cgPhones, phoneLabel: tr.cgPhoneLabel, phoneLabelMy: tr.cgPhoneLabelMy, phoneNumber: tr.cgPhoneNumber, addPhone: tr.cgAddPhone,
+                            phones: tr.cgPhones, phoneLabel: tr.cgPhoneLabel, phoneLabelMy: tr.cgPhoneLabelMy, phoneNumber: tr.cgPhoneNumber, phoneLabelRequired: tr.cgPhoneLabelRequired, phoneNumberRequired: tr.cgPhoneNumberRequired, phoneNumberBad: tr.cgPhoneNumberBad, addPhone: tr.cgAddPhone,
                             remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet,
                           }}
                         />
@@ -801,7 +802,8 @@ export default async function EventEditPage({ params }: { params: Promise<{ orgI
                         allGroups={e.groups ?? []}
                         lang={tr.lang}
                         canEdit={canEditTiers && !closed}
-                        labels={{ edit: tr.cgChangeGroups, save: tr.cgSaveGuest, reset: tr.cgResetGroups, byHand: tr.cgByHand, none: tr.cgNoGroup }}
+                        editing={editingGuest === a.id}
+                        labels={{ edit: tr.cgChangeGroups, save: tr.cgSaveGuest, reset: tr.cgResetGroups, byHand: tr.cgByHand, none: tr.cgNoGroup, close: tr.cgCloseGuest }}
                         okText={okText}
                       />
                     </td>

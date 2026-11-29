@@ -37,6 +37,9 @@ export interface InfoCardsLabels {
   phoneLabel: string;
   phoneLabelMy: string;
   phoneNumber: string;
+  phoneLabelRequired: string;
+  phoneNumberRequired: string;
+  phoneNumberBad: string;
   addPhone: string;
   remove: string;
   up: string;
@@ -130,14 +133,22 @@ export function InfoCardsEditor({
             {(special || row.phones.length > 0) && (
               <div className="field">
                 <label>{labels.phones}</label>
-                {row.phones.map((p, k) => (
-                  <div key={k} className="row" style={{ marginBottom: 6 }}>
-                    <input placeholder={labels.phoneLabel} aria-label={labels.phoneLabel} value={p.label} required maxLength={40} onChange={(e) => updatePhone(i, k, { label: e.target.value })} />
-                    <input lang="my" placeholder={labels.phoneLabelMy} aria-label={labels.phoneLabelMy} value={p.labelMy} maxLength={40} onChange={(e) => updatePhone(i, k, { labelMy: e.target.value })} />
-                    <input type="tel" placeholder={labels.phoneNumber} aria-label={labels.phoneNumber} value={p.number} required maxLength={30} pattern="\+?[0-9 ()\-]{3,30}" onChange={(e) => updatePhone(i, k, { number: e.target.value })} />
-                    <button type="button" className="secondary" onClick={() => update(i, { phones: row.phones.filter((_, j) => j !== k) })}>{labels.remove}</button>
-                  </div>
-                ))}
+                {row.phones.map((p, k) => {
+                  // Field-level messages in the portal's language (also block the submit), instead of the API's English ones
+                  const labelMsg = p.label.trim() === '' ? labels.phoneLabelRequired : '';
+                  const numberMsg = p.number.trim() === '' ? labels.phoneNumberRequired : !/^\+?[0-9 ()-]{3,30}$/.test(p.number.trim()) ? labels.phoneNumberBad : '';
+                  return (
+                    <div key={k} style={{ marginBottom: 8 }}>
+                      <div className="row">
+                        <input placeholder={labels.phoneLabel} aria-label={labels.phoneLabel} value={p.label} maxLength={40} ref={(el) => el?.setCustomValidity(labelMsg)} onChange={(e) => updatePhone(i, k, { label: e.target.value })} />
+                        <input lang="my" placeholder={labels.phoneLabelMy} aria-label={labels.phoneLabelMy} value={p.labelMy} maxLength={40} onChange={(e) => updatePhone(i, k, { labelMy: e.target.value })} />
+                        <input type="tel" placeholder={labels.phoneNumber} aria-label={labels.phoneNumber} value={p.number} maxLength={30} ref={(el) => el?.setCustomValidity(numberMsg)} onChange={(e) => updatePhone(i, k, { number: e.target.value })} />
+                        <button type="button" className="secondary" onClick={() => update(i, { phones: row.phones.filter((_, j) => j !== k) })}>{labels.remove}</button>
+                      </div>
+                      {(labelMsg || numberMsg) && (p.label.trim() !== '' || p.number.trim() !== '') && <span className="error small">{labelMsg || numberMsg}</span>}
+                    </div>
+                  );
+                })}
                 <button
                   type="button"
                   className="secondary"

@@ -664,3 +664,7 @@
 "searchDayNotes","Day introductions","နေ့အလိုက် နိဒါန်းများ","user app"
 "searchGroups","Groups","အဖွဲ့များ","user app"
 "infoCallNumber","Call {number}","{number} သို့ ဖုန်းခေါ်ရန်","user app"
+"cgPhoneLabelRequired","Each phone number needs a name, for example ""Medic"".","ဖုန်းနံပါတ်တိုင်းတွင် အမည် လိုအပ်ပါသည်၊ ဥပမာ ""ဆရာဝန်""။","portal"
+"cgPhoneNumberRequired","Enter the phone number.","ဖုန်းနံပါတ် ထည့်ပါ။","portal"
+"cgPhoneNumberBad","Use digits, spaces, brackets or dashes, with an optional + at the start.","ဂဏန်းများ၊ ကွက်လပ်၊ ကွင်းစကွင်းပိတ် သို့မဟုတ် တုံးတိုများသာ သုံးပါ။ အစတွင် + ထည့်နိုင်ပါသည်။","portal"
+"cgCloseGuest","Close","ပိတ်ရန်","portal"
