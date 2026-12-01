@@ -269,3 +269,8 @@ label.check input { width: auto; }
   .stat-tile { padding: 14px; }
   .stat-tile .stat-value { font-size: 1.5rem; overflow-wrap: anywhere; }
 }
+
+/* A plain-language warning the organizer has to read and tick before a setting takes effect */
+.notice-warn { background: var(--amber-bg); color: var(--amber-ink); border-radius: var(--radius); padding: 14px 16px; margin: 12px 0; }
+.notice-warn h4 { margin: 0 0 8px; }
+.notice-warn label.check { font-weight: 600; }

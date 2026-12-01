@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { FormState } from '../actions';
 import { api, ApiError } from '../lib/api';
-import { fromLocalInput } from '../lib/i18n';
+import { cmFail, isHttpUrl, isUuid } from '../lib/community';
+import { fromLocalInput, t } from '../lib/i18n';
 
 const err = (e: unknown): FormState => (e instanceof ApiError ? { error: e.message, problems: e.problems } : { error: (e as Error).message });
 const str = (fd: FormData, k: string) => {
@@ -306,6 +307,137 @@ export async function saveInfoCardsAction(_: FormState, fd: FormData): Promise<F
   } catch (e) {
     return err(e);
   }
+}
+
+// ───────────── Event community ─────────────
+
+const eventPath = (fd: FormData) => `/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`;
+const communityUrl = (fd: FormData, path: string) => `/organizations/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}/${path}`;
+
+/**
+ * One call for every community setting: the switch, the attendee-list mode, needs and leads, and whether companies are
+ * public. Only what the form carries is sent, so each small form changes only its own setting.
+ */
+export async function setCommunityAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const tr = await t();
+    const body: Record<string, unknown> = {};
+    const enabled = fd.get('enabled');
+    if (enabled === 'true' || enabled === 'false') body.enabled = enabled === 'true';
+    const mode = fd.get('attendeeListMode');
+    if (mode === 'OPT_IN' || mode === 'DEFAULT_LISTED') {
+      // Listing by default needs the organizer's tick, unless the event already lists by default
+      if (mode === 'DEFAULT_LISTED' && fd.get('currentMode') !== 'DEFAULT_LISTED' && fd.get('understood') !== 'on') return { error: tr.cmWarnTickNeeded };
+      body.attendeeListMode = mode;
+    }
+    if (fd.has('needsLeadsSet')) body.needsLeads = fd.get('needsLeads') === 'on';
+    if (fd.has('companiesPublicSet')) body.companiesPublic = fd.get('companiesPublic') === 'on';
+    if (Object.keys(body).length === 0) return { error: tr.cmErrInvalid };
+    const r = await api<{ reReviewRequired?: boolean }>(communityUrl(fd, 'community'), { method: 'PUT', json: body });
+    revalidatePath(eventPath(fd));
+    return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
+  } catch (e) {
+    return cmFail(e);
+  }
+}
+
+const COMPANY_TEXT = ['name', 'nameMy', 'label', 'labelMy', 'website', 'description', 'descriptionMy'] as const;
+const COMPANY_MAX: Record<string, number> = { name: 120, nameMy: 120, label: 40, labelMy: 40, website: 200, description: 2000, descriptionMy: 2000 };
+
+/**
+ * Saves the whole company list. Fields are checked here first, in the portal's language. A field the organizer emptied is
+ * sent as null, because a missing key would keep the old value. A newly chosen logo replaces the stored key.
+ */
+export async function saveCompaniesAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const tr = await t();
+    const rows = parseItems(fd);
+    const problems: string[] = [];
+    const items: Record<string, unknown>[] = [];
+    for (const [i, row] of rows.entries()) {
+      const file = fd.get(`file_${i}_logoKey`);
+      const hasFile = file instanceof File && file.size > 0;
+      if (!COMPANY_TEXT.some((k) => text(row[k]) !== '') && !hasFile && text(row.logoKey) === '') continue; // an untouched blank row
+      const who = text(row.name) || `#${i + 1}`;
+      if (text(row.name) === '') {
+        problems.push(tr.cmCoNeedsName(who));
+        continue;
+      }
+      if (COMPANY_TEXT.some((k) => text(row[k]).length > COMPANY_MAX[k])) problems.push(tr.cmCoTooLong(who));
+      if (text(row.website) !== '' && !isHttpUrl(text(row.website))) problems.push(tr.cmCoWebsiteBad(who));
+      const groupIds = ids(row.groupIds);
+      if (groupIds.some((g) => !isUuid(g))) problems.push(tr.cmErrInvalid);
+      items.push({
+        ...(isUuid(text(row.id)) ? { id: text(row.id) } : {}),
+        name: text(row.name),
+        ...Object.fromEntries(COMPANY_TEXT.filter((k) => k !== 'name').map((k) => [k, text(row[k]) === '' ? null : text(row[k])])),
+        logoKey: text(row.logoKey) === '' ? null : text(row.logoKey),
+        groupIds,
+        _file: hasFile ? i : undefined,
+      });
+    }
+    if (problems.length) return { problems };
+    if (items.length > 200) return { error: tr.cmCompaniesFull };
+    for (const item of items) {
+      const at = item._file;
+      delete item._file;
+      if (typeof at === 'number') {
+        const body = new FormData();
+        const file = fd.get(`file_${at}_logoKey`) as File;
+        body.set('file', file, file.name);
+        item.logoKey = (await api<{ key: string }>('/media/images', { method: 'POST', body })).key;
+      }
+    }
+    const r = await api<{ reReviewRequired?: boolean }>(communityUrl(fd, 'companies'), { method: 'PUT', json: { items } });
+    revalidatePath(eventPath(fd));
+    return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
+  } catch (e) {
+    return cmFail(e);
+  }
+}
+
+/** Remove / Restore answer with only { userId, state, source }: the page is re-fetched, never patched from the answer. */
+async function moderate(fd: FormData, op: 'remove' | 'restore'): Promise<FormState> {
+  let done = false;
+  try {
+    const userId = fd.get('userId');
+    if (!isUuid(userId)) return await cmFail(new ApiError(404, null));
+    await api(communityUrl(fd, `community/attendees/${userId}/${op}`), { method: 'POST' });
+    revalidatePath(eventPath(fd));
+    // A restored person is not on the list any more (they are hidden until they join), so the panel they were opened in
+    // goes away: show the result on the page instead of in the form.
+    if (op === 'restore') done = true;
+    else return { ok: 'saved' };
+  } catch (e) {
+    if (op === 'remove' && e instanceof ApiError && e.status === 404) {
+      revalidatePath(eventPath(fd)); // the person left the list meanwhile: show the page as it is now
+      return { error: (await t()).cmErrGone };
+    }
+    return cmFail(e);
+  }
+  if (done) redirect(`${eventPath(fd)}?community=people&done=restored#community-view`);
+  return { ok: 'saved' };
+}
+
+export async function removeAttendeeAction(_: FormState, fd: FormData): Promise<FormState> {
+  return moderate(fd, 'remove');
+}
+
+export async function restoreAttendeeAction(_: FormState, fd: FormData): Promise<FormState> {
+  return moderate(fd, 'restore');
+}
+
+export async function removePostAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const postId = fd.get('postId');
+    if (!isUuid(postId)) return await cmFail(new ApiError(404, null));
+    await api(communityUrl(fd, `community/posts/${postId}/remove`), { method: 'POST' });
+    revalidatePath(eventPath(fd));
+  } catch (e) {
+    return cmFail(e);
+  }
+  // The removed post's panel goes away with the re-fetch, so the result is shown on the page
+  redirect(`${eventPath(fd)}?community=posts&done=post-removed#community-view`);
 }
 
 export async function setTicketGroupsAction(_: FormState, fd: FormData): Promise<FormState> {

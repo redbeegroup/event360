@@ -79,6 +79,13 @@ export interface EventDto {
   groups?: GuideGroupDto[];
   dayNotes?: { day: string; title: string | null; titleMy: string | null; body: string; bodyMy: string | null }[];
   infoCards?: InfoCardDto[];
+  /** Event community switch. The fields below are present only when it is on (organizer view). */
+  community?: boolean;
+  attendeeListMode?: 'OPT_IN' | 'DEFAULT_LISTED';
+  needsLeads?: boolean;
+  companiesPublic?: boolean;
+  companies?: CompanyDto[];
+  attendeeListDefaultSince?: string | null;
   ticketTypes: TicketTypeDto[];
   groupDiscounts?: { minQuantity: number; percentBp: number }[];
   /** Set when the event has a venue seat map */
@@ -113,4 +120,75 @@ export interface InfoCardDto {
   bodyMy: string | null;
   phones: { label: string; labelMy: string; number: string }[];
   isPublic: boolean;
+}
+
+export interface CompanyDto {
+  id: string;
+  name: string;
+  nameMy: string | null;
+  logoKey: string | null;
+  logoUrl: string | null;
+  description: string | null;
+  descriptionMy: string | null;
+  website: string | null;
+  label: string | null;
+  labelMy: string | null;
+  groupIds: string[];
+}
+
+/** Event community, staff side. Only what the person chose to show; never an account phone. */
+export interface StaffPersonDto {
+  userId: string;
+  name: string;
+  company: string | null;
+  jobTitle: string | null;
+  headline: string | null;
+  photoUrl: string | null;
+  listedByDefault: boolean;
+  state: 'LISTED' | 'REMOVED';
+  source: 'JOINED' | 'DEFAULT';
+  visible: boolean;
+  /** Set for a removed person, who carries nothing else (no contacts, company, title, headline or photo) */
+  removedAt?: string | null;
+}
+
+export interface ContactDto {
+  kind: 'EMAIL' | 'PHONE' | 'LINK' | string;
+  value: string;
+  label: string | null;
+}
+
+export interface ModerationPostDto {
+  id: string;
+  kind: 'NEED' | 'OFFER';
+  body: string;
+  createdAt: string;
+  author: {
+    userId: string;
+    name: string;
+    company: string | null;
+    jobTitle: string | null;
+    headline: string | null;
+    photoUrl: string | null;
+    listedByDefault: boolean;
+    state: 'NONE' | 'LISTED' | 'HIDDEN' | 'REMOVED';
+  };
+  removedAt: string | null;
+  deletedByAuthor: boolean;
+  reports: { count: number; reasons: string[] };
+}
+
+export interface AdminReportDto extends ModerationPostDto {
+  event: { id: string; title: string; organizationId: string };
+}
+
+export interface AdminProfileDto {
+  userId: string;
+  name: string;
+  company: string | null;
+  jobTitle: string | null;
+  headline: string | null;
+  photoUrl: string | null;
+  contacts: ContactDto[];
+  exists: boolean;
 }

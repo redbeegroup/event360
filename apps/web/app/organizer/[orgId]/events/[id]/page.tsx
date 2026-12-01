@@ -7,6 +7,8 @@ import { StatTile } from '../../../../components/StatTile';
 import { ApiError, api, getMe } from '../../../../lib/api';
 import { ListEditor, type FieldDef } from '../../../../components/ListEditor';
 import { GroupsEditor } from '../../../../components/GroupsEditor';
+import { CommunityModeForm } from '../../../../components/CommunityModeForm';
+import { CommunityModeration } from '../../../../components/CommunityModeration';
 import { InfoCardsEditor } from '../../../../components/InfoCardsEditor';
 import { TicketGroupsControl } from '../../../../components/TicketGroupsControl';
 import { AttendanceLive, CrewCodeForm, type CrewLabels } from '../../../../components/CrewCheckin';
@@ -25,6 +27,8 @@ import {
   deleteTicketTypeAction,
   saveListAction,
   setConferenceGuideAction,
+  setCommunityAction,
+  saveCompaniesAction,
   saveGroupsAction,
   saveDayNotesAction,
   saveInfoCardsAction,
@@ -118,9 +122,9 @@ interface Sales {
   recent: { id: string; status: string; createdAt: string; totalMmk: number; quantity: number; buyer: string | null }[];
 }
 
-export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string }> }) {
+export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string; community?: string; q?: string; state?: string; cursor?: string; person?: string; post?: string; done?: string }> }) {
   const { orgId, id } = await params;
-  const { guest: editingGuest } = await searchParams;
+  const { guest: editingGuest, ...sp } = await searchParams;
   const [tr, e, categories, attendees, attendance, codes, streaming, sales, ann, promos, seatMaps, waitlist, me] = await Promise.all([
     t(),
     api<EventDto>(`/organizations/${orgId}/events/${id}`),
@@ -194,6 +198,121 @@ export default async function EventEditPage({ params, searchParams }: { params: 
     map: tr.cgIconMap, parking: tr.cgIconParking, schedule: tr.cgIconSchedule, star: tr.cgIconStar, emergency: tr.cgIconEmergency, team: tr.cgIconTeam,
   };
   const okText = { saved: tr.saved, rereview: tr.reReview, mapSaved: tr.stMapSaved, mapCleared: tr.stMapCleared };
+  const communityOn = !!e.community;
+  const listMode = e.attendeeListMode ?? 'OPT_IN';
+  const modView = communityOn && canEditTiers && (sp.community === 'people' || sp.community === 'posts') ? sp.community : null;
+  const companyFields: FieldDef[] = [
+    { name: 'name', label: tr.cmCoName, required: true },
+    { name: 'nameMy', label: tr.cmCoNameMy, lang: 'my' },
+    { name: 'logoKey', label: tr.cmCoLogo, type: 'image' },
+    { name: 'label', label: tr.cmCoLabel },
+    { name: 'labelMy', label: tr.cmCoLabelMy, lang: 'my' },
+    { name: 'website', label: tr.cmCoWebsite },
+    { name: 'description', label: tr.cmCoDesc, type: 'textarea' },
+    { name: 'descriptionMy', label: tr.cmCoDescMy, type: 'textarea', lang: 'my' },
+    ...(guideOn && groupOptions.length ? [{ name: 'groupIds', label: tr.cmCoGroups, type: 'multi' as const, options: groupOptions, hint: tr.cgEveryone }] : []),
+  ];
+  const companyRows = (e.companies ?? []).map((c) => ({
+    id: c.id, name: c.name, nameMy: c.nameMy ?? '', logoKey: c.logoKey ?? '', _url: c.logoUrl ?? '', label: c.label ?? '', labelMy: c.labelMy ?? '',
+    website: c.website ?? '', description: c.description ?? '', descriptionMy: c.descriptionMy ?? '', groupIds: (c.groupIds ?? []).join(','),
+  }));
+  const communitySection = canEditTiers ? (
+    <section id="community">
+      <h2>{tr.cmTitle}</h2>
+      <div className="card">
+        <p className="muted">{tr.cmHint}</p>
+        <p>{communityOn ? tr.cmIsOn : tr.cmIsOff}</p>
+        {communityOn && <p className="muted small">{tr.cmOffNote}</p>}
+        {!closed && (
+          <ActionForm
+            action={setCommunityAction}
+            submitLabel={communityOn ? tr.cmTurnOff : tr.cmTurnOn}
+            variant="secondary"
+            confirm={!communityOn && e.status === 'PUBLISHED' ? tr.cmOnConfirm : undefined}
+            okText={okText}
+          >
+            {hidden}
+            <input type="hidden" name="enabled" value={communityOn ? 'false' : 'true'} />
+          </ActionForm>
+        )}
+      </div>
+      {communityOn && (
+        <>
+          {!closed && (
+            <>
+              <h3>{tr.cmModeTitle}</h3>
+              <div className="card">
+                {listMode === 'DEFAULT_LISTED' && (
+                  <p className="muted">{e.attendeeListDefaultSince ? tr.cmDefaultSince(fmtDate(e.attendeeListDefaultSince, tr.lang)) : tr.cmDefaultPending}</p>
+                )}
+                <CommunityModeForm
+                  action={setCommunityAction}
+                  orgId={orgId}
+                  eventId={id}
+                  current={listMode}
+                  okText={okText}
+                  labels={{
+                    optIn: tr.cmModeOptIn, optInHint: tr.cmModeOptInHint, byDefault: tr.cmModeDefault, byDefaultHint: tr.cmModeDefaultHint,
+                    warnTitle: tr.cmWarnTitle, warn: [tr.cmWarn1, tr.cmWarn2, tr.cmWarn3, tr.cmWarn4, tr.cmWarn5], tick: tr.cmWarnTick,
+                    save: tr.cmSaveMode, confirmDefault: tr.cmConfirmDefault, confirmOptIn: tr.cmConfirmOptIn,
+                  }}
+                />
+              </div>
+              <h3>{tr.cmNeedsTitle}</h3>
+              <div className="card">
+                <p className="muted">{tr.cmNeedsHint}</p>
+                <ActionForm action={setCommunityAction} submitLabel={tr.save} variant="secondary" okText={okText}>
+                  {hidden}
+                  <input type="hidden" name="needsLeadsSet" value="1" />
+                  <label className="check"><input type="checkbox" name="needsLeads" defaultChecked={!!e.needsLeads} /> {tr.cmNeedsOn}</label>
+                </ActionForm>
+              </div>
+              <h3>{tr.cmCompaniesTitle}</h3>
+              <div className="card">
+                <p className="muted">{tr.cmCompaniesHint}</p>
+                <ActionForm action={setCommunityAction} submitLabel={tr.save} variant="secondary" okText={okText}>
+                  {hidden}
+                  <input type="hidden" name="companiesPublicSet" value="1" />
+                  <label className="check"><input type="checkbox" name="companiesPublic" defaultChecked={!!e.companiesPublic} /> {tr.cmCompaniesPublic}</label>
+                  <p className="muted small">{tr.cmCompaniesPublicHint}</p>
+                </ActionForm>
+              </div>
+              <div className="card">
+                <ActionForm action={saveCompaniesAction} submitLabel={tr.cmSaveCompanies} okText={okText}>
+                  {hidden}
+                  <ListEditor
+                    key={rowsKey(companyRows)}
+                    fields={companyFields}
+                    initial={companyRows.map((r) => ({ ...r }))}
+                    max={200}
+                    labels={{ add: tr.cmAddCompany, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet, full: tr.cmCompaniesFull }}
+                  />
+                </ActionForm>
+              </div>
+            </>
+          )}
+          <h3>{tr.cmModTitle}</h3>
+          <div className="card">
+            <p className="muted">{tr.cmModHint}</p>
+            <div className="row">
+              <Link className="btn btn-outline" href={`/organizer/${orgId}/events/${id}?community=people#community-view`}>{tr.cmOpenPeople}</Link>
+              <Link className="btn btn-outline" href={`/organizer/${orgId}/events/${id}?community=posts#community-view`}>{tr.cmOpenPosts}</Link>
+            </div>
+            {modView && (
+              <CommunityModeration
+                orgId={orgId}
+                eventId={id}
+                query={{ view: modView, q: sp.q, state: sp.state, cursor: sp.cursor, person: sp.person, post: sp.post, done: sp.done }}
+                tr={tr}
+                canRemove
+                okText={okText}
+              />
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  ) : null;
   return (
     <>
       <EventHeader orgId={orgId} event={e} active="edit" />
@@ -700,6 +819,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                 )}
               </section>
             )}
+            {sec.kind === 'performers' && communitySection}
             </Fragment>
           ))}
 
@@ -712,6 +832,8 @@ export default async function EventEditPage({ params, searchParams }: { params: 
           </div>
         </>
       )}
+
+      {closed && communitySection}
 
       {e.status === 'PUBLISHED' && (
         <section>

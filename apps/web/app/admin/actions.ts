@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { FormState } from '../actions';
 import { api, ApiError } from '../lib/api';
+import { cmFail, isUuid } from '../lib/community';
 import { fromLocalInput } from '../lib/i18n';
 
 const err = (e: unknown): FormState => (e instanceof ApiError ? { error: e.message, problems: e.problems } : { error: (e as Error).message });
@@ -351,5 +352,35 @@ export async function voidPayoutAction(_: FormState, fd: FormData): Promise<Form
     // 409: already voided (another admin, or a double click). Keep the message on screen; the next load shows the voided row.
     if (e instanceof ApiError && e.status === 409) return { error: 'alreadyVoided' };
     return err(e);
+  }
+}
+
+// ───────────── Event community (reports and profiles) ─────────────
+
+export async function adminRemovePostAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const postId = fd.get('postId');
+    if (!isUuid(postId)) return await cmFail(new ApiError(404, null));
+    await api(`/admin/community/posts/${postId}/remove`, { method: 'POST' });
+    revalidatePath('/admin/community');
+  } catch (e) {
+    return cmFail(e);
+  }
+  redirect('/admin/community?done=post-removed');
+}
+
+/** `photo` and/or `text`: the stored photo is deleted, or company, job title, short line and contacts are emptied. */
+export async function adminClearProfileAction(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const userId = fd.get('userId');
+    if (!isUuid(userId)) return await cmFail(new ApiError(404, null));
+    const photo = fd.get('photo') === 'true';
+    const text = fd.get('text') === 'true';
+    if (!photo && !text) return await cmFail(new ApiError(400, null));
+    await api(`/admin/community/profiles/${userId}/clear`, { method: 'POST', json: { photo, text } });
+    revalidatePath('/admin/community');
+    return { ok: 'saved' };
+  } catch (e) {
+    return cmFail(e);
   }
 }

@@ -33,12 +33,15 @@ export function ListEditor({
   initial,
   labels,
   removeGuard,
+  max,
 }: {
   fields: FieldDef[];
   initial: Row[];
-  labels: { add: string; remove: string; up: string; empty: string };
+  labels: { add: string; remove: string; up: string; empty: string; /** Shown instead of the add button once `max` rows are in. */ full?: string };
   /** Asks before removing a row that other things point at: `counts` is by row id, `message` has `{n}` for the count. */
   removeGuard?: { counts: Record<string, number>; message: string };
+  /** Most rows allowed; at the limit the add button is replaced by `labels.full`. */
+  max?: number;
 }) {
   const blank = (): Row => Object.fromEntries(fields.map((f) => [f.name, '']));
   const [rows, setRows] = useState<Row[]>(initial);
@@ -122,9 +125,13 @@ export function ListEditor({
           </div>
         </div>
       ))}
-      <button type="button" className="secondary" onClick={() => setRows((r) => [...r, blank()])} style={{ marginBottom: 12 }}>
-        + {labels.add}
-      </button>
+      {max !== undefined && rows.length >= max ? (
+        labels.full && <p className="muted">{labels.full}</p>
+      ) : (
+        <button type="button" className="secondary" onClick={() => setRows((r) => [...r, blank()])} style={{ marginBottom: 12 }}>
+          + {labels.add}
+        </button>
+      )}
     </div>
   );
 }

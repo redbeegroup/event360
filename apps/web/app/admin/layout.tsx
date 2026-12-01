@@ -13,6 +13,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const items = [
     { href: '/admin/organizations', label: tr.organizations },
     { href: '/admin/events', label: tr.events },
+    { href: '/admin/community', label: tr.cmAdminNav },
     { href: '/admin/venues', label: tr.smVenues },
     { href: '/admin/finance', label: tr.finance },
     { href: '/admin/ops', label: tr.operations },
