@@ -189,7 +189,8 @@ run('Organizer orders', () => {
     it('two digits do not search phones; they only match order-number prefixes', async () => {
       const q = '97'; // every test phone contains 97 or starts +9597 here
       const r = await list(`?q=${q}&limit=100`).expect(200);
-      for (const o of r.body.orders) expect(o.id.toLowerCase().startsWith(q)).toBe(true);
+      // A match by buyer name is legitimate too: the random tag in the test buyer's name can itself contain "97".
+      for (const o of r.body.orders) expect(o.id.toLowerCase().startsWith(q) || (o.buyer?.name ?? '').includes(q)).toBe(true);
     });
 
     it('search by the first 8 characters of the order id', async () => {
