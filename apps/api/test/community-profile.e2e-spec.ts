@@ -9,8 +9,11 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { ProfilePhotoStore, StoredPhoto } from '../src/modules/community/photo-store';
+import { ProfileService } from '../src/modules/community/profile.service';
+import { stripImageMetadata } from '../src/modules/community/image-strip';
 import { NotifyService } from '../src/modules/notifications/notify.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { jpeg, png as fixturePng } from './community-images';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(90_000);
@@ -19,7 +22,7 @@ class MemoryPhotoStore extends ProfilePhotoStore {
   files = new Map<string, StoredPhoto>();
   private n = 0;
   async put(buf: Buffer, mime: string) {
-    const key = `test/private/profile-photos/${++this.n}-${randomBytes(4).toString('hex')}`;
+    const key = `${process.env.S3_PREFIX ?? 'dev'}/private/profile-photos/${++this.n}-${randomBytes(4).toString('hex')}.png`;
     this.files.set(key, { body: buf, contentType: mime });
     return key;
   }
@@ -31,7 +34,7 @@ class MemoryPhotoStore extends ProfilePhotoStore {
   }
 }
 
-const png = (tail = 'a') => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(tail)]);
+const png = (_tail = 'a') => fixturePng();
 const PROFILE_KEYS = ['displayName', 'company', 'jobTitle', 'headline', 'photoUrl', 'contacts', 'showCompany', 'showJobTitle', 'showHeadline', 'showPhoto', 'exists'];
 
 run('Community: my profile', () => {
@@ -190,10 +193,12 @@ run('Community: my profile', () => {
     const own = await http.get('/v1/me/profile/photo').set(u.h).expect(200);
     expect(own.headers['cache-control']).toBe('private, no-store');
     expect(own.headers['content-type']).toContain('image/png');
-    expect(Buffer.from(own.body).equals(bytes)).toBe(true);
+    expect(Buffer.from(own.body).equals(stripImageMetadata(bytes, 'image/png'))).toBe(true);
 
     // the public, unauthenticated, cacheable route must not serve it, under any spelling of the key
-    for (const k of [key, `dev/images/../private/profile-photos/${key.split('/').pop()}`, key.replace('test/', 'dev/')]) {
+    const prefix = process.env.S3_PREFIX ?? 'dev';
+    expect(key.startsWith(`${prefix}/private/profile-photos/`)).toBe(true);
+    for (const k of [key, `${prefix}/images/../private/profile-photos/${key.split('/').pop()}`]) {
       const pub = await http.get(`/v1/media/${k}`);
       expect(pub.status).toBe(404);
       expect(pub.headers['cache-control']).toBe('no-store');
@@ -269,6 +274,82 @@ run('Community: my profile', () => {
     const after = (await http.get('/v1/me/profile').set(u.h).expect(200)).body;
     expect(after).toMatchObject({ displayName: 'Leaver', company: null, exists: false, photoUrl: null });
     await http.delete('/v1/me/profile').set(u.h).expect(204);
+  });
+
+  it('uploaded photos are stored without EXIF / GPS / XMP', async () => {
+    const u = await consumer();
+    const src = jpeg(6);
+    expect(src.includes(Buffer.from('GPSLatitudeRef'))).toBe(true);
+    await upload(u, src, 'image/jpeg').expect(200);
+    const key = (await prisma.profile.findUniqueOrThrow({ where: { userId: u.id } })).photoKey!;
+    const stored = store.files.get(key)!.body;
+    for (const m of ['GPS', 'secret-home', 'xap', 'comment-with-location']) expect(stored.includes(Buffer.from(m))).toBe(false);
+    const served = await http.get('/v1/me/profile/photo').set(u.h).expect(200);
+    expect(Buffer.from(served.body).equals(stored)).toBe(true);
+    // too large in pixels
+    await upload(u, jpeg(1, [7000, 10]), 'image/jpeg').expect(400);
+  });
+
+  it('text fields refuse control characters, NUL and bidi overrides; links must be http(s)', async () => {
+    const u = await consumer();
+    await put(u, { displayName: 'Safe Name' }).expect(200);
+    const c = (kind: string, value: string, label: string | null = null) => ({ kind, value, label, show: true });
+    for (const b of [
+      { displayName: 'Ko\u0000Aung' },
+      { displayName: 'evil\u202egnp' },
+      { company: 'Acme\u0000' },
+      { company: 'Ac\u202eme' },
+      { jobTitle: 'CTO\nboss' },
+      { headline: 'a\u200bb' },
+      { contacts: [c('EMAIL', 'a@b.co', 'la\u0000bel')] },
+      { contacts: [c('LINK', 'javascript:alert(1)')] },
+      { contacts: [c('LINK', 'https://')] },
+      { contacts: [c('LINK', 'https://exa mple.com')] },
+      { contacts: [c('PHONE', '+95 9\u0000123')] },
+    ]) {
+      const r = await put(u, b);
+      expect([JSON.stringify(b), r.status]).toEqual([JSON.stringify(b), 400]);
+    }
+    await put(u, { company: 'က\u200dက', contacts: [c('LINK', 'https://example.com/a?b=1')] }).expect(200);
+    expect((await http.get('/v1/me/profile').set(u.h).expect(200)).body.displayName).toBe('Safe Name');
+  });
+
+  it('phone numbers in disguise are refused as names', async () => {
+    const u = await consumer();
+    for (const displayName of ['ဝ၉ ၁၂၃ ၄၅၆ ၇၈၉', '09/123/456/789', '09_123_456_789', '09–123–456–789', '09,123,456,789', '０９１２３４５６７８９', '09\u200b123\u200b456\u200b789']) {
+      await put(u, { displayName }).expect(400);
+    }
+    await put(u, { displayName: 'ဝင်းမြင့်' }).expect(200);
+  });
+
+  it('concurrent photo changes leave exactly one stored file', async () => {
+    const u = await consumer();
+    const svc = app.get(ProfileService);
+    const f = () => ({ buffer: png(), mimetype: 'image/png' }) as Express.Multer.File;
+    const before = store.files.size;
+    await Promise.all([svc.setPhoto(u.id, f()), svc.setPhoto(u.id, f()), svc.setPhoto(u.id, f())]);
+    expect(store.files.size).toBe(before + 1);
+    const key = (await prisma.profile.findUniqueOrThrow({ where: { userId: u.id } })).photoKey!;
+    expect(store.files.has(key)).toBe(true);
+    // a delete racing a replace: whatever the order, no file is left without a profile pointing at it
+    await Promise.all([svc.delete(u.id), svc.setPhoto(u.id, f()), svc.clearPhoto(u.id)]);
+    const p = await prisma.profile.findUnique({ where: { userId: u.id } });
+    expect(store.files.size).toBe(before + (p?.photoKey ? 1 : 0));
+    if (p?.photoKey) expect(store.files.has(p.photoKey)).toBe(true);
+  });
+
+  it('photo bytes for other viewers need showPhoto; the owner path does not', async () => {
+    const u = await consumer();
+    const svc = app.get(ProfileService);
+    await upload(u, png()).expect(200);
+    expect(await svc.photoBytes(u.id)).not.toBeNull();
+    expect(await svc.sharedPhotoBytes(u.id)).toBeNull();
+    await put(u, { showPhoto: true }).expect(200);
+    expect(await svc.sharedPhotoBytes(u.id)).not.toBeNull();
+    const p = await prisma.profile.findUniqueOrThrow({ where: { userId: u.id } });
+    expect(svc.toPublicFields({ displayName: 'X' }, p).hasPhoto).toBe(true);
+    await put(u, { showPhoto: false }).expect(200);
+    expect(await svc.sharedPhotoBytes(u.id)).toBeNull();
   });
 
   it('signed out is 401 on every profile route', async () => {

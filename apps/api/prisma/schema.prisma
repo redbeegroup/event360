@@ -1425,6 +1425,7 @@ model EventPost {
 
   @@index([eventId, kind, createdAt])
   @@index([userId])
+  @@index([removedById])
   @@map("event_posts")
 }
 
