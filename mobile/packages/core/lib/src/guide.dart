@@ -55,10 +55,10 @@ bool guideLinkVisible({required DateTime endsAt, required DateTime now}) => now.
 class GuideHit {
   const GuideHit({required this.group, required this.index, required this.title, this.snippet, this.id});
 
-  /// 'schedule' | 'lineup' | 'faq' | 'info' | 'dayNote' | 'group' | 'card'
+  /// 'schedule' | 'lineup' | 'faq' | 'info' | 'dayNote' | 'group' | 'card' | 'company'
   final String group;
 
-  /// Position in the event's own list for that group (`event.schedule`, `event.performers`, `event.faqs`, [infoFields] for 'info', `event.dayNotes`, `event.groups`, or the cards searched),
+  /// Position in the event's own list for that group (`event.schedule`, `event.performers`, `event.faqs`, [infoFields] for 'info', `event.dayNotes`, `event.groups`, or the cards or companies searched),
   /// never in a re-sorted or day-grouped list.
   final int index;
 
@@ -74,7 +74,8 @@ const infoFields = ['Dress code', 'Languages', 'Parking', 'Accessibility', 'What
 /// Case-insensitive search of one event's guide content in both languages. One hit per item (never per field).
 /// [lang] only picks which language the hit's title and snippet are shown in.
 /// [cards] are the info cards to search; null means the event's own (public) ones, an empty list means none.
-List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en', List<InfoCard>? cards}) {
+/// [companies] likewise (null: the event's own). People and posts are never searched.
+List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en', List<InfoCard>? cards, List<EventCompany>? companies}) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
 
@@ -145,6 +146,12 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
     final c = searched[i];
     final m = matchPairs([(c.title, c.titleMy), (c.body, c.bodyMy), for (final p in c.phones) ...[(p.label, p.labelMy), (p.number, null)]]);
     if (m != null) hits.add(GuideHit(group: 'card', index: i, title: pickLang(lang, c.title, c.titleMy), snippet: m));
+  }
+  final firms = companies ?? event.companies;
+  for (var i = 0; i < firms.length; i++) {
+    final c = firms[i];
+    final m = matchPairs([(c.name, c.nameMy), (c.label, c.labelMy), (c.description, c.descriptionMy)]);
+    if (m != null) hits.add(GuideHit(group: 'company', index: i, title: pickLang(lang, c.name, c.nameMy), snippet: m));
   }
   return hits;
 }

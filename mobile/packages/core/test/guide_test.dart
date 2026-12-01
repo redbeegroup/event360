@@ -306,4 +306,51 @@ void main() {
       expect(one('hunter2', 'card', cards: const []), isNull);
     });
   });
+
+  group('searchEvent companies', () {
+    final event = EventSummary.fromJson({
+      'id': 'e1',
+      'slug': 'conf',
+      'status': 'PUBLISHED',
+      'title': 'Conf',
+      'format': 'IN_PERSON',
+      'isFree': false,
+      'startsAt': '2027-01-15T02:00:00Z',
+      'endsAt': '2027-01-16T10:00:00Z',
+      'category': {'nameEn': 'Business'},
+      'organization': {'name': 'Org'},
+      'ticketTypes': [],
+      'community': true,
+      'companies': [
+        {'id': 'c1', 'name': 'Acme Pumps', 'nameMy': 'အက်မီ', 'label': 'Gold sponsor', 'labelMy': 'ရွှေကျောက်ထောက်ပံ့', 'description': 'Water pumps and pipes', 'descriptionMy': 'ရေစုပ်စက်'},
+        {'id': 'c2', 'name': 'Zeta'},
+      ],
+    });
+    List<GuideHit> find(String q, {String lang = 'en', List<EventCompany>? companies}) =>
+        searchEvent(event, q, lang: lang, companies: companies).where((h) => h.group == 'company').toList();
+
+    test('by name, label and description, in both languages', () {
+      for (final q in ['acme', 'gold', 'pipes', 'အက်မီ', 'ရွှေ', 'ရေစုပ်']) {
+        final h = find(q);
+        expect([q, h.length, h.isEmpty ? null : h.single.index], [q, 1, 0]);
+      }
+      expect(find('zeta').single.index, 1);
+    });
+    test('title follows the app language', () {
+      expect(find('acme', lang: 'en').single.title, 'Acme Pumps');
+      expect(find('acme', lang: 'my').single.title, 'အက်မီ');
+    });
+    test('a company with no Myanmar text still shows in English for a Myanmar user', () {
+      expect(find('zeta', lang: 'my').single.title, 'Zeta');
+    });
+    test('an empty list finds none; an explicit list replaces the event\'s own', () {
+      expect(find('acme', companies: const []), isEmpty);
+      final only = find('zeta', companies: [event.companies[1]]);
+      expect(only.single.index, 0);
+      expect(find('acme', companies: [event.companies[1]]), isEmpty);
+    });
+    test('people and posts are never searched', () {
+      expect(searchEvent(event, 'secret').where((h) => h.group == 'company'), isEmpty);
+    });
+  });
 }

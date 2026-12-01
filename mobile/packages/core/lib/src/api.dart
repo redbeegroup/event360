@@ -1,7 +1,10 @@
+import 'dart:typed_data' show Uint8List;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'app_config.dart';
+import 'community.dart';
 import 'crew.dart';
 import 'streams.dart';
 import 'models.dart';
@@ -26,6 +29,7 @@ class ApiException implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isForbidden => status == 403;
   bool get isNotFound => status == 404;
+  bool get isGone => status == 410;
   bool get isNetwork => status == null;
 
   @override
@@ -216,8 +220,10 @@ class Event360Api {
 
   // ───── Registration & tickets ─────
 
-  Future<List<String>> register(String eventId, String ticketTypeId, int quantity) => _call(
-        () => _dio.post('/events/$eventId/registrations', data: {'ticketTypeId': ticketTypeId, 'quantity': quantity}),
+  /// [listNoticeShown]: true when the buyer was shown the "this event lists attendees by name" notice before confirming.
+  Future<List<String>> register(String eventId, String ticketTypeId, int quantity, {bool listNoticeShown = false}) => _call(
+        () => _dio.post('/events/$eventId/registrations',
+            data: {'ticketTypeId': ticketTypeId, 'quantity': quantity, if (listNoticeShown) 'listNoticeShown': true}),
         (d) => ((d as Map<String, dynamic>)['ticketIds'] as List).cast<String>(),
       );
 
@@ -264,9 +270,10 @@ class Event360Api {
   /// Creates an order (free → confirmed with tickets; paid → seats held for 10 minutes).
   ///
   /// [seats] (seated events) are seat keys; they are claimed all or none, and a 409 carries [ApiException.takenSeats].
+  /// [listNoticeShown]: true when the buyer was shown the attendee-list notice before confirming (sent only when true).
   /// [waitlistEntryId] buys from the buyer's live waitlist offer (see [myWaitlist]); other types may be added from normal sale.
   Future<Order> createOrder(String eventId, Map<String, int> quantities,
-          {required String idempotencyKey, String channel = 'APP', String? promoCode, List<String> seats = const [], String? waitlistEntryId}) =>
+          {required String idempotencyKey, String channel = 'APP', String? promoCode, List<String> seats = const [], String? waitlistEntryId, bool listNoticeShown = false}) =>
       _call(
         () => _dio.post('/events/$eventId/orders', data: {
           'items': [for (final e in quantities.entries) if (e.value > 0) {'ticketTypeId': e.key, 'quantity': e.value}],
@@ -275,6 +282,7 @@ class Event360Api {
           'channel': channel,
           if (promoCode != null && promoCode.isNotEmpty) 'promoCode': promoCode,
           if (waitlistEntryId != null) 'waitlistEntryId': waitlistEntryId,
+          if (listNoticeShown) 'listNoticeShown': true,
         }),
         (d) => Order.fromJson(d as Map<String, dynamic>),
       );
@@ -335,6 +343,75 @@ class Event360Api {
         () => _dio.get('/me/events/${Uri.encodeComponent(eventId)}/info'),
         (d) => (d as List).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList(),
       );
+
+  // ───── Event community (signed in; every response is private and never cached) ─────
+
+  Future<MyProfile> myProfile() => _call(() => _dio.get('/me/profile'), (d) => MyProfile.fromJson(d as Map<String, dynamic>));
+
+  /// Sends only the keys given; a missing key keeps the value, `null` clears it.
+  Future<MyProfile> saveProfile(Map<String, dynamic> fields) =>
+      _call(() => _dio.put('/me/profile', data: fields), (d) => MyProfile.fromJson(d as Map<String, dynamic>));
+
+  Future<void> deleteProfile() => _call(() => _dio.delete('/me/profile'), (_) {});
+
+  Future<MyProfile> uploadProfilePhoto(List<int> bytes, String filename) => _call(
+        () => _dio.put('/me/profile/photo', data: FormData.fromMap({'file': MultipartFile.fromBytes(bytes, filename: filename)})),
+        (d) => MyProfile.fromJson(d as Map<String, dynamic>),
+      );
+
+  Future<MyProfile> deleteProfilePhoto() => _call(() => _dio.delete('/me/profile/photo'), (d) => MyProfile.fromJson(d as Map<String, dynamic>));
+
+  String _community(String eventId) => '/me/events/${Uri.encodeComponent(eventId)}';
+
+  Future<CommunityState> community(String eventId) =>
+      _call(() => _dio.get('${_community(eventId)}/community'), (d) => CommunityState.fromJson(d as Map<String, dynamic>));
+
+  /// Join (true) or hide (false) on the attendee list. Returns the new state.
+  Future<CommunityState> setListed(String eventId, bool listed) => _call(
+        () => _dio.put('${_community(eventId)}/listing', data: {'listed': listed}),
+        (d) => CommunityState.fromJson(d as Map<String, dynamic>),
+      );
+
+  Future<CommunityPage<CommunityPerson>> communityPeople(String eventId, {String? q, String? cursor}) => _call(
+        () => _dio.get('${_community(eventId)}/attendees', queryParameters: {if (q != null && q.isNotEmpty) 'q': q, if (cursor != null) 'cursor': cursor}),
+        (d) => CommunityPage.fromJson(d as Map<String, dynamic>, CommunityPerson.fromJson),
+      );
+
+  /// One person, with the contact details they chose to show.
+  Future<CommunityPerson> communityPerson(String eventId, String userId) => _call(
+        () => _dio.get('${_community(eventId)}/attendees/${Uri.encodeComponent(userId)}'),
+        (d) => CommunityPerson.fromJson(d as Map<String, dynamic>),
+      );
+
+  /// [kind] is NEED or OFFER.
+  Future<CommunityPage<CommunityPost>> communityPosts(String eventId, String kind, {String? cursor}) => _call(
+        () => _dio.get('${_community(eventId)}/posts', queryParameters: {'kind': kind, if (cursor != null) 'cursor': cursor}),
+        (d) => CommunityPage.fromJson(d as Map<String, dynamic>, CommunityPost.fromJson),
+      );
+
+  Future<CommunityPost> createPost(String eventId, String kind, String body) => _call(
+        () => _dio.post('${_community(eventId)}/posts', data: {'kind': kind, 'body': body}),
+        (d) => CommunityPost.fromJson(d as Map<String, dynamic>),
+      );
+
+  Future<void> deletePost(String eventId, String postId) => _call(() => _dio.delete('${_community(eventId)}/posts/${Uri.encodeComponent(postId)}'), (_) {});
+
+  Future<void> reportPost(String eventId, String postId, {String? reason}) => _call(
+        () => _dio.post('${_community(eventId)}/posts/${Uri.encodeComponent(postId)}/report', data: reason == null ? null : {'reason': reason}),
+        (_) {},
+      );
+
+  /// A person's photo (or your own) from the `photoUrl` the API gave, e.g. `/v1/me/events/<id>/attendees/<id>/photo?v=1`.
+  /// Fetched with the bearer token as bytes, only for showing: never write them to disk or a network image cache.
+  /// Only `/v1/me/...` paths are accepted, so the token cannot be sent anywhere else.
+  Future<Uint8List> privatePhoto(String path) async {
+    final rel = path.startsWith('/v1/me/') ? path.substring(3) : null;
+    if (rel == null || rel.contains('..') || rel.contains('//')) throw ArgumentError.value(path, 'path', 'not a private API path');
+    return await _call(
+      () => _dio.get<List<int>>(rel, options: Options(responseType: ResponseType.bytes)),
+      (d) => Uint8List.fromList((d as List).cast<int>()),
+    );
+  }
 
   Future<String> ticketPublicKey() => _call(
         () => _dio.get('/meta/ticket-public-key', options: Options(extra: {'auth': false})),

@@ -138,4 +138,81 @@ void main() {
     expect(saved!.event['id'], isNotNull);
     expect(saved.infoCards, isEmpty);
   });
+
+  group('community', () {
+    const acme = EventCompany(id: 'c1', name: 'Acme', label: 'Sponsor', groupIds: ['g1'], description: 'Pumps');
+
+    test('companies are saved and read back', () async {
+      await cache.write('e1', ev(now), const [], companies: const [acme]);
+      final c = cache.read('e1')!.companies.single;
+      expect([c.id, c.name, c.label, c.description, c.groupIds], ['c1', 'Acme', 'Sponsor', 'Pumps', ['g1']]);
+    });
+
+    test('round-2 saved copy loads (no companies key)', () async {
+      store.m['${EventCache.prefix}old'] = jsonEncode({
+        'savedAt': now.toIso8601String(),
+        'event': {'id': 'o'},
+        'announcements': [],
+        'infoCards': [],
+      });
+      final s = cache.read('old')!;
+      expect(s.companies, isEmpty);
+      expect(s.event['id'], 'o');
+      await cache.write('e2', ev(now), const []);
+      expect(cache.read('e2')!.companies, isEmpty);
+    });
+
+    test('one malformed saved company leaves the event readable, with no companies', () async {
+      await cache.write('e1', ev(now), const [], companies: const [acme]);
+      final j = jsonDecode(store.m['${EventCache.prefix}e1']!) as Map<String, dynamic>;
+      j['companies'] = [
+        {'id': 'ok', 'name': 'Fine'},
+        {'oops': 1},
+      ];
+      store.m['${EventCache.prefix}e1'] = jsonEncode(j);
+      final s = cache.read('e1');
+      expect(s, isNotNull);
+      expect(s!.companies, isEmpty);
+    });
+
+    test('saved copy holds companies only (no person, post or community state)', () async {
+      // Whatever a caller hands over, nothing about people or posts reaches the store.
+      final hostile = {
+        ...ev(now),
+        'community': true,
+        'attendeeListMode': 'DEFAULT_LISTED',
+        'companies': [acme.toJson()],
+        'attendees': [
+          {'userId': 'u1', 'name': 'Secret Person', 'company': 'Secret Co'},
+        ],
+        'people': [
+          {'name': 'Secret Person'},
+        ],
+        'posts': [
+          {'id': 'p1', 'body': 'Secret post'},
+        ],
+        'listing': {'state': 'JOINED-ZZ'},
+        'counts': {'people': 9},
+        'contacts': [
+          {'kind': 'PHONE', 'value': '09123456789'},
+        ],
+      };
+      await cache.write('e1', hostile, const [], companies: const [acme]);
+      final raw = store.m['${EventCache.prefix}e1']!;
+      for (final leak in ['Secret Person', 'Secret Co', 'Secret post', '09123456789', 'JOINED-ZZ', 'attendees', '"people"', '"posts"', '"listing"', '"counts"', '"contacts"']) {
+        expect([leak, raw.contains(leak)], [leak, false]);
+      }
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      expect(j.keys.toSet(), {'savedAt', 'event', 'announcements', 'infoCards', 'companies'});
+      expect(raw.contains('Acme'), isTrue);
+      expect(cache.read('e1')!.companies.single.name, 'Acme');
+    });
+
+    test('clearAll removes companies too', () async {
+      await cache.write('e1', ev(now), const [], companies: const [acme]);
+      await cache.clearAll();
+      expect(cache.read('e1'), isNull);
+      expect(store.m.values.any((v) => v.contains('Acme')), isFalse);
+    });
+  });
 }

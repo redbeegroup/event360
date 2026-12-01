@@ -14,13 +14,16 @@ abstract class KeyValueStore {
 }
 
 class SavedEvent {
-  const SavedEvent({required this.event, required this.announcements, required this.savedAt, this.infoCards = const []});
+  const SavedEvent({required this.event, required this.announcements, required this.savedAt, this.infoCards = const [], this.companies = const []});
   final Map<String, dynamic> event;
   final List<EventAnnouncement> announcements;
   final DateTime savedAt;
 
   /// The holder-only info cards (Wi-Fi, phones) fetched with the event; empty for copies saved before the conference guide.
   final List<InfoCard> infoCards;
+
+  /// The event's companies. They are the only community data kept on the phone: people and posts are never saved.
+  final List<EventCompany> companies;
 }
 
 class EventCache {
@@ -31,17 +34,21 @@ class EventCache {
   static const prefix = 'event_cache_v1_';
   static const maxEvents = 10;
 
+  /// Keys that would hold people or posts. Nothing the server sends under them may reach the disk, even by mistake.
+  static const _peopleKeys = {'attendees', 'people', 'posts', 'listing', 'counts', 'contacts', 'profile', 'author', 'authors'};
+
   SavedEvent? read(String eventId) => _parse(store.getString('$prefix$eventId'));
 
   Future<void> write(String eventId, Map<String, dynamic> event, List<EventAnnouncement> announcements,
-          {List<InfoCard> infoCards = const []}) =>
+          {List<InfoCard> infoCards = const [], List<EventCompany> companies = const []}) =>
       store.setString(
         '$prefix$eventId',
         jsonEncode({
           'savedAt': _now().toUtc().toIso8601String(),
-          'event': event,
+          'event': {...event}..removeWhere((k, _) => _peopleKeys.contains(k)),
           'announcements': announcements.map((a) => a.toJson()).toList(),
           'infoCards': infoCards.map((c) => c.toJson()).toList(),
+          'companies': companies.map((c) => c.toJson()).toList(),
         }),
       );
 
@@ -92,11 +99,16 @@ class EventCache {
       try {
         cards = ((j['infoCards'] as List?) ?? const []).map((c) => InfoCard.fromJson(c as Map<String, dynamic>)).toList();
       } catch (_) {}
+      var companies = const <EventCompany>[];
+      try {
+        companies = ((j['companies'] as List?) ?? const []).map((c) => EventCompany.fromJson(c as Map<String, dynamic>)).toList();
+      } catch (_) {}
       return SavedEvent(
         event: j['event'] as Map<String, dynamic>,
         announcements: ((j['announcements'] as List?) ?? const []).map((a) => EventAnnouncement.fromJson(a as Map<String, dynamic>)).toList(),
         savedAt: DateTime.parse(j['savedAt'] as String).toUtc(),
         infoCards: cards,
+        companies: companies,
       );
     } catch (_) {
       return null;

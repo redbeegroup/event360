@@ -1,4 +1,6 @@
+import 'dart:convert' show jsonEncode;
 import 'dart:io' show HttpException;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:dio/dio.dart';
 import 'package:event360_core/event360_core.dart';
@@ -38,6 +40,20 @@ class _ScriptAdapter implements HttpClientAdapter {
     paths.add(options.path);
     final (status, body) = handle(options);
     return ResponseBody.fromString(body, status, headers: {Headers.contentTypeHeader: ['application/json']});
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Answers every request with the bytes 1, 2, 3 and hands the request to [seen].
+class _BytesAdapter implements HttpClientAdapter {
+  _BytesAdapter(this.seen);
+  final void Function(RequestOptions) seen;
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? requestStream, Future<void>? cancelFuture) async {
+    seen(options);
+    return ResponseBody.fromBytes([1, 2, 3], 200);
   }
 
   @override
@@ -303,4 +319,137 @@ void main() {
     expect(e.isOffered, isTrue);
     expect(e.offerExpiresAt!.difference(e.serverNow).inMinutes, inInclusiveRange(4, 5));
   });
+
+  group('community api', () {
+    const person = {'userId': 'u1', 'name': 'Ko Aung', 'photoUrl': null, 'listedByDefault': false};
+    ({Event360Api api, List<RequestOptions> seen}) setup((int, String) Function(RequestOptions) handle) {
+      final seen = <RequestOptions>[];
+      final ad = _ScriptAdapter((o) {
+        seen.add(o);
+        return handle(o);
+      });
+      final api = Event360Api(const AppConfig(app: Event360App.user, apiBaseUrl: 'https://api.example'), MemoryTokenStore(),
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      return (api: api, seen: seen);
+    }
+
+    test('profile calls', () async {
+      const profile = '{"displayName":"Ko Aung","contacts":[],"exists":true}';
+      final t = setup((o) => o.method == 'DELETE' && o.path == '/me/profile' ? (204, '') : (200, profile));
+      expect((await t.api.myProfile()).displayName, 'Ko Aung');
+      expect((await t.api.saveProfile({'company': 'Acme'})).exists, isTrue);
+      await t.api.deleteProfile();
+      expect((await t.api.deleteProfilePhoto()).exists, isTrue);
+      expect((await t.api.uploadProfilePhoto([1, 2, 3], 'me.png')).exists, isTrue);
+      expect(t.seen.map((o) => '${o.method} ${o.path}'), [
+        'GET /me/profile',
+        'PUT /me/profile',
+        'DELETE /me/profile',
+        'DELETE /me/profile/photo',
+        'PUT /me/profile/photo',
+      ]);
+      expect(t.seen[1].data, {'company': 'Acme'});
+      expect(t.seen[4].data, isA<FormData>());
+    });
+
+    test('community, listing, people, person', () async {
+      final t = setup((o) {
+        if (o.path.endsWith('/attendees')) return (200, '{"items":[${_j(person)}],"nextCursor":"c2"}');
+        if (o.path.contains('/attendees/')) return (200, '{"userId":"u1","name":"Ko Aung","contacts":[{"kind":"EMAIL","value":"a@b.co","label":null}]}');
+        return (200, '{"listing":{"state":"LISTED","source":"JOINED"},"readable":true,"counts":{"people":2}}');
+      });
+      expect((await t.api.community('e 1')).listingState, 'LISTED');
+      expect((await t.api.setListed('e1', true)).people, 2);
+      final page = await t.api.communityPeople('e1', q: 'ko', cursor: 'c1');
+      expect(page.items.single.name, 'Ko Aung');
+      expect(page.nextCursor, 'c2');
+      expect((await t.api.communityPerson('e1', 'u1')).contacts.single.value, 'a@b.co');
+      expect(t.seen.map((o) => '${o.method} ${o.path}'), [
+        'GET /me/events/e%201/community',
+        'PUT /me/events/e1/listing',
+        'GET /me/events/e1/attendees',
+        'GET /me/events/e1/attendees/u1',
+      ]);
+      expect(t.seen[1].data, {'listed': true});
+      expect(t.seen[2].queryParameters, {'q': 'ko', 'cursor': 'c1'});
+    });
+
+    test('posts', () async {
+      final post = '{"id":"p1","kind":"NEED","body":"hi","createdAt":"2027-01-15T03:00:00.000Z","author":${_j(person)},"mine":true,"reportedByMe":false}';
+      final t = setup((o) {
+        if (o.method == 'DELETE') return (204, '');
+        if (o.path.endsWith('/report')) return (200, '{"ok":true}');
+        if (o.method == 'POST') return (201, post);
+        return (200, '{"items":[$post],"nextCursor":null}');
+      });
+      expect((await t.api.communityPosts('e1', 'NEED', cursor: 'x')).items.single.id, 'p1');
+      expect((await t.api.createPost('e1', 'OFFER', 'hello')).mine, isTrue);
+      await t.api.deletePost('e1', 'p1');
+      await t.api.reportPost('e1', 'p1', reason: 'spam');
+      await t.api.reportPost('e1', 'p1');
+      expect(t.seen[0].queryParameters, {'kind': 'NEED', 'cursor': 'x'});
+      expect(t.seen[1].data, {'kind': 'OFFER', 'body': 'hello'});
+      expect(t.seen.map((o) => '${o.method} ${o.path}').skip(2), ['DELETE /me/events/e1/posts/p1', 'POST /me/events/e1/posts/p1/report', 'POST /me/events/e1/posts/p1/report']);
+      expect(t.seen[3].data, {'reason': 'spam'});
+      expect(t.seen[4].data, anyOf(isNull, isEmpty));
+    });
+
+    test('privatePhoto reads bytes with the bearer, drops the /v1 prefix, never public', () async {
+      final store = MemoryTokenStore();
+      await store.save('tok', 'rt');
+      RequestOptions? seen;
+      final ad = _BytesAdapter((o) => seen = o);
+      final api = Event360Api(const AppConfig(app: Event360App.user, apiBaseUrl: 'https://api.example'), store,
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      final bytes = await api.privatePhoto('/v1/me/events/e1/attendees/u1/photo?v=5');
+      expect(bytes, isA<Uint8List>());
+      expect(bytes, [1, 2, 3]);
+      expect(seen!.responseType, ResponseType.bytes);
+      expect(seen!.headers['Authorization'], 'Bearer tok');
+      expect(seen!.uri.toString(), 'https://api.example/v1/me/events/e1/attendees/u1/photo?v=5');
+    });
+
+    test('privatePhoto refuses anything that is not an API path', () async {
+      final t = setup((o) => (200, ''));
+      for (final bad in ['https://evil.example/x', '//evil.example/x', 'me/profile/photo', '/v1/media/abc.png', '/etc/passwd']) {
+        await expectLater(t.api.privatePhoto(bad), throwsA(isA<ArgumentError>()), reason: bad);
+      }
+      expect(t.seen, isEmpty);
+    });
+
+    test('a 410 is gone, with its reason code', () async {
+      final api = failingApi(410, {'message': 'closed', 'reasonCode': 'COMMUNITY_CLOSED'});
+      await expectLater(
+          api.communityPeople('e1'), throwsA(isA<ApiException>().having((e) => e.isGone, 'gone', true).having((e) => e.reasonCode, 'reason', 'COMMUNITY_CLOSED')));
+    });
+  });
+
+  group('listNoticeShown', () {
+    Future<List<Map<String, dynamic>>> bodies(Future<void> Function(Event360Api) run) async {
+      final sent = <Map<String, dynamic>>[];
+      final ad = _ScriptAdapter((o) {
+        sent.add(Map<String, dynamic>.from(o.data as Map));
+        return o.path.endsWith('/registrations') ? (200, '{"ticketIds":["t"]}') : (500, '{"message":"x"}');
+      });
+      final api = Event360Api(const AppConfig(app: Event360App.user, apiBaseUrl: 'https://api.example'), MemoryTokenStore(),
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      try {
+        await run(api);
+      } on ApiException {
+        // createOrder's reply is not parsed here; only the request body matters.
+      }
+      return sent;
+    }
+
+    test('register sends it only when true', () async {
+      expect((await bodies((a) => a.register('e', 'tt', 1))).single.containsKey('listNoticeShown'), isFalse);
+      expect((await bodies((a) => a.register('e', 'tt', 1, listNoticeShown: true))).single['listNoticeShown'], true);
+    });
+    test('createOrder sends it only when true', () async {
+      expect((await bodies((a) => a.createOrder('e', {'tt': 1}, idempotencyKey: 'k'))).single.containsKey('listNoticeShown'), isFalse);
+      expect((await bodies((a) => a.createOrder('e', {'tt': 1}, idempotencyKey: 'k', listNoticeShown: true))).single['listNoticeShown'], true);
+    });
+  });
 }
+
+String _j(Object o) => jsonEncode(o);

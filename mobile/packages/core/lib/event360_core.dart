@@ -2,6 +2,7 @@ library event360_core;
 
 export 'src/api.dart';
 export 'src/app_config.dart';
+export 'src/community.dart';
 export 'src/conference.dart';
 export 'src/crew.dart';
 export 'src/error_reporter.dart';

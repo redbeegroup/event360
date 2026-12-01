@@ -141,6 +141,57 @@ class EventGroup {
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'nameMy': nameMy, 'color': color};
 }
 
+/// A company at an event (organizer content, not a person). Saved with the event for offline use.
+class EventCompany {
+  const EventCompany({
+    required this.id,
+    required this.name,
+    this.nameMy,
+    this.logoUrl,
+    this.description,
+    this.descriptionMy,
+    this.website,
+    this.label,
+    this.labelMy,
+    this.groupIds = const [],
+  });
+  final String id;
+  final String name;
+  final String? nameMy;
+  final String? logoUrl;
+  final String? description;
+  final String? descriptionMy;
+  final String? website;
+  final String? label;
+  final String? labelMy;
+  final List<String> groupIds;
+
+  factory EventCompany.fromJson(Map<String, dynamic> j) => EventCompany(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        nameMy: j['nameMy'] as String?,
+        logoUrl: j['logoUrl'] as String?,
+        description: j['description'] as String?,
+        descriptionMy: j['descriptionMy'] as String?,
+        website: j['website'] as String?,
+        label: j['label'] as String?,
+        labelMy: j['labelMy'] as String?,
+        groupIds: ((j['groupIds'] as List?) ?? const []).whereType<String>().toList(),
+      );
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'nameMy': nameMy,
+        'logoUrl': logoUrl,
+        'description': description,
+        'descriptionMy': descriptionMy,
+        'website': website,
+        'label': label,
+        'labelMy': labelMy,
+        'groupIds': groupIds,
+      };
+}
+
 class InfoPhone {
   const InfoPhone({required this.label, this.labelMy, required this.number});
   final String label;
@@ -434,6 +485,11 @@ class EventSummary {
     this.groups = const [],
     this.dayNotes = const [],
     this.infoCards = const [],
+    this.community = false,
+    this.attendeeListMode = 'OPT_IN',
+    this.needsLeads = false,
+    this.companiesPublic = false,
+    this.companies = const [],
   });
 
   final String id;
@@ -485,6 +541,14 @@ class EventSummary {
   final List<DayNote> dayNotes;
   final List<InfoCard> infoCards;
 
+  /// Event community switch and its event-level settings (all false / 'OPT_IN' / empty when off). [companies] are present
+  /// here only when the organizer made them public; holders get them from the community state. Never people or posts.
+  final bool community;
+  final String attendeeListMode;
+  final bool needsLeads;
+  final bool companiesPublic;
+  final List<EventCompany> companies;
+
   bool get hasPracticalInfo =>
       ageMin != null || !dressCode.isEmpty || !languages.isEmpty || !parking.isEmpty || !accessibility.isEmpty || !whatToBring.isEmpty;
 
@@ -534,6 +598,11 @@ class EventSummary {
       groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
       dayNotes: ((j['dayNotes'] as List?) ?? const []).map((x) => DayNote.fromJson(x as Map<String, dynamic>)).toList(),
       infoCards: ((j['infoCards'] as List?) ?? const []).map((x) => InfoCard.fromJson(x as Map<String, dynamic>)).toList(),
+      community: j['community'] as bool? ?? false,
+      attendeeListMode: j['attendeeListMode'] as String? ?? 'OPT_IN',
+      needsLeads: j['needsLeads'] as bool? ?? false,
+      companiesPublic: j['companiesPublic'] as bool? ?? false,
+      companies: ((j['companies'] as List?) ?? const []).map((x) => EventCompany.fromJson(x as Map<String, dynamic>)).toList(),
     );
   }
 }

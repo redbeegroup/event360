@@ -269,7 +269,7 @@ class FakeApi extends Event360Api {
 
   @override
   Future<Order> createOrder(String eventId, Map<String, int> quantities,
-      {required String idempotencyKey, String channel = 'APP', String? promoCode, List<String> seats = const [], String? waitlistEntryId}) async {
+      {required String idempotencyKey, String channel = 'APP', String? promoCode, List<String> seats = const [], String? waitlistEntryId, bool listNoticeShown = false}) async {
     final err = nextOrderError;
     if (err != null) {
       nextOrderError = null;
@@ -493,7 +493,7 @@ class FakeApi extends Event360Api {
   }
 
   @override
-  Future<List<String>> register(String eventId, String ticketTypeId, int quantity) async {
+  Future<List<String>> register(String eventId, String ticketTypeId, int quantity, {bool listNoticeShown = false}) async {
     registered.add('$eventId:$ticketTypeId:$quantity');
     return ['t1'];
   }
