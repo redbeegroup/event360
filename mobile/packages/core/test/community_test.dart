@@ -39,17 +39,47 @@ void main() {
     test('email becomes mailto', () {
       expect(contactUri(c('EMAIL', 'a@b.co'))!.toString(), 'mailto:a@b.co');
     });
-    test('phone becomes tel without spacing', () {
+    test('email must be one plain address', () {
+      for (final v in ['a@b.co,c@d.e', 'a@b.co;c@d.e', 'x', 'a@b', 'a b@c.de', 'a@b.co?cc=x@y.zz', 'a@b.co&bcc=x', 'a%40b.co@c.de', '<a@b.co>', '@b.co', 'a@.co']) {
+        expect([v, contactUri(c('EMAIL', v))], [v, null]);
+      }
+    });
+    test('phone becomes tel without separators', () {
       expect(contactUri(c('PHONE', '+95 9 123-456 (7)'))!.toString(), 'tel:+9591234567');
+    });
+    test('phone allows only digits, spaces, + - ( )', () {
+      for (final v in ['09123abc', '0912;ext=1', '09.123.456', '+', '--', '09123#', 'tel:0912345', '0912*1', '09123,4', '+95+9123']) {
+        expect([v, contactUri(c('PHONE', v))], [v, null]);
+      }
     });
     test('link keeps http and https', () {
       expect(contactUri(c('LINK', 'https://x.example/a?b=1'))!.toString(), 'https://x.example/a?b=1');
       expect(contactUri(c('LINK', 'HTTP://x.example'))!.scheme, 'http');
     });
-    test('anything else is null', () {
-      for (final v in ['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'intent://x', 'ftp://x.example', 'x.example', 'https://', '']) {
+    test('a link with credentials, whitespace, no host, a long value or another scheme is null', () {
+      final tooLong = 'https://x.example/${'a' * 190}';
+      for (final v in [
+        'https://user:pw@evil.com/',
+        'https://google.com@evil.com',
+        'https://a b',
+        'https://x.example/a b',
+        'https://x.example/\tx',
+        tooLong,
+        'javascript:alert(1)',
+        'JavaScript:alert(1)',
+        ' javascript:alert(1)',
+        'data:text/html,x',
+        'file:///etc/passwd',
+        'intent://x',
+        'ftp://x.example',
+        'x.example',
+        'https://',
+        'https:///path',
+        '',
+      ]) {
         expect([v, contactUri(c('LINK', v))], [v, null]);
       }
+      expect(contactUri(c('LINK', 'https://x.example/${'a' * 150}')), isNotNull);
       expect(contactUri(c('PHONE', '')), isNull);
       expect(contactUri(c('EMAIL', '')), isNull);
       expect(contactUri(c('FAX', '123')), isNull);

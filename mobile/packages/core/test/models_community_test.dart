@@ -60,6 +60,31 @@ void main() {
     });
   });
 
+  group('defensive parsing', () {
+    test('a person with no name or id does not throw', () {
+      final p = CommunityPerson.fromJson({'userId': 'u1', 'name': null});
+      expect(p.name, '');
+      expect(CommunityPerson.fromJson({}).userId, '');
+    });
+    test('a post whose author is null or missing its fields still parses', () {
+      for (final author in [null, <String, dynamic>{}, {'userId': 'u', 'name': null}]) {
+        final post = CommunityPost.fromJson({'id': 'p', 'kind': 'NEED', 'body': 'b', 'createdAt': '2027-01-15T03:00:00.000Z', 'author': author});
+        expect(post.author.name, '');
+      }
+    });
+    test('one malformed company is skipped, the event and the others load', () {
+      final e = EventSummary.fromJson(eventJson(extra: {
+        'companies': [
+          companyJson(),
+          {'oops': 1},
+          'not a map',
+          companyJson({'id': 'c2', 'name': 'Zeta'}),
+        ],
+      }));
+      expect(e.companies.map((c) => c.id), ['c1', 'c2']);
+    });
+  });
+
   group('EventCompany', () {
     test('round trip; unknown keys such as logoKey are ignored', () {
       final c = EventCompany.fromJson(companyJson());

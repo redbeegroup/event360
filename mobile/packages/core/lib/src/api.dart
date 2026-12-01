@@ -36,6 +36,8 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+final _photoPath = RegExp(r'^/v1/me(/[A-Za-z0-9_-]+)+(\?v=[A-Za-z0-9_-]+)?$');
+
 /// Typed client for the Event 360 API. Adds the access token, refreshes it once on 401, and
 /// converts errors to [ApiException].
 class Event360Api {
@@ -373,7 +375,7 @@ class Event360Api {
       );
 
   Future<CommunityPage<CommunityPerson>> communityPeople(String eventId, {String? q, String? cursor}) => _call(
-        () => _dio.get('${_community(eventId)}/attendees', queryParameters: {if (q != null && q.isNotEmpty) 'q': q, if (cursor != null) 'cursor': cursor}),
+        () => _dio.get('${_community(eventId)}/attendees', queryParameters: {if (q != null && q.isNotEmpty) 'q': q, if (cursor != null && cursor.isNotEmpty) 'cursor': cursor}),
         (d) => CommunityPage.fromJson(d as Map<String, dynamic>, CommunityPerson.fromJson),
       );
 
@@ -385,7 +387,7 @@ class Event360Api {
 
   /// [kind] is NEED or OFFER.
   Future<CommunityPage<CommunityPost>> communityPosts(String eventId, String kind, {String? cursor}) => _call(
-        () => _dio.get('${_community(eventId)}/posts', queryParameters: {'kind': kind, if (cursor != null) 'cursor': cursor}),
+        () => _dio.get('${_community(eventId)}/posts', queryParameters: {'kind': kind, if (cursor != null && cursor.isNotEmpty) 'cursor': cursor}),
         (d) => CommunityPage.fromJson(d as Map<String, dynamic>, CommunityPost.fromJson),
       );
 
@@ -403,10 +405,10 @@ class Event360Api {
 
   /// A person's photo (or your own) from the `photoUrl` the API gave, e.g. `/v1/me/events/<id>/attendees/<id>/photo?v=1`.
   /// Fetched with the bearer token as bytes, only for showing: never write them to disk or a network image cache.
-  /// Only `/v1/me/...` paths are accepted, so the token cannot be sent anywhere else.
+  /// Only `/v1/me/<letters, digits, / _ ->` paths with an optional `?v=` are accepted (no dots, `%` or other hosts), so the token cannot be sent anywhere else.
   Future<Uint8List> privatePhoto(String path) async {
-    final rel = path.startsWith('/v1/me/') ? path.substring(3) : null;
-    if (rel == null || rel.contains('..') || rel.contains('//')) throw ArgumentError.value(path, 'path', 'not a private API path');
+    final rel = _photoPath.hasMatch(path) ? path.substring(3) : null;
+    if (rel == null) throw ArgumentError.value(path, 'path', 'not a private API path');
     return await _call(
       () => _dio.get<List<int>>(rel, options: Options(responseType: ResponseType.bytes)),
       (d) => Uint8List.fromList((d as List).cast<int>()),

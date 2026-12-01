@@ -34,8 +34,15 @@ class EventCache {
   static const prefix = 'event_cache_v1_';
   static const maxEvents = 10;
 
-  /// Keys that would hold people or posts. Nothing the server sends under them may reach the disk, even by mistake.
-  static const _peopleKeys = {'attendees', 'people', 'posts', 'listing', 'counts', 'contacts', 'profile', 'author', 'authors'};
+  /// The only top-level keys of an event that are saved: those `EventSummary.fromJson` reads. Anything else the server
+  /// sends (and so anything that could carry people or posts) never reaches the disk.
+  static const _eventKeys = {
+    'id', 'slug', 'status', 'title', 'titleMy', 'summary', 'summaryMy', 'description', 'descriptionMy', 'coverImageUrl', 'format',
+    'isFree', 'minPriceMmk', 'startsAt', 'endsAt', 'category', 'venue', 'organization', 'ticketTypes', 'soldOut', 'seating', 'ageMin',
+    'dressCode', 'dressCodeMy', 'languages', 'languagesMy', 'parking', 'parkingMy', 'accessibility', 'accessibilityMy', 'whatToBring',
+    'whatToBringMy', 'terms', 'termsMy', 'refundPolicy', 'refundPolicyMy', 'sessions', 'performers', 'media', 'faqs', 'groupDiscounts',
+    'conferenceGuide', 'groups', 'dayNotes', 'infoCards', 'community', 'attendeeListMode', 'needsLeads', 'companiesPublic',
+  };
 
   SavedEvent? read(String eventId) => _parse(store.getString('$prefix$eventId'));
 
@@ -45,7 +52,11 @@ class EventCache {
         '$prefix$eventId',
         jsonEncode({
           'savedAt': _now().toUtc().toIso8601String(),
-          'event': {...event}..removeWhere((k, _) => _peopleKeys.contains(k)),
+          // The event's companies are the ones passed in, so what is saved is exactly what the typed model re-serialises.
+          'event': {
+            for (final e in event.entries) if (_eventKeys.contains(e.key)) e.key: e.value,
+            if (companies.isNotEmpty) 'companies': companies.map((c) => c.toJson()).toList(),
+          },
           'announcements': announcements.map((a) => a.toJson()).toList(),
           'infoCards': infoCards.map((c) => c.toJson()).toList(),
           'companies': companies.map((c) => c.toJson()).toList(),

@@ -602,9 +602,20 @@ class EventSummary {
       attendeeListMode: j['attendeeListMode'] as String? ?? 'OPT_IN',
       needsLeads: j['needsLeads'] as bool? ?? false,
       companiesPublic: j['companiesPublic'] as bool? ?? false,
-      companies: ((j['companies'] as List?) ?? const []).map((x) => EventCompany.fromJson(x as Map<String, dynamic>)).toList(),
+      companies: _companies(j['companies']),
     );
   }
+}
+
+/// Companies of an event; one malformed entry is skipped rather than failing the whole event.
+List<EventCompany> _companies(Object? v) {
+  final out = <EventCompany>[];
+  for (final x in (v is List ? v : const [])) {
+    try {
+      out.add(EventCompany.fromJson(x as Map<String, dynamic>));
+    } catch (_) {}
+  }
+  return out;
 }
 
 class EventPage {

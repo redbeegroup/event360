@@ -360,6 +360,8 @@ void main() {
       });
       expect((await t.api.community('e 1')).listingState, 'LISTED');
       expect((await t.api.setListed('e1', true)).people, 2);
+      await t.api.communityPeople('e1', q: '', cursor: '');
+      expect(t.seen.last.queryParameters, isEmpty);
       final page = await t.api.communityPeople('e1', q: 'ko', cursor: 'c1');
       expect(page.items.single.name, 'Ko Aung');
       expect(page.nextCursor, 'c2');
@@ -368,10 +370,11 @@ void main() {
         'GET /me/events/e%201/community',
         'PUT /me/events/e1/listing',
         'GET /me/events/e1/attendees',
+        'GET /me/events/e1/attendees',
         'GET /me/events/e1/attendees/u1',
       ]);
       expect(t.seen[1].data, {'listed': true});
-      expect(t.seen[2].queryParameters, {'q': 'ko', 'cursor': 'c1'});
+      expect(t.seen[3].queryParameters, {'q': 'ko', 'cursor': 'c1'});
     });
 
     test('posts', () async {
@@ -383,6 +386,9 @@ void main() {
         return (200, '{"items":[$post],"nextCursor":null}');
       });
       expect((await t.api.communityPosts('e1', 'NEED', cursor: 'x')).items.single.id, 'p1');
+      await t.api.communityPosts('e1', 'OFFER', cursor: '');
+      expect(t.seen.last.queryParameters, {'kind': 'OFFER'});
+      t.seen.removeLast();
       expect((await t.api.createPost('e1', 'OFFER', 'hello')).mine, isTrue);
       await t.api.deletePost('e1', 'p1');
       await t.api.reportPost('e1', 'p1', reason: 'spam');
@@ -407,11 +413,13 @@ void main() {
       expect(seen!.responseType, ResponseType.bytes);
       expect(seen!.headers['Authorization'], 'Bearer tok');
       expect(seen!.uri.toString(), 'https://api.example/v1/me/events/e1/attendees/u1/photo?v=5');
+      await api.privatePhoto('/v1/me/profile/photo?v=a1B2_c-3');
+      expect(seen!.uri.toString(), 'https://api.example/v1/me/profile/photo?v=a1B2_c-3');
     });
 
     test('privatePhoto refuses anything that is not an API path', () async {
       final t = setup((o) => (200, ''));
-      for (final bad in ['https://evil.example/x', '//evil.example/x', 'me/profile/photo', '/v1/media/abc.png', '/etc/passwd']) {
+      for (final bad in ['https://evil.example/x', '//evil.example/x', 'me/profile/photo', '/v1/media/abc.png', '/etc/passwd', '/v1/me/../x', '/v1/me/%2e%2e/x', '/v1/me/x?u=//h', '/v1/me//x', '/v1/me/x?v=1&u=2', '/v1/me/x?v=%2e', '/v1/me/']) {
         await expectLater(t.api.privatePhoto(bad), throwsA(isA<ArgumentError>()), reason: bad);
       }
       expect(t.seen, isEmpty);

@@ -204,8 +204,112 @@ void main() {
       }
       final j = jsonDecode(raw) as Map<String, dynamic>;
       expect(j.keys.toSet(), {'savedAt', 'event', 'announcements', 'infoCards', 'companies'});
+      expect((j['event'] as Map).keys.toSet(), {'id', 'endsAt', 'community', 'attendeeListMode', 'companies'});
       expect(raw.contains('Acme'), isTrue);
       expect(cache.read('e1')!.companies.single.name, 'Acme');
+    });
+
+    test('unknown keys are dropped, at the top level and nested under an unknown key', () async {
+      final ev1 = {
+        ...ev(now),
+        'title': 'Conf',
+        'members': [
+          {'name': 'Secret Member'},
+        ],
+        'extra': {
+          'nested': {'who': 'Secret Nested'},
+        },
+        'venue': {'name': 'Hall'},
+      };
+      await cache.write('e1', ev1, const []);
+      final raw = store.m['${EventCache.prefix}e1']!;
+      expect(raw.contains('Secret'), isFalse);
+      final saved = cache.read('e1')!.event;
+      expect(saved.keys.toSet(), {'id', 'endsAt', 'title', 'venue'});
+      expect(saved['venue'], {'name': 'Hall'});
+    });
+
+    test('a full round-2 event survives write and read, every field', () async {
+      final full = <String, dynamic>{
+        'id': 'e1',
+        'slug': 'conf',
+        'status': 'PUBLISHED',
+        'title': 'Conf',
+        'titleMy': 'ညီလာခံ',
+        'summary': 's',
+        'summaryMy': 'sm',
+        'description': 'd',
+        'descriptionMy': 'dm',
+        'coverImageUrl': 'https://cdn/c.png',
+        'format': 'IN_PERSON',
+        'isFree': false,
+        'minPriceMmk': 5000,
+        'startsAt': '2027-01-15T02:00:00.000Z',
+        'endsAt': '2027-01-16T10:00:00.000Z',
+        'category': {'nameEn': 'Business', 'nameMy': 'စီးပွားရေး'},
+        'venue': {'name': 'Hall', 'city': 'Yangon', 'directions': 'Left', 'directionsMy': 'ဘယ်'},
+        'organization': {'name': 'Org', 'slug': 'org', 'kycStatus': 'APPROVED', 'logoUrl': 'https://cdn/l.png'},
+        'ticketTypes': [],
+        'soldOut': false,
+        'seating': null,
+        'ageMin': 18,
+        'dressCode': 'Smart',
+        'dressCodeMy': 'x',
+        'languages': 'en',
+        'languagesMy': 'x',
+        'parking': 'p',
+        'parkingMy': 'x',
+        'accessibility': 'a',
+        'accessibilityMy': 'x',
+        'whatToBring': 'w',
+        'whatToBringMy': 'x',
+        'terms': 't',
+        'termsMy': 'x',
+        'refundPolicy': 'r',
+        'refundPolicyMy': 'x',
+        'sessions': [
+          {'id': 's1', 'title': 'Keynote', 'startsAt': '2027-01-15T03:00:00.000Z', 'endsAt': '2027-01-15T04:00:00.000Z'},
+        ],
+        'performers': [
+          {'id': 'p1', 'name': 'Speaker'},
+        ],
+        'media': [
+          {'id': 'm1', 'url': 'https://cdn/m.png'},
+        ],
+        'faqs': [
+          {'id': 'f1', 'question': 'Q', 'answer': 'A'},
+        ],
+        'groupDiscounts': [],
+        'conferenceGuide': true,
+        'groups': [
+          {'id': 'g1', 'name': 'VIP', 'nameMy': null, 'color': '#B8860B'},
+        ],
+        'dayNotes': [
+          {'day': '2027-01-15', 'title': 'Day one', 'body': 'b'},
+        ],
+        'infoCards': [
+          {'id': 'i1', 'kind': 'CARD', 'icon': 'wifi', 'title': 'Wi-Fi', 'isPublic': true},
+        ],
+        'community': true,
+        'attendeeListMode': 'DEFAULT_LISTED',
+        'needsLeads': true,
+        'companiesPublic': true,
+      };
+      await cache.write('e1', full, const [], companies: const [acme]);
+      final back = cache.read('e1')!.event;
+      for (final e in full.entries) {
+        expect([e.key, back[e.key]], [e.key, e.value]);
+      }
+      expect(back.keys.toSet(), {...full.keys, 'companies'});
+      final parsed = EventSummary.fromJson(back);
+      expect(parsed.schedule.single.title, 'Keynote');
+      expect(parsed.groups.single.name, 'VIP');
+      expect(parsed.dayNotes.single.title, 'Day one');
+      expect(parsed.infoCards.single.title, 'Wi-Fi');
+      expect(parsed.faqs.single.question, 'Q');
+      expect(parsed.venue!.name, 'Hall');
+      expect(parsed.ageMin, 18);
+      expect(parsed.companies.single.name, 'Acme');
     });
 
     test('clearAll removes companies too', () async {

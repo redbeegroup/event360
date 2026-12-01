@@ -104,8 +104,8 @@ class CommunityPerson {
   final List<ProfileContact> contacts;
 
   factory CommunityPerson.fromJson(Map<String, dynamic> j) => CommunityPerson(
-        userId: j['userId'] as String,
-        name: j['name'] as String,
+        userId: j['userId'] as String? ?? '',
+        name: j['name'] as String? ?? '',
         company: j['company'] as String?,
         jobTitle: j['jobTitle'] as String?,
         headline: j['headline'] as String?,
@@ -193,7 +193,7 @@ class CommunityPost {
         kind: j['kind'] as String,
         body: j['body'] as String,
         createdAt: _dt(j['createdAt']),
-        author: CommunityPerson.fromJson(j['author'] as Map<String, dynamic>),
+        author: CommunityPerson.fromJson((j['author'] as Map<String, dynamic>?) ?? const {}),
         mine: j['mine'] as bool? ?? false,
         reportedByMe: j['reportedByMe'] as bool? ?? false,
       );
@@ -229,19 +229,26 @@ bool isPhoneLike(String s) {
   return t.runes.length >= 6 && _allDigits.hasMatch(t);
 }
 
-/// The link that opens a contact: `mailto:`, `tel:` or `http(s)`; null for anything else (never `javascript:` and the like).
+final _emailShape = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+final _phoneChars = RegExp(r'^[0-9\s+()-]+$');
+
+/// The link that opens a contact: `mailto:`, `tel:` or `http(s)`; null for anything else (never `javascript:`, several
+/// recipients, credentials in a link, or text with whitespace).
 Uri? contactUri(ProfileContact c) {
   final v = c.value.trim();
   if (v.isEmpty) return null;
   switch (c.kind) {
     case 'EMAIL':
-      return v.contains(RegExp(r'\s')) ? null : Uri(scheme: 'mailto', path: v);
+      if (!_emailShape.hasMatch(v) || v.contains(RegExp(r'[,;%?&<>]'))) return null;
+      return Uri(scheme: 'mailto', path: v);
     case 'PHONE':
-      final n = v.replaceAll(RegExp(r'[\s().-]'), '');
+      if (!_phoneChars.hasMatch(v)) return null;
+      final n = v.replaceAll(RegExp(r'[\s()-]'), '');
       return RegExp(r'^\+?[0-9]+$').hasMatch(n) ? Uri(scheme: 'tel', path: n) : null;
     case 'LINK':
+      if (v.length > 200 || v.contains(RegExp(r'\s'))) return null;
       final u = Uri.tryParse(v);
-      if (u == null || !(u.scheme == 'http' || u.scheme == 'https') || u.host.isEmpty) return null;
+      if (u == null || !(u.scheme == 'http' || u.scheme == 'https') || u.host.isEmpty || u.userInfo.isNotEmpty) return null;
       return u;
     default:
       return null;
