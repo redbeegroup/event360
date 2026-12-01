@@ -28,6 +28,15 @@ const IMAGE_TYPES: Record<string, { ext: string; magic: (b: Buffer) => boolean }
   'image/png': { ext: 'png', magic: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
   'image/webp': { ext: 'webp', magic: (b) => b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' },
 };
+/** Validates an uploaded image (declared type + magic bytes); shared with the private profile photos. */
+export function checkImage(file: Express.Multer.File | undefined): { mime: string; ext: string } {
+  if (!file) throw new BadRequestException('file is required');
+  const type = IMAGE_TYPES[file.mimetype];
+  if (!type || !type.magic(file.buffer)) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
+  return { mime: file.mimetype, ext: type.ext };
+}
+export const MAX_UPLOAD_IMAGE_BYTES = MAX_IMAGE_BYTES;
+
 const KEY_RE = /^[a-z0-9][a-z0-9/._-]{5,200}$/;
 
 /**
@@ -70,13 +79,11 @@ export class MediaService {
   }
 
   async uploadImage(file: Express.Multer.File | undefined): Promise<{ key: string; url: string }> {
-    if (!file) throw new BadRequestException('file is required');
-    const type = IMAGE_TYPES[file.mimetype];
-    if (!type || !type.magic(file.buffer)) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
+    const type = checkImage(file)!;
     const now = new Date();
     const key = `${this.prefix}/images/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}.${type.ext}`;
     await this.s3.send(
-      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: file.buffer, ContentType: file.mimetype, CacheControl: 'public, max-age=31536000, immutable' }),
+      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: file!.buffer, ContentType: file!.mimetype, CacheControl: 'public, max-age=31536000, immutable' }),
     );
     return { key, url: this.url(key)! };
   }
@@ -104,7 +111,10 @@ export class MediaController {
   /** Redirects to a presigned SeaweedFS URL (valid 1h). */
   @Get('*')
   async get(@Param('0') key: string, @Res() res: Response) {
-    if (!this.media.isOwnKey(key)) throw new NotFoundException();
+    if (!this.media.isOwnKey(key)) {
+      res.setHeader('Cache-Control', 'no-store');
+      throw new NotFoundException();
+    }
     res.setHeader('Cache-Control', 'public, max-age=1800');
     res.redirect(302, await this.media.presignedGet(key));
   }
