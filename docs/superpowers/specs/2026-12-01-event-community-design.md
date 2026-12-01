@@ -1,6 +1,36 @@
 # Event community — design (round 3 of 3)
 
-Date: 2026-12-01. Status: approved.
+Date: 2026-12-01. Status: approved and built.
+
+Changes during the build:
+- **Told before buying is checked, not assumed.** A person is listed by default only when the app that took the
+  order showed the notice on the confirming screen and said so with the order. Buyers on an older app version are
+  never listed by default; they get the invitation.
+- **Switching community back on always starts as opt-in.** Listed-by-default returns only when the organizer
+  chooses it again through the warning; people who were only listed by default are hidden when it is switched away.
+- **Organizers can remove only someone who is visible on the list now, or the author of a live post.** A removed
+  person shows to staff as a name with Restore and nothing else. (An organizer cannot block someone in advance.)
+- **Daily limits against harvesting and spam**, per person per event: 300 views of other people's pages (attendees
+  and staff alike), 20 new posts. Each staff view of a person's contact details and each moderation action is
+  logged. Limits per minute are counted per person, so a venue's shared Wi-Fi does not exhaust them.
+- **Photos have hidden data removed on upload** (location, device details); only what is needed to display the
+  picture is kept. Photos are also reduced in size before upload.
+- **Names**: a stored name that looks like a phone number is never shown to other attendees, including names saved
+  before this feature; staff invitations refuse such names too.
+- **Reported posts are kept for moderation** when their author deletes them or deletes their profile. Owners and
+  managers get an in-app notice on a post's first report (no SMS).
+- **An admin can reset a display name** (the person is then on no list until they set a new one).
+- **Nothing about other people is kept on the phone**, and everything the app holds in memory about them is tied
+  to the signed-in account, so a second account on the same phone cannot read it.
+- Contact details: links must be http(s) without embedded credentials; phone numbers may be typed in Myanmar digits.
+- Two database indexes were added for ticket lookups (needed for large events).
+- Run-through on a local copy only.
+
+Known and left for later: no automatic hiding of a post after several reports (owner's decision); the admin
+review page does not show community settings; "where you are listed" on My profile names at most 8 events; stored
+photo files orphaned by a crash are not swept; the per-person daily limits are fixed numbers, not settings;
+organizers are not shown a staff badge; picking a profile photo on a real phone and the offline messages were
+tested by automated tests only.
 
 Rounds 1 (event guide) and 2 (conference guide) are live. This round adds the community side of an event: who's
 attending, a company directory, and needs and leads.
