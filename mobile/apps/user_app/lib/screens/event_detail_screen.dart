@@ -15,6 +15,7 @@ import '../app/promo_text.dart';
 import '../app/providers.dart';
 import '../app/waitlist_text.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/community_section.dart' show CommunityEntry;
 import '../widgets/discount_lines.dart';
 import '../widgets/event_card.dart';
 import '../widgets/event_search.dart';
@@ -23,6 +24,7 @@ import '../widgets/listed_notice.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
+import 'companies_screen.dart' show companiesPath, publicCompanies;
 import 'session_screen.dart' show sessionPath;
 
 class EventDetailScreen extends ConsumerWidget {
@@ -112,7 +114,7 @@ class _Detail extends ConsumerWidget {
         title: pickLang(lang, e.title, e.titleMy),
         onBack: () => context.canPop() ? context.pop() : context.go('/'),
         onShare: () => SharePlus.instance.share(ShareParams(text: shareText(e, lang))),
-        onSearch: eventIsSearchable(e) ? () => showEventSearch(context, e) : null,
+        onSearch: eventIsSearchable(e, companies: publicCompanies(e)) ? () => showEventSearch(context, e, companies: publicCompanies(e)) : null,
         slivers: [
         SliverToBoxAdapter(
           child: SizedBox(
@@ -130,10 +132,10 @@ class _Detail extends ConsumerWidget {
                     onPressed: () => context.canPop() ? context.pop() : context.go('/'),
                   ),
                   const Spacer(),
-                  if (eventIsSearchable(e)) ...[
+                  if (eventIsSearchable(e, companies: publicCompanies(e))) ...[
                     KeyedSubtree(
                       key: const Key('eventSearchAction'),
-                      child: _RoundIcon(icon: Icons.search, tooltip: t.searchThisEvent, onPressed: () => showEventSearch(context, e)),
+                      child: _RoundIcon(icon: Icons.search, tooltip: t.searchThisEvent, onPressed: () => showEventSearch(context, e, companies: publicCompanies(e))),
                     ),
                     const SizedBox(width: 10),
                   ],
@@ -342,6 +344,16 @@ class _Detail extends ConsumerWidget {
             // Conference guide: the cards the organizer made public. The holder's other cards live in the guide only.
             if (e.conferenceGuide && e.infoCards.isNotEmpty)
               KeyedSubtree(key: const Key('eventInfoCards'), child: section(t.infoTitle, [InfoSection(cards: e.infoCards, lang: lang)])),
+            // Companies the organizer made public (community on): holders-only ones are in the guide only.
+            if (publicCompanies(e).isNotEmpty)
+              section(t.communityCompanies, [
+                CommunityEntry(
+                  key: const Key('eventCompaniesEntry'),
+                  icon: Icons.business_outlined,
+                  label: t.communityCompaniesCount(formatCount(publicCompanies(e).length, lang)),
+                  onTap: () => context.push(companiesPath(e.id, inGuide: false)),
+                ),
+              ]),
             if (practical.isNotEmpty)
               section(t.practicalInfo, [PracticalInfoRows(items: practical)]),
             if (e.venue != null)

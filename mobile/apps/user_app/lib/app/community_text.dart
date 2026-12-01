@@ -20,3 +20,24 @@ import '../l10n/app_localizations.dart';
   }
   return (nameFieldError: name, general: name ?? t.profileSaveRejected);
 }
+
+/// What went wrong with a post, so the sheet and the screen can do more than show a message.
+enum PostProblem { generic, joinFirst, limit, closed, off }
+
+/// The most open posts one person may have in an event (the server's limit).
+const maxOpenPosts = 5;
+
+/// The longest post, in code points.
+const maxPostLength = 280;
+
+/// Our own words for a server refusal of a post. The server's text is English and never shown; its reason code (or the status) says what happened.
+({PostProblem problem, String message}) postRefusal(L10n t, ApiException e) {
+  final code = (e.reasonCode ?? '').toUpperCase();
+  if (code == 'JOIN_FIRST' || code == 'NAME_REQUIRED') return (problem: PostProblem.joinFirst, message: t.postJoinFirst);
+  if (code == 'POST_LIMIT') return (problem: PostProblem.limit, message: t.postLimit);
+  if (code == 'NEEDS_LEADS_OFF') return (problem: PostProblem.off, message: t.needsOff);
+  if (code == 'POSTING_CLOSED' || code == 'COMMUNITY_CLOSED' || e.isGone) return (problem: PostProblem.closed, message: t.needsClosed);
+  if (e.isRateLimited) return (problem: PostProblem.generic, message: t.postRateLimit);
+  if (e.status == 400) return (problem: PostProblem.generic, message: t.postBodyBad);
+  return (problem: PostProblem.generic, message: t.communityTryAgain);
+}

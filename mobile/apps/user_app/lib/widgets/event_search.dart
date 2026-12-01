@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../screens/companies_screen.dart' show companyPath;
 import '../screens/programme_screen.dart' show programmeDayLabel;
 import '../screens/session_screen.dart' show sessionPath;
 import 'event_sections.dart';
@@ -27,10 +28,11 @@ List<LocalizedText> infoTexts(EventSummary e) => [
 /// Localized labels for [infoFields] (same order). The practical-info rows use the same strings.
 List<String> infoLabels(L10n t) => [t.dressCode, t.languages, t.parking, t.accessibility, t.whatToBring, t.terms, t.refundPolicy, t.directions];
 
-/// Whether the event has anything to search; without it the search action is not shown. [cards] as for [showEventSearch].
-bool eventIsSearchable(EventSummary? e, {List<InfoCard>? cards}) =>
+/// Whether the event has anything to search; without it the search action is not shown. [cards] and [companies] as for [showEventSearch].
+bool eventIsSearchable(EventSummary? e, {List<InfoCard>? cards, List<EventCompany>? companies}) =>
     e != null &&
-    (e.schedule.isNotEmpty ||
+    ((companies ?? e.companies).isNotEmpty ||
+        e.schedule.isNotEmpty ||
         e.performers.isNotEmpty ||
         e.faqs.isNotEmpty ||
         infoTexts(e).any((x) => !x.isEmpty) ||
@@ -39,14 +41,15 @@ bool eventIsSearchable(EventSummary? e, {List<InfoCard>? cards}) =>
         (cards ?? e.infoCards).isNotEmpty);
 
 /// The search icon for an app bar. Null when there is nothing to search.
-Widget? eventSearchAction(BuildContext context, EventSummary? e, {Key key = const Key('eventSearchAction'), List<InfoCard>? cards, bool inGuide = false}) {
-  if (!eventIsSearchable(e, cards: cards)) return null;
+Widget? eventSearchAction(BuildContext context, EventSummary? e,
+    {Key key = const Key('eventSearchAction'), List<InfoCard>? cards, bool inGuide = false, List<EventCompany>? companies, bool companiesInGuide = false}) {
+  if (!eventIsSearchable(e, cards: cards, companies: companies)) return null;
   return IconButton(
     key: key,
     tooltip: L10n.of(context).searchThisEvent,
     constraints: const BoxConstraints.tightFor(width: 48, height: 48),
     icon: const Icon(Icons.search),
-    onPressed: () => showEventSearch(context, e!, cards: cards, inGuide: inGuide),
+    onPressed: () => showEventSearch(context, e!, cards: cards, inGuide: inGuide, companies: companies, companiesInGuide: companiesInGuide),
   );
 }
 
@@ -54,22 +57,26 @@ Widget? eventSearchAction(BuildContext context, EventSummary? e, {Key key = cons
 /// Works on the event object it is given and never touches the network.
 /// [cards] are the info cards to search: the guide passes the holder's, the public page passes none and gets the event's own (public) ones.
 /// [inGuide] says which session pages a hit opens (the guide's own, or the public ones).
-Future<void> showEventSearch(BuildContext context, EventSummary event, {List<InfoCard>? cards, bool inGuide = false}) async {
+/// [companies] are the companies to search: the guide passes the holder's (holders-only ones too, [companiesInGuide] true: a hit opens the guide's
+/// company page), the public page only the ones the organizer made public. Null means the event's own. People and posts are never searched.
+Future<void> showEventSearch(BuildContext context, EventSummary event,
+    {List<InfoCard>? cards, bool inGuide = false, List<EventCompany>? companies, bool companiesInGuide = false}) async {
   final hit = await showModalBottomSheet<GuideHit>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _SearchSheet(event: event, cards: cards),
+    builder: (_) => _SearchSheet(event: event, cards: cards, companies: companies),
   );
   if (hit == null || !context.mounted) return;
-  _openHit(context, event, cards ?? event.infoCards, inGuide, hit, ProviderScope.containerOf(context).read(langProvider));
+  _openHit(context, event, cards ?? event.infoCards, companies ?? event.companies, companiesInGuide, inGuide, hit, ProviderScope.containerOf(context).read(langProvider));
 }
 
 class _SearchSheet extends ConsumerStatefulWidget {
-  const _SearchSheet({required this.event, this.cards});
+  const _SearchSheet({required this.event, this.cards, this.companies});
   final EventSummary event;
   final List<InfoCard>? cards;
+  final List<EventCompany>? companies;
   @override
   ConsumerState<_SearchSheet> createState() => _SearchSheetState();
 }
@@ -89,7 +96,7 @@ class _SearchSheetState extends ConsumerState<_SearchSheet> {
     final theme = Theme.of(context);
     final lang = ref.watch(langProvider);
     final query = _controller.text.trim();
-    final hits = searchEvent(widget.event, query, lang: lang, cards: widget.cards);
+    final hits = searchEvent(widget.event, query, lang: lang, cards: widget.cards, companies: widget.companies);
     final labels = infoLabels(t);
     String groupTitle(String g) => switch (g) {
           'schedule' => t.schedule,
@@ -98,6 +105,7 @@ class _SearchSheetState extends ConsumerState<_SearchSheet> {
           'dayNote' => t.searchDayNotes,
           'group' => t.searchGroups,
           'card' => t.infoTitle,
+          'company' => t.communityCompanies,
           _ => t.goodToKnow,
         };
 
@@ -174,7 +182,7 @@ class _SearchSheetState extends ConsumerState<_SearchSheet> {
 
 String _norm(String x) => x.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
 
-void _openHit(BuildContext context, EventSummary e, List<InfoCard> cards, bool inGuide, GuideHit hit, String lang) {
+void _openHit(BuildContext context, EventSummary e, List<InfoCard> cards, List<EventCompany> companies, bool companiesInGuide, bool inGuide, GuideHit hit, String lang) {
   final t = L10n.of(context);
   switch (hit.group) {
     case 'schedule':
@@ -243,6 +251,8 @@ void _openHit(BuildContext context, EventSummary e, List<InfoCard> cards, bool i
             ),
         ],
       ]);
+    case 'company':
+      if (hit.index < companies.length) context.push(companyPath(e.id, companies[hit.index].id, inGuide: companiesInGuide));
     case 'card':
       if (hit.index < cards.length) showInfoCardSheet(context, cards[hit.index], lang);
     case 'faq':

@@ -286,7 +286,17 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
 
 /// The app bar's action slot: search this event (from the live or the saved copy).
 List<Widget> _appBarActions(BuildContext context, GuideContext g) =>
-    [if (eventSearchAction(context, g.event, cards: g.event?.conferenceGuide == true ? g.infoCards : const <InfoCard>[], inGuide: g.event?.conferenceGuide == true) case final w?) w];
+    [
+      if (eventSearchAction(
+        context,
+        g.event,
+        cards: g.event?.conferenceGuide == true ? g.infoCards : const <InfoCard>[],
+        inGuide: g.event?.conferenceGuide == true,
+        companies: g.event?.community == true ? g.companies : const <EventCompany>[],
+        companiesInGuide: true,
+      ) case final w?)
+        w,
+    ];
 
 // ───── Building blocks ─────
 
@@ -671,7 +681,7 @@ Widget? _venueSection(BuildContext context, GuideContext g) {
 /// Community on: my place on the attendee list and the entries to the lists. Live only; offline it says "Connect to see this".
 Widget? _communitySection(BuildContext context, GuideContext g) {
   if (g.event?.community != true || g.phase == GuidePhase.cancelled) return null;
-  final w = CommunitySection(eventId: g.event!.id, community: g.community, failed: g.communityFailed || g.offline, lang: g.lang);
+  final w = CommunitySection(eventId: g.event!.id, community: g.community, failed: g.communityFailed || g.offline, lang: g.lang, companies: g.companies);
   return w.visible ? w : null;
 }
 

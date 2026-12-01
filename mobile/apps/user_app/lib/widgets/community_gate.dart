@@ -12,8 +12,11 @@ import 'package:event360_ui/event360_ui.dart';
 /// live. Like `GuideGate`, which also needs the conference guide and so cannot serve an event that only has community on. The people
 /// of an event are never saved on the phone: from the saved copy [builder] is not run and "Connect to see this" is shown.
 class CommunityGate extends ConsumerStatefulWidget {
-  const CommunityGate({super.key, required this.eventId, required this.from, required this.title, required this.builder});
+  const CommunityGate({super.key, required this.eventId, required this.from, required this.title, required this.builder, this.savedCopyOk = false});
   final String eventId;
+
+  /// The page only needs what is saved with the event (the companies): it is built from the saved copy too, and `data.offline` says which.
+  final bool savedCopyOk;
 
   /// The page itself, for the sign-in return.
   final String from;
@@ -82,7 +85,7 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
       return loading();
     }
     final event = data.event;
-    if (event == null || data.offline) {
+    if (event == null || (data.offline && !widget.savedCopyOk)) {
       return scaffold(MessageView(icon: Icons.wifi_off, message: t.communityConnect, actionLabel: t.retry, onAction: () => ref.invalidate(guideProvider(id))));
     }
     if (!event.community) {
@@ -91,4 +94,26 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
     }
     return widget.builder(context, event, data);
   }
+}
+
+/// Leaves for [to] as soon as it is drawn (replacing this page): for a page whose subject has gone (a feature switched off, nothing left to show).
+class LeaveTo extends StatefulWidget {
+  const LeaveTo(this.to, {super.key});
+  final String to;
+
+  @override
+  State<LeaveTo> createState() => _LeaveToState();
+}
+
+class _LeaveToState extends State<LeaveTo> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.go(widget.to);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: Center(child: CircularProgressIndicator()));
 }

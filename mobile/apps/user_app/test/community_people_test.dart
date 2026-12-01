@@ -13,7 +13,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:user_app/app/community_providers.dart';
 import 'package:user_app/app/providers.dart';
 import 'package:user_app/main.dart';
-import 'package:user_app/widgets/private_photo.dart';
 import 'package:user_app/screens/checkout_screen.dart';
 import 'package:user_app/screens/event_guide_screen.dart';
 import 'package:user_app/screens/my_profile_screen.dart';

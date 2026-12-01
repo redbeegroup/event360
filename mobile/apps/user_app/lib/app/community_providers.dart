@@ -21,7 +21,7 @@ Future<String> _user(Ref ref) async {
 }
 
 /// Starts in the app shell: when the signed-in user changes (or signs out) everything of the previous user's community goes: photos,
-/// lists, person pages, listing states, and the guide's copy of the community state.
+/// lists, needs-and-leads posts, person pages, listing states, and the guide's copy of the community state.
 final communityGuardProvider = Provider<void>((ref) {
   ref.listen<String?>(communityUserProvider, (prev, next) {
     if (prev == next) return;
@@ -32,6 +32,7 @@ final communityGuardProvider = Provider<void>((ref) {
       if (prev == null) return; // the first answer of the session check: nothing of anybody yet
       ref.invalidate(communityStateProvider);
       ref.invalidate(peopleProvider);
+      ref.invalidate(postsProvider);
       ref.invalidate(personProvider);
       ref.invalidate(myListingsProvider);
       ref.invalidate(guideProvider);
@@ -70,27 +71,36 @@ class PeopleState {
 
 typedef PeopleKey = ({String eventId, String q});
 
+/// How many empty pages in a row are followed before "Show more" takes over.
+const followedEmptyPages = 4;
+
+/// Follows a cursor-paged list from [cursor], adding to [have]. A page may come back empty while there is more (the server only looks at so
+/// much per page): paging follows the cursor alone, and an empty page with a cursor is followed by the next one at once, up to
+/// [followedEmptyPages] in a row. Anything found ends the run. Shared by the attendee list and the posts.
+Future<({List<T> items, String? next})> followCursor<T>(Future<CommunityPage<T>> Function(String? cursor) fetch, List<T> have, String? cursor) async {
+  final items = [...have];
+  var next = cursor;
+  var empty = 0;
+  do {
+    final page = await fetch(next);
+    items.addAll(page.items);
+    next = page.nextCursor;
+    empty = page.items.isEmpty ? empty + 1 : followedEmptyPages; // anything found ends the run
+  } while (next != null && empty < followedEmptyPages);
+  return (items: items, next: next);
+}
+
 class PeopleNotifier extends AsyncNotifier<PeopleState> {
   PeopleNotifier(this.key);
   final PeopleKey key;
   bool _loadingMore = false;
 
-  /// A page may come back empty while there is more (the server only looks at so much per page): paging follows the cursor alone, and an
-  /// empty page with a cursor is followed by the next one at once, up to [maxEmptyPages] in a row; then "Show more" takes over.
-  static const maxEmptyPages = 4;
+  /// See [followCursor].
+  static const maxEmptyPages = followedEmptyPages;
 
-  Future<({List<CommunityPerson> items, String? next})> _pages(List<CommunityPerson> have, String? cursor) async {
-    final items = [...have];
-    var next = cursor;
-    var empty = 0;
+  Future<({List<CommunityPerson> items, String? next})> _pages(List<CommunityPerson> have, String? cursor) {
     final q = key.q.isEmpty ? null : key.q;
-    do {
-      final page = await ref.read(apiProvider).communityPeople(key.eventId, q: q, cursor: next);
-      items.addAll(page.items);
-      next = page.nextCursor;
-      empty = page.items.isEmpty ? empty + 1 : maxEmptyPages; // anything found ends the run
-    } while (next != null && empty < maxEmptyPages);
-    return (items: items, next: next);
+    return followCursor<CommunityPerson>((c) => ref.read(apiProvider).communityPeople(key.eventId, q: q, cursor: c), have, cursor);
   }
 
   @override
@@ -118,6 +128,114 @@ class PeopleNotifier extends AsyncNotifier<PeopleState> {
 }
 
 final peopleProvider = AsyncNotifierProvider.autoDispose.family<PeopleNotifier, PeopleState, PeopleKey>(PeopleNotifier.new);
+
+/// Needs-and-leads posts of one kind (NEED or OFFER). Live only: held in memory, never written anywhere, and dropped when the signed-in user
+/// changes ([communityGuardProvider]).
+class PostsState {
+  const PostsState({this.items = const [], this.next, this.moreFailed = false});
+  final List<CommunityPost> items;
+  final String? next;
+  final bool moreFailed;
+}
+
+typedef PostsKey = ({String eventId, String kind});
+
+CommunityPost _reported(CommunityPost p) =>
+    CommunityPost(id: p.id, kind: p.kind, body: p.body, createdAt: p.createdAt, author: p.author, mine: p.mine, reportedByMe: true);
+
+class PostsNotifier extends AsyncNotifier<PostsState> {
+  PostsNotifier(this.key);
+  final PostsKey key;
+  bool _loadingMore = false;
+
+  /// Posts I am deleting right now: they are not shown, whatever a refresh brings, until the call has come back.
+  final _deleting = <String>{};
+
+  Future<({List<CommunityPost> items, String? next})> _pages(List<CommunityPost> have, String? cursor) =>
+      followCursor<CommunityPost>((c) => ref.read(apiProvider).communityPosts(key.eventId, key.kind, cursor: c), have, cursor);
+
+  List<CommunityPost> _live(List<CommunityPost> items) => [for (final p in items) if (!_deleting.contains(p.id)) p];
+
+  @override
+  Future<PostsState> build() async {
+    await _user(ref);
+    final r = await _pages(const [], null);
+    return PostsState(items: _live(r.items), next: r.next);
+  }
+
+  /// Appends the next page. A failure keeps what is shown and offers the button again.
+  Future<void> loadMore() async {
+    final cur = state.value;
+    if (cur == null || cur.next == null || _loadingMore) return;
+    _loadingMore = true;
+    try {
+      final r = await _pages(cur.items, cur.next);
+      if (!ref.mounted) return;
+      state = AsyncData(PostsState(items: _live(r.items), next: r.next));
+    } on ApiException {
+      if (ref.mounted) state = AsyncData(PostsState(items: cur.items, next: cur.next, moreFailed: true));
+    } finally {
+      _loadingMore = false;
+    }
+  }
+
+  /// A post I just made, at the top (unless it is there already).
+  void addFirst(CommunityPost p) {
+    final cur = state.value;
+    if (cur == null || cur.items.any((x) => x.id == p.id)) return;
+    state = AsyncData(PostsState(items: [p, ...cur.items], next: cur.next));
+  }
+
+  /// Deletes my post: it is gone from the list at once, and put back where it was if the call fails. Returns false when it failed
+  /// (or is already being deleted). A post that is already gone on the server (404) stays gone.
+  Future<bool> delete(String id) async {
+    final cur = state.value;
+    if (cur == null || _deleting.contains(id)) return false;
+    final at = cur.items.indexWhere((p) => p.id == id);
+    if (at < 0) return false;
+    final post = cur.items[at];
+    _deleting.add(id);
+    state = AsyncData(PostsState(items: [...cur.items]..removeAt(at), next: cur.next, moreFailed: cur.moreFailed));
+    try {
+      await ref.read(apiProvider).deletePost(key.eventId, id);
+      return true;
+    } on ApiException catch (e) {
+      if (e.isNotFound) return true;
+      if (ref.mounted) {
+        final now = state.value;
+        if (now != null && !now.items.any((p) => p.id == id)) {
+          final i = at.clamp(0, now.items.length);
+          state = AsyncData(PostsState(items: [...now.items]..insert(i, post), next: now.next, moreFailed: now.moreFailed));
+        }
+      }
+      return false;
+    } finally {
+      _deleting.remove(id);
+    }
+  }
+
+  /// Marks a post as reported by me.
+  void markReported(String id) {
+    final cur = state.value;
+    if (cur == null) return;
+    state = AsyncData(PostsState(items: [for (final p in cur.items) p.id == id ? _reported(p) : p], next: cur.next, moreFailed: cur.moreFailed));
+  }
+
+  /// Takes a post out of the list (it is gone on the server).
+  void remove(String id) {
+    final cur = state.value;
+    if (cur == null) return;
+    state = AsyncData(PostsState(items: [for (final p in cur.items) if (p.id != id) p], next: cur.next, moreFailed: cur.moreFailed));
+  }
+}
+
+final postsProvider = AsyncNotifierProvider.autoDispose.family<PostsNotifier, PostsState, PostsKey>(PostsNotifier.new);
+
+/// The counts in the guide and my open-post count are asked for again (after a post or a delete).
+void refreshCommunityCounts(WidgetRef ref) {
+  ref.invalidate(communityStateProvider);
+  ref.invalidate(guideProvider);
+}
 
 /// Private photos as bytes, in memory only (never an image cache, never a file). Keyed by the path the API gave
 /// (`.../photo?v=<version>`, so a new photo is a new key). At most [maxBytes] in all (the oldest go first). Emptied whenever the
@@ -192,6 +310,7 @@ final privatePhotoProvider = NotifierProvider<PrivatePhotoCache, Map<String, Uin
 void refreshCommunity(WidgetRef ref) {
   ref.invalidate(communityStateProvider); // whole families: the screens may know the event by its id or its slug
   ref.invalidate(peopleProvider);
+  ref.invalidate(postsProvider);
   ref.invalidate(personProvider);
   ref.invalidate(guideProvider);
   ref.invalidate(myListingsProvider);

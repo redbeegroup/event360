@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../l10n/app_localizations.dart';
 import '../screens/attendees_screen.dart';
 import '../screens/checkout_screen.dart';
+import '../screens/companies_screen.dart';
+import '../screens/company_screen.dart';
 import '../screens/event_detail_screen.dart';
 import '../screens/event_guide_screen.dart';
 import '../screens/explore_screen.dart';
@@ -13,6 +15,7 @@ import '../screens/home_screen.dart';
 import '../screens/language_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/my_profile_screen.dart';
+import '../screens/needs_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/organizer_screen.dart';
 import '../screens/person_screen.dart';
@@ -85,6 +88,24 @@ final routerProvider = Provider<GoRouter>((ref) {
         redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
         builder: (_, s) => PersonScreen(eventId: s.pathParameters['id']!, userId: s.pathParameters['userId']!),
       ),
+      GoRoute(
+        path: '/event/:id/guide/companies',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => CompaniesScreen(eventId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/event/:id/guide/company/:companyId',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => CompanyScreen(eventId: s.pathParameters['id']!, companyId: s.pathParameters['companyId']!),
+      ),
+      GoRoute(
+        path: '/event/:id/guide/needs',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => NeedsScreen(eventId: s.pathParameters['id']!),
+      ),
+      // Companies the organizer made public are on the public event page, for everyone.
+      GoRoute(path: '/event/:id/companies', builder: (_, s) => PublicCompaniesScreen(idOrSlug: s.pathParameters['id']!)),
+      GoRoute(path: '/event/:id/company/:companyId', builder: (_, s) => PublicCompanyScreen(idOrSlug: s.pathParameters['id']!, companyId: s.pathParameters['companyId']!)),
       GoRoute(path: '/event/:id/session/:sessionId', builder: (_, s) => PublicSessionScreen(idOrSlug: s.pathParameters['id']!, sessionId: s.pathParameters['sessionId']!)),
       GoRoute(path: '/ticket/:id', builder: (_, s) => TicketScreen(ticketId: s.pathParameters['id']!)),
       GoRoute(

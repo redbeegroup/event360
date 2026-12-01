@@ -1178,4 +1178,113 @@ class L10nEn extends L10n {
   @override
   String get profileSaveRejected =>
       'Some details were not accepted. Check them and try again.';
+
+  @override
+  String get communityCompanies => 'Companies';
+
+  @override
+  String communityCompaniesCount(String count) {
+    return 'Companies ($count)';
+  }
+
+  @override
+  String get communityNeeds => 'Needs and leads';
+
+  @override
+  String communityNeedsCount(String count) {
+    return 'Needs and leads ($count)';
+  }
+
+  @override
+  String get companiesAll => 'All';
+
+  @override
+  String get companyWebsite => 'Visit website';
+
+  @override
+  String get companyGone => 'This company is no longer listed.';
+
+  @override
+  String get needsLooking => 'Looking for';
+
+  @override
+  String get needsOffering => 'Offering';
+
+  @override
+  String get needsEmptyLooking => 'No one is looking for anything yet.';
+
+  @override
+  String get needsEmptyOffering => 'No one is offering anything yet.';
+
+  @override
+  String get needsPost => 'Post';
+
+  @override
+  String get needsJoinFirst =>
+      'Join the attendee list to post. Your name is shown with your post.';
+
+  @override
+  String get needsClosed => 'Posting has closed for this event.';
+
+  @override
+  String get needsOff => 'Needs and leads is not available for this event.';
+
+  @override
+  String get postSheetTitle => 'New post';
+
+  @override
+  String get postHintNeed => 'What are you looking for?';
+
+  @override
+  String get postHintOffer => 'What can you offer?';
+
+  @override
+  String postCounter(String used, String max) {
+    return '$used/$max';
+  }
+
+  @override
+  String get postLimit => 'You have 5 open posts. Delete one to post again.';
+
+  @override
+  String get postRateLimit =>
+      'You are posting too fast. Wait a minute and try again.';
+
+  @override
+  String get postBodyBad => 'Write between 1 and 280 characters.';
+
+  @override
+  String get postJoinFirst => 'Join the attendee list first, then post.';
+
+  @override
+  String get postDelete => 'Delete';
+
+  @override
+  String get postDeleteFailed =>
+      'The post could not be deleted. It is back in the list.';
+
+  @override
+  String get postReport => 'Report';
+
+  @override
+  String get postReported => 'Reported';
+
+  @override
+  String get postReportTitle => 'Report this post?';
+
+  @override
+  String get postReportBody => 'The organizer will look at it.';
+
+  @override
+  String get postReportReason => 'Reason (optional)';
+
+  @override
+  String get postReportDone =>
+      'Thank you. The organizer will review this post.';
+
+  @override
+  String get postAlreadyReported => 'You already reported this post.';
+
+  @override
+  String get postGone => 'That post is gone.';
 }

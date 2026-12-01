@@ -1155,4 +1155,114 @@ class L10nMy extends L10n {
   @override
   String get profileSaveRejected =>
       'အချက်အလက်အချို့ကို လက်မခံပါ။ စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get communityCompanies => 'ကုမ္ပဏီများ';
+
+  @override
+  String communityCompaniesCount(String count) {
+    return 'ကုမ္ပဏီများ ($count)';
+  }
+
+  @override
+  String get communityNeeds => 'လိုအပ်ချက်နှင့် အခွင့်အလမ်းများ';
+
+  @override
+  String communityNeedsCount(String count) {
+    return 'လိုအပ်ချက်နှင့် အခွင့်အလမ်းများ ($count)';
+  }
+
+  @override
+  String get companiesAll => 'အားလုံး';
+
+  @override
+  String get companyWebsite => 'ဝက်ဘ်ဆိုက်သို့ သွားရန်';
+
+  @override
+  String get companyGone => 'ဤကုမ္ပဏီသည် စာရင်းတွင် မရှိတော့ပါ။';
+
+  @override
+  String get needsLooking => 'ရှာဖွေနေသည်';
+
+  @override
+  String get needsOffering => 'ကမ်းလှမ်းသည်';
+
+  @override
+  String get needsEmptyLooking => 'ရှာဖွေနေသူ မရှိသေးပါ။';
+
+  @override
+  String get needsEmptyOffering => 'ကမ်းလှမ်းသူ မရှိသေးပါ။';
+
+  @override
+  String get needsPost => 'ပို့စ်တင်ရန်';
+
+  @override
+  String get needsJoinFirst =>
+      'ပို့စ်တင်ရန် တက်ရောက်သူစာရင်းသို့ အရင်ဝင်ပါ။ သင့်ပို့စ်နှင့်အတူ သင့်အမည်ကို ပြသပါမည်။';
+
+  @override
+  String get needsClosed => 'ဤပွဲအတွက် ပို့စ်တင်ခြင်း ပိတ်သွားပါပြီ။';
+
+  @override
+  String get needsOff => 'ဤပွဲတွင် လိုအပ်ချက်နှင့် အခွင့်အလမ်းများ မရနိုင်ပါ။';
+
+  @override
+  String get postSheetTitle => 'ပို့စ်အသစ်';
+
+  @override
+  String get postHintNeed => 'ဘာကို ရှာဖွေနေပါသလဲ။';
+
+  @override
+  String get postHintOffer => 'ဘာကို ကမ်းလှမ်းနိုင်ပါသလဲ။';
+
+  @override
+  String postCounter(String used, String max) {
+    return '$used/$max';
+  }
+
+  @override
+  String get postLimit =>
+      'ဖွင့်ထားသော ပို့စ် ၅ ခု ရှိပါပြီ။ ထပ်တင်ရန် တစ်ခုကို ဖျက်ပါ။';
+
+  @override
+  String get postRateLimit =>
+      'ပို့စ်များကို အလွန်မြန်မြန် တင်နေပါသည်။ တစ်မိနစ်ခန့် စောင့်ပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get postBodyBad => 'စာလုံး ၁ လုံးမှ ၂၈၀ အတွင်း ရေးပါ။';
+
+  @override
+  String get postJoinFirst => 'တက်ရောက်သူစာရင်းသို့ အရင်ဝင်ပြီးမှ ပို့စ်တင်ပါ။';
+
+  @override
+  String get postDelete => 'ဖျက်ရန်';
+
+  @override
+  String get postDeleteFailed =>
+      'ပို့စ်ကို မဖျက်နိုင်ပါ။ စာရင်းထဲသို့ ပြန်ထည့်ထားပါသည်။';
+
+  @override
+  String get postReport => 'တိုင်ကြားရန်';
+
+  @override
+  String get postReported => 'တိုင်ကြားပြီး';
+
+  @override
+  String get postReportTitle => 'ဤပို့စ်ကို တိုင်ကြားမလား။';
+
+  @override
+  String get postReportBody => 'စီစဉ်သူက စစ်ဆေးပါမည်။';
+
+  @override
+  String get postReportReason => 'အကြောင်းရင်း (မဖြည့်လည်းရ)';
+
+  @override
+  String get postReportDone =>
+      'ကျေးဇူးတင်ပါသည်။ စီစဉ်သူက ဤပို့စ်ကို စစ်ဆေးပါမည်။';
+
+  @override
+  String get postAlreadyReported => 'ဤပို့စ်ကို သင် တိုင်ကြားပြီးဖြစ်ပါသည်။';
+
+  @override
+  String get postGone => 'ထိုပို့စ် မရှိတော့ပါ။';
 }

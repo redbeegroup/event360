@@ -11,22 +11,26 @@ import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import 'private_photo.dart';
 
-/// The guide's Community block: my own state on the attendee list, then one entry per feature that is on and not empty
-/// (today: Who's attending; Companies and Needs and leads add their entries here). [community] is null when the state could not be
-/// read ([failed]: "Connect to see this") or the holder is refused (nothing is shown then).
+/// The guide's Community block: my own state on the attendee list, then one entry per feature that is on and not empty (Who's attending,
+/// Companies, Needs and leads). [community] is null when the state could not be read ([failed]: "Connect to see this") or the holder is
+/// refused (nothing is shown then). [companies] are the event's companies (saved with it, so they show offline too).
 class CommunitySection extends StatelessWidget {
-  const CommunitySection({super.key, required this.eventId, required this.community, required this.failed, required this.lang});
+  const CommunitySection({super.key, required this.eventId, required this.community, required this.failed, required this.lang, this.companies = const []});
   final String eventId;
   final CommunityState? community;
   final bool failed;
   final String lang;
+  final List<EventCompany> companies;
 
   /// Whether there is anything to draw.
   bool get visible {
     final c = community;
     if (c == null) return failed;
-    return c.readable && hasPeopleEntry(c);
+    return (c.readable && (hasPeopleEntry(c) || hasNeedsEntry(c))) || companies.isNotEmpty;
   }
+
+  /// Needs and leads is switched on and can still be read (it is there to post in even while it is empty).
+  static bool hasNeedsEntry(CommunityState c) => c.needsLeads && c.readable;
 
   static bool hasPeopleEntry(CommunityState c) => c.people > 0 || c.canJoin || c.listingState == 'LISTED' || c.listingState == 'REMOVED';
 
@@ -44,7 +48,7 @@ class CommunitySection extends StatelessWidget {
         const SizedBox(height: 12),
         if (c == null)
           Text(t.communityConnect, key: const Key('communityConnect'), style: theme.textTheme.bodyMedium)
-        else ...[
+        else if (c.readable) ...[
           MyListingCard(eventId: eventId, state: c),
           if (c.people > 0 || c.listingState == 'LISTED')
             Padding(
@@ -56,8 +60,27 @@ class CommunitySection extends StatelessWidget {
                 onTap: () => context.push('/event/${Uri.encodeComponent(eventId)}/guide/attendees'),
               ),
             ),
-          // Companies and Needs and leads entries follow here, each only when switched on and not empty.
         ],
+        if (companies.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: CommunityEntry(
+              key: const Key('communityCompaniesEntry'),
+              icon: Icons.business_outlined,
+              label: t.communityCompaniesCount(formatCount(companies.length, lang)),
+              onTap: () => context.push('/event/${Uri.encodeComponent(eventId)}/guide/companies'),
+            ),
+          ),
+        if (c != null && CommunitySection.hasNeedsEntry(c))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: CommunityEntry(
+              key: const Key('communityNeedsEntry'),
+              icon: Icons.handshake_outlined,
+              label: c.needs + c.offers > 0 ? t.communityNeedsCount(formatCount(c.needs + c.offers, lang)) : t.communityNeeds,
+              onTap: () => context.push('/event/${Uri.encodeComponent(eventId)}/guide/needs'),
+            ),
+          ),
       ]),
     );
   }

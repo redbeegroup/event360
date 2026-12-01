@@ -2142,6 +2142,204 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Some details were not accepted. Check them and try again.'**
   String get profileSaveRejected;
+
+  /// No description provided for @communityCompanies.
+  ///
+  /// In en, this message translates to:
+  /// **'Companies'**
+  String get communityCompanies;
+
+  /// No description provided for @communityCompaniesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Companies ({count})'**
+  String communityCompaniesCount(String count);
+
+  /// No description provided for @communityNeeds.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs and leads'**
+  String get communityNeeds;
+
+  /// No description provided for @communityNeedsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs and leads ({count})'**
+  String communityNeedsCount(String count);
+
+  /// No description provided for @companiesAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get companiesAll;
+
+  /// No description provided for @companyWebsite.
+  ///
+  /// In en, this message translates to:
+  /// **'Visit website'**
+  String get companyWebsite;
+
+  /// No description provided for @companyGone.
+  ///
+  /// In en, this message translates to:
+  /// **'This company is no longer listed.'**
+  String get companyGone;
+
+  /// No description provided for @needsLooking.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for'**
+  String get needsLooking;
+
+  /// No description provided for @needsOffering.
+  ///
+  /// In en, this message translates to:
+  /// **'Offering'**
+  String get needsOffering;
+
+  /// No description provided for @needsEmptyLooking.
+  ///
+  /// In en, this message translates to:
+  /// **'No one is looking for anything yet.'**
+  String get needsEmptyLooking;
+
+  /// No description provided for @needsEmptyOffering.
+  ///
+  /// In en, this message translates to:
+  /// **'No one is offering anything yet.'**
+  String get needsEmptyOffering;
+
+  /// No description provided for @needsPost.
+  ///
+  /// In en, this message translates to:
+  /// **'Post'**
+  String get needsPost;
+
+  /// No description provided for @needsJoinFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Join the attendee list to post. Your name is shown with your post.'**
+  String get needsJoinFirst;
+
+  /// No description provided for @needsClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Posting has closed for this event.'**
+  String get needsClosed;
+
+  /// No description provided for @needsOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs and leads is not available for this event.'**
+  String get needsOff;
+
+  /// No description provided for @postSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New post'**
+  String get postSheetTitle;
+
+  /// No description provided for @postHintNeed.
+  ///
+  /// In en, this message translates to:
+  /// **'What are you looking for?'**
+  String get postHintNeed;
+
+  /// No description provided for @postHintOffer.
+  ///
+  /// In en, this message translates to:
+  /// **'What can you offer?'**
+  String get postHintOffer;
+
+  /// No description provided for @postCounter.
+  ///
+  /// In en, this message translates to:
+  /// **'{used}/{max}'**
+  String postCounter(String used, String max);
+
+  /// No description provided for @postLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You have 5 open posts. Delete one to post again.'**
+  String get postLimit;
+
+  /// No description provided for @postRateLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You are posting too fast. Wait a minute and try again.'**
+  String get postRateLimit;
+
+  /// No description provided for @postBodyBad.
+  ///
+  /// In en, this message translates to:
+  /// **'Write between 1 and 280 characters.'**
+  String get postBodyBad;
+
+  /// No description provided for @postJoinFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Join the attendee list first, then post.'**
+  String get postJoinFirst;
+
+  /// No description provided for @postDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get postDelete;
+
+  /// No description provided for @postDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The post could not be deleted. It is back in the list.'**
+  String get postDeleteFailed;
+
+  /// No description provided for @postReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Report'**
+  String get postReport;
+
+  /// No description provided for @postReported.
+  ///
+  /// In en, this message translates to:
+  /// **'Reported'**
+  String get postReported;
+
+  /// No description provided for @postReportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Report this post?'**
+  String get postReportTitle;
+
+  /// No description provided for @postReportBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The organizer will look at it.'**
+  String get postReportBody;
+
+  /// No description provided for @postReportReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason (optional)'**
+  String get postReportReason;
+
+  /// No description provided for @postReportDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Thank you. The organizer will review this post.'**
+  String get postReportDone;
+
+  /// No description provided for @postAlreadyReported.
+  ///
+  /// In en, this message translates to:
+  /// **'You already reported this post.'**
+  String get postAlreadyReported;
+
+  /// No description provided for @postGone.
+  ///
+  /// In en, this message translates to:
+  /// **'That post is gone.'**
+  String get postGone;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {
