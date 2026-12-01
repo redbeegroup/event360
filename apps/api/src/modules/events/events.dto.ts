@@ -118,6 +118,10 @@ export class ListEventsQuery {
 export class RegisterDto {
   @ApiProperty() @IsUUID() ticketTypeId: string;
   @ApiProperty({ default: 1 }) @IsInt() @Min(1) @Max(50) quantity: number;
+  @ApiPropertyOptional({ description: 'True only when the client showed the listed-by-default notice (event community) before this step; needed to be listed by default' })
+  @IsOptional()
+  @IsBoolean()
+  listNoticeShown?: boolean;
 }
 
 export class AdminEventsQuery {

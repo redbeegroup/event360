@@ -14,6 +14,7 @@ import { listByDefaultIfDue } from '../src/modules/community/listing';
 import { ProfilePhotoStore, StoredPhoto } from '../src/modules/community/photo-store';
 import { NotifyService } from '../src/modules/notifications/notify.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { WaitlistService } from '../src/modules/waitlist/waitlist.service';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(180_000);
@@ -94,9 +95,14 @@ run('Community: holder side', () => {
     if (community) await prisma.event.update({ where: { id: eventId }, data: community });
     return { eventId, ttId, paidId };
   }
-  const register = async (u: U, ev: Ev, quantity = 1) =>
-    (await http.post(`/v1/events/${ev.eventId}/registrations`).set(u.h).send({ ticketTypeId: ev.ttId, quantity }).expect(201)).body as { orderId: string; ticketIds: string[] };
-  const order = async (u: U, ev: Ev) => (await http.post(`/v1/events/${ev.eventId}/orders`).set(u.h).send({ items: [{ ticketTypeId: ev.paidId, quantity: 1 }] }).expect(201)).body;
+  // The app sends listNoticeShown: true when it showed the listed-by-default notice (tests default to a current client)
+  // ('omit' leaves the field out, as an old client does)
+  type Flag = boolean | 'omit';
+  const flagged = (f: Flag) => (f === 'omit' ? {} : { listNoticeShown: f });
+  const register = async (u: U, ev: Ev, quantity = 1, flag: Flag = true) =>
+    (await http.post(`/v1/events/${ev.eventId}/registrations`).set(u.h).send({ ticketTypeId: ev.ttId, quantity, ...flagged(flag) }).expect(201)).body as { orderId: string; ticketIds: string[] };
+  const order = async (u: U, ev: Ev, flag: Flag = true) =>
+    (await http.post(`/v1/events/${ev.eventId}/orders`).set(u.h).send({ items: [{ ticketTypeId: ev.paidId, quantity: 1 }], ...flagged(flag) }).expect(201)).body;
   const pay = async (u: U, orderId: string) => {
     const p = await http.post(`/v1/orders/${orderId}/pay`).set(u.h).send({ provider: 'MOCK' }).expect(200);
     const url = p.body.payment.action.url as string;
@@ -218,7 +224,6 @@ run('Community: holder side', () => {
       ['get', `/v1/me/events/${e}/attendees/${H.id}/photo`],
       ['get', `/v1/me/events/${e}/posts`],
       ['post', `/v1/me/events/${e}/posts`, { kind: 'NEED', body: 'hi' }],
-      ['delete', `/v1/me/events/${e}/posts/${P.id}`],
       ['post', `/v1/me/events/${e}/posts/${P.id}/report`, {}],
     ];
     for (const [m, path, body] of routes(ev.eventId)) {
@@ -228,6 +233,10 @@ run('Community: holder side', () => {
       expect(r.headers['cache-control']).toBe('private, no-store');
     }
     for (const [m, path, body] of routes(randomUUID())) await (http as any)[m](path).set(H.h).send(body ?? {}).expect(404);
+    // Deleting a post: signed in, the event exists, own post (no ticket needed); anyone else's is 404
+    await http.delete(`/v1/me/events/${ev.eventId}/posts/${P.id}`).expect(401);
+    await http.delete(`/v1/me/events/${ev.eventId}/posts/${P.id}`).set(N.h).expect(404);
+    await http.delete(`/v1/me/events/${randomUUID()}/posts/${P.id}`).set(H.h).expect(404);
     expect(await listingRow(N, ev)).toBeNull();
     // A ticket of another event is not a ticket of this one
     const other = await publishedEvent('Access2');
@@ -321,7 +330,19 @@ run('Community: holder side', () => {
     await new Promise((r) => setTimeout(r, 20));
     await pay(late, lateOrder.id);
     expect(await listingRow(before, ev)).toBeNull();
-    expect(await listingRow(late, ev)).toBeNull();
+    expect(await listingRow(late, ev)).toBeNull(); // the flag was sent, but the order predates the switch
+    expect((await inboxBody(late, ev.eventId))!.body).not.toContain(NOTICE);
+
+    // A client that did not show the notice (old app build: no flag, or false) is never listed by default
+    for (const flag of ['omit', false] as Flag[]) {
+      const old = await consumer('Old App');
+      await register(old, ev, 1, flag);
+      expect(await listingRow(old, ev)).toBeNull();
+      expect((await inboxBody(old, ev.eventId))!.body).not.toContain(NOTICE);
+      const oldPaid = await consumer('Old App Paid');
+      await pay(oldPaid, (await order(oldPaid, ev, flag)).id);
+      expect(await listingRow(oldPaid, ev)).toBeNull();
+    }
 
     // After the switch: free registration and paid checkout are listed by default, and told so in the inbox
     const free = await consumer('Free Buyer');
@@ -338,6 +359,9 @@ run('Community: holder side', () => {
     const list = await attendees(V, ev).expect(200);
     expect(ids(list).sort()).toEqual([free.id, paid.id, V.id].sort());
     expect(list.body.items.find((p: any) => p.userId === free.id).listedByDefault).toBe(true);
+    // A second registration does not list again, and its confirmation does not repeat the notice
+    await register(free, ev);
+    expect((await inboxBody(free, ev.eventId))!.body).not.toContain(NOTICE);
 
     // No name (or whitespace) → no listing at all, not one that appears later
     const noName = await consumer(null);
@@ -347,6 +371,14 @@ run('Community: holder side', () => {
     await prisma.user.update({ where: { id: blank.id }, data: { displayName: '   ' } });
     await register(blank, ev);
     expect(await listingRow(blank, ev)).toBeNull();
+    // A name that is a phone number (stored before this feature or through another path) is no name
+    for (const phoneName of ['09 7123 4567', '+95 9 ၁၂၃ ၄၅၆ ၇၈၉']) {
+      const pn = await consumer(null);
+      await prisma.user.update({ where: { id: pn.id }, data: { displayName: phoneName } });
+      await register(pn, ev);
+      expect(await listingRow(pn, ev)).toBeNull();
+      expect((await inboxBody(pn, ev.eventId))!.body).not.toContain(NOTICE);
+    }
 
     // Existing rows are never changed: HIDDEN and REMOVED stay
     await prisma.eventAttendeeListing.create({ data: { eventId: ev.eventId, userId: hidden.id, state: 'HIDDEN', source: 'JOINED' } });
@@ -355,6 +387,7 @@ run('Community: holder side', () => {
     await register(removed, ev);
     expect(await listingRow(hidden, ev)).toMatchObject({ state: 'HIDDEN', source: 'JOINED' });
     expect(await listingRow(removed, ev)).toMatchObject({ state: 'REMOVED', source: 'JOINED' });
+    expect((await inboxBody(hidden, ev.eventId))!.body).not.toContain(NOTICE); // not listed by this order: no notice
 
     // Transfer: the recipient never saw the notice
     const giver = await consumer();
@@ -365,9 +398,9 @@ run('Community: holder side', () => {
 
     // Guest tickets (COMP orders) are never listed by default, even through the hook
     const guest = await consumer('Guest');
-    const comp = await prisma.order.create({ data: { userId: guest.id, eventId: ev.eventId, status: 'CONFIRMED', channel: 'COMP', subtotalMmk: 0n, totalMmk: 0n, items: { create: { ticketTypeId: ev.ttId, quantity: 1, unitPriceMmk: 0n } } } });
+    const comp = await prisma.order.create({ data: { userId: guest.id, eventId: ev.eventId, status: 'CONFIRMED', channel: 'COMP', listNoticeShown: true, subtotalMmk: 0n, totalMmk: 0n, items: { create: { ticketTypeId: ev.ttId, quantity: 1, unitPriceMmk: 0n } } } });
     await prisma.ticket.create({ data: { orderId: comp.id, ticketTypeId: ev.ttId, holderUserId: guest.id, isComplimentary: true } });
-    await prisma.$transaction((tx) => listByDefaultIfDue(tx, comp.id));
+    expect(await prisma.$transaction((tx) => listByDefaultIfDue(tx, comp.id))).toBe(false);
     expect(await listingRow(guest, ev)).toBeNull();
 
     // Opt-in event: never by default, and no notice
@@ -464,7 +497,10 @@ run('Community: holder side', () => {
     await http.put('/v1/me/profile').set(H.h).send({ showCompany: true, showJobTitle: true, showHeadline: true, showPhoto: true }).expect(200);
     const shown = (await person(V, ev, H.id).expect(200)).body;
     expect(shown).toMatchObject({ company: 'HiddenCompany', jobTitle: 'HiddenTitle', headline: 'HiddenHeadline' });
-    expect(shown.photoUrl).toMatch(new RegExp(`^/v1/me/events/${ev.eventId}/attendees/${H.id}/photo\\?v=\\d+$`));
+    expect(shown.photoUrl).toMatch(new RegExp(`^/v1/me/events/${ev.eventId}/attendees/${H.id}/photo\\?v=[A-Za-z0-9_-]{12}$`));
+    // The photo version says nothing about edits to other (hidden) fields
+    await http.put('/v1/me/profile').set(H.h).send({ jobTitle: 'Changed', showJobTitle: false }).expect(200);
+    expect((await person(V, ev, H.id).expect(200)).body.photoUrl).toBe(shown.photoUrl);
   });
 
   it('search never matches a hidden field', async () => {
@@ -488,7 +524,7 @@ run('Community: holder side', () => {
     expect(await q('%')).toEqual([]);
   });
 
-  it('attendee list: 50 a page by name, cursor', async () => {
+  it('attendee list: 50 a page by name, cursor; phone-like names are skipped and pages stay full', async () => {
     const ev = await publishedEvent('Pages', { community: true });
     const V = await consumer();
     await register(V, ev);
@@ -501,6 +537,18 @@ run('Community: holder side', () => {
       await prisma.eventAttendeeListing.create({ data: { eventId: ev.eventId, userId: u.id, state: 'LISTED', source: 'JOINED' } });
       users.push(u);
     }
+    // Listed people whose stored name is a phone number: 60 sort before the others (more than one read batch),
+    // 5 in Myanmar digits sort after them
+    const phoneNames = [
+      ...Array.from({ length: 60 }, (_, i) => `09 ${String(700_000_000 + i)}`),
+      ...Array.from({ length: 5 }, (_, i) => `၀၉ ၇၀၀ ၀၀၀ ၀၀${'၀၁၂၃၄'[i]}`),
+    ];
+    for (const n of phoneNames) {
+      const u = await prisma.user.create({ data: { displayName: n } });
+      await prisma.ticket.create({ data: { orderId: order0.id, ticketTypeId: ev.ttId, holderUserId: u.id } });
+      await prisma.eventAttendeeListing.create({ data: { eventId: ev.eventId, userId: u.id, state: 'LISTED', source: 'JOINED' } });
+    }
+    expect((await community(V, ev).expect(200)).body.counts.people).toBe(53);
     const p1 = (await attendees(V, ev).expect(200)).body;
     expect(p1.items).toHaveLength(50);
     expect(p1.items.map((x: any) => x.name)).toEqual(names.slice(0, 50));
@@ -508,6 +556,8 @@ run('Community: holder side', () => {
     const p2 = (await attendees(V, ev, `?cursor=${encodeURIComponent(p1.nextCursor)}`).expect(200)).body;
     expect(p2.items.map((x: any) => x.name)).toEqual(names.slice(50));
     expect(p2.nextCursor).toBeNull();
+    expect(JSON.stringify([p1, p2])).not.toMatch(/700000|၇၀၀/);
+    expect(ids(await attendees(V, ev, '?q=700000')).length).toBe(0);
     await attendees(V, ev, '?cursor=garbage').expect(400);
   });
 
@@ -616,5 +666,165 @@ run('Community: holder side', () => {
     await http.put('/v1/me/profile').set(H.h).send({ showPhoto: false }).expect(200);
     await photo(V, ev, H.id).expect(404);
     expect((await person(V, ev, H.id).expect(200)).body.photoUrl).toBeNull();
+  });
+  it('a phone-like name is never served: not in the list, person, photo, posts or counts; cannot join or post', async () => {
+    const ev = await publishedEvent('PhoneName', { community: true, needsLeads: true });
+    const P = await consumer('Real Name First');
+    const V = await consumer('Viewer');
+    for (const u of [P, V]) await register(u, ev);
+    await http.put('/v1/me/profile/photo').set(P.h).attach('file', png('p'), { filename: 'p.png', contentType: 'image/png' }).expect(200);
+    await http.put('/v1/me/profile').set(P.h).send({ showPhoto: true, company: 'Phone Co', showCompany: true }).expect(200);
+    await listing(P, ev, true).expect(200);
+    await listing(V, ev, true).expect(200);
+    const P1 = (await post(P, ev, 'from the phone name', 'OFFER').expect(201)).body;
+    // The stored name becomes the account phone (set outside My profile)
+    await prisma.user.update({ where: { id: P.id }, data: { displayName: P.local } });
+    const all = [await attendees(V, ev), await attendees(V, ev, '?q=Phone'), await posts(V, ev), await community(V, ev)];
+    for (const r of all) expect(JSON.stringify(r.body)).not.toContain(P.local);
+    expect(ids(all[0])).toEqual([V.id]);
+    expect(ids(all[1])).toEqual([]);
+    expect(all[2].body.items).toEqual([]);
+    expect(all[3].body.counts).toEqual({ people: 1, needs: 0, offers: 0 });
+    await person(V, ev, P.id).expect(404);
+    await photo(V, ev, P.id).expect(404);
+    await http.post(`${base(ev)}/posts/${P1.id}/report`).set(V.h).send({}).expect(404);
+    expect((await listing(P, ev, true).expect(400)).body.reasonCode).toBe('NAME_REQUIRED');
+    expect((await post(P, ev, 'again').expect(403)).body.reasonCode).toBe('JOIN_FIRST');
+    // A real name brings them back
+    await http.put('/v1/me/profile').set(P.h).send({ displayName: 'Ko Back' }).expect(200);
+    expect(ids(await attendees(V, ev)).sort()).toEqual([P.id, V.id].sort());
+  });
+
+  it('a staff invitation refuses a phone-like name', async () => {
+    for (const bad of ['09 123 456 789', '+95 9 ၁၂၃ ၄၅၆ ၇၈၉']) {
+      const inv = await app.get(AuthService).createInvitation({ email: `inv-${randomBytes(3).toString('hex')}-${tag}@e2e.test`, platformRole: 'PLATFORM_ADMIN' });
+      const t = inv.url.split('/invite/')[1];
+      const email = (await prisma.invitation.findFirstOrThrow({ where: { email: { contains: tag } }, orderBy: { createdAt: 'desc' } })).email;
+      await http.post(`/v1/auth/invitations/${t}/accept`).send({ password: 'password-12345', displayName: bad }).expect(400);
+      expect(await prisma.user.findUnique({ where: { email } })).toBeNull(); // nothing saved
+      await http.post(`/v1/auth/invitations/${t}/accept`).send({ password: 'password-12345', displayName: '  Daw Staff ' }).expect(200);
+      expect((await prisma.user.findUniqueOrThrow({ where: { email } })).displayName).toBe('Daw Staff');
+    }
+  });
+
+  it('an author can always delete their own post; a reported or removed one is kept for moderation', async () => {
+    const ev = await publishedEvent('SoftDelete', { community: true, needsLeads: true });
+    const H = await consumer('Author');
+    const V = await consumer('Reader');
+    const t = await register(H, ev);
+    await register(V, ev);
+    await listing(H, ev, true).expect(200);
+    const plain = (await post(H, ev, 'plain').expect(201)).body;
+    const reported = (await post(H, ev, 'reported').expect(201)).body;
+    const removed = (await post(H, ev, 'removed').expect(201)).body;
+    const later = (await post(H, ev, 'after ticket loss').expect(201)).body;
+    await http.post(`${base(ev)}/posts/${reported.id}/report`).set(V.h).send({ reason: 'spam' }).expect(200);
+    await prisma.eventPost.update({ where: { id: removed.id }, data: { removedAt: new Date() } });
+
+    await http.delete(`${base(ev)}/posts/${plain.id}`).set(H.h).expect(204);
+    expect(await prisma.eventPost.findUnique({ where: { id: plain.id } })).toBeNull();
+    for (const p of [reported, removed]) {
+      await http.delete(`${base(ev)}/posts/${p.id}`).set(H.h).expect(204);
+      const row = await prisma.eventPost.findUniqueOrThrow({ where: { id: p.id } });
+      expect(row.deletedAt).not.toBeNull();
+      await http.delete(`${base(ev)}/posts/${p.id}`).set(H.h).expect(404);
+    }
+    expect(await prisma.eventPostReport.count({ where: { postId: reported.id } })).toBe(1);
+    const list = (await posts(V, ev).expect(200)).body.items.map((p: any) => p.id);
+    expect(list).toEqual([later.id]);
+    expect((await community(H, ev).expect(200)).body).toMatchObject({ myOpenPosts: 1, counts: { needs: 1 } });
+    await http.post(`${base(ev)}/posts/${reported.id}/report`).set(V.h).send({}).expect(404);
+
+    // After losing the ticket (and hiding): still their post to delete
+    await listing(H, ev, false).expect(200);
+    await http.post(`/v1/me/tickets/${t.ticketIds[0]}/cancel`).set(H.h).expect(200);
+    await community(H, ev).expect(403);
+    await http.delete(`${base(ev)}/posts/${later.id}`).set(H.h).expect(204);
+    expect(await prisma.eventPost.count({ where: { eventId: ev.eventId, userId: H.id, deletedAt: null } })).toBe(0);
+  });
+
+  it('rate limits are per person: people behind one address do not use up each other\'s budget', async () => {
+    const ev = await publishedEvent('Throttle', { community: true });
+    const [X, Y] = [await consumer('Throttle X'), await consumer('Throttle Y')];
+    for (const u of [X, Y]) {
+      await register(u, ev);
+      await http.put('/v1/me/profile/photo').set(u.h).attach('file', png('t'), { filename: 'p.png', contentType: 'image/png' }).expect(200);
+      await http.put('/v1/me/profile').set(u.h).send({ showPhoto: true }).expect(200);
+      await listing(u, ev, true).expect(200);
+    }
+    process.env.THROTTLE_INTERNAL = 'true'; // local calls are limited like visitors (all from one address)
+    try {
+      for (let i = 0; i < 60; i++) await community(X, ev).expect(200);
+      await community(X, ev).expect(429);
+      await community(Y, ev).expect(200); // same address, own budget
+      // Photos: 300 a minute per person, so a page of 50 faces is fine
+      for (let i = 0; i < 300; i++) await photo(X, ev, Y.id).expect(200);
+      await photo(X, ev, Y.id).expect(429);
+      await photo(Y, ev, X.id).expect(200);
+      // My profile too
+      for (let i = 0; i < 60; i++) await http.get('/v1/me/profile').set(X.h).expect(200);
+      await http.get('/v1/me/profile').set(X.h).expect(429);
+      await http.get('/v1/me/profile').set(Y.h).expect(200);
+    } finally {
+      delete process.env.THROTTLE_INTERNAL;
+    }
+  });
+
+  it('through the real paths: guest tickets and transfers are not listed by default; seated and waitlist purchases are', async () => {
+    const hall = { width: 600, height: 400, sections: [{ key: 'V', name: 'VIP', kind: 'SEATED', x: 10, y: 10, rows: [{ label: '1', seats: [1, 2, 3, 4].map((n) => ({ n })) }] }] };
+    const m = await http.post('/v1/admin/seat-maps').set(A).send({ venueName: `CM Hall ${tag}`, city: 'Yangon' }).expect(201);
+    await http.put(`/v1/admin/seat-maps/${m.body.id}/draft`).set(A).send({ layout: hall }).expect(200);
+    const versionId = (await http.post(`/v1/admin/seat-maps/${m.body.id}/publish`).set(A).expect(200)).body.id;
+    const cats = await http.get('/v1/categories').expect(200);
+    const start = new Date(Date.now() + 10 * 86400e3);
+    const orgBase = (id: string) => `/v1/organizations/${orgId}/events/${id}`;
+    const mkEvent = async (title: string) =>
+      (await http.post(`/v1/organizations/${orgId}/events`).set(O).send({ categoryId: cats.body[0].children[0].id, title: `${title} ${tag}`, format: 'IN_PERSON', venue: { name: 'Hall', city: 'Yangon' }, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 3 * 3600e3).toISOString() }).expect(201)).body.id as string;
+    const publish = async (id: string) => {
+      await http.post(`${orgBase(id)}/submit`).set(O).expect(200);
+      await http.post(`/v1/admin/events/${id}/approve`).set(A).expect(200);
+      await prisma.event.update({ where: { id }, data: { community: true, attendeeListMode: 'DEFAULT_LISTED', attendeeListDefaultSince: new Date(Date.now() - 1000) } });
+    };
+    const row = (u: U, eventId: string) => prisma.eventAttendeeListing.findUnique({ where: { eventId_userId: { eventId, userId: u.id } } });
+    const payOrder = pay;
+
+    // Seated event: a paid seat order with the flag → listed; a guest ticket through the guests service → not
+    const seatedId = await mkEvent('Seated');
+    const vip = (await http.post(`${orgBase(seatedId)}/ticket-types`).set(O).send({ name: 'VIP', priceMmk: 20_000, quota: 1, maxPerOrder: 4 }).expect(201)).body.id;
+    await http.put(`${orgBase(seatedId)}/seating/map`).set(O).send({ seatMapVersionId: versionId }).expect(200);
+    await http.put(`${orgBase(seatedId)}/seating/assignments`).set(O).send({ rules: [{ sectionKey: 'V', ticketTypeId: vip }] }).expect(200);
+    await publish(seatedId);
+    const S = await consumer('Seat Buyer');
+    const so = await http.post(`/v1/events/${seatedId}/orders`).set(S.h).send({ seats: ['V:1:1'], listNoticeShown: true }).expect(201);
+    await payOrder(S, so.body.id);
+    expect(await row(S, seatedId)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+    expect((await inboxBody(S, seatedId))!.body).toContain(NOTICE);
+    const G = await consumer('Named Guest');
+    await http.post(`${orgBase(seatedId)}/seating/hold`).set(O).send({ seats: ['V:1:2'], label: 'Sponsor' }).expect(201);
+    await http.post(`${orgBase(seatedId)}/seating/comps`).set(O).send({ seats: ['V:1:2'], guestName: 'Daw Guest', phone: G.local }).expect(201);
+    expect((await http.get('/v1/me/tickets').set(G.h).expect(200)).body.some((t: any) => t.event.id === seatedId && t.isComplimentary)).toBe(true);
+    expect(await row(G, seatedId)).toBeNull();
+
+    // Standing sold-out event: a waitlist offer bought with the flag → listed; the ticket transferred on → not
+    const wlId = await mkEvent('Waitlist');
+    const floor = (await http.post(`${orgBase(wlId)}/ticket-types`).set(O).send({ name: 'Floor', priceMmk: 5_000, quota: 1, maxPerOrder: 1 }).expect(201)).body.id;
+    await publish(wlId);
+    const H = await consumer('Holder');
+    const held = await http.post(`/v1/events/${wlId}/orders`).set(H.h).send({ items: [{ ticketTypeId: floor, quantity: 1 }] }).expect(201);
+    const W = await consumer('Waiter');
+    const j = await http.post(`/v1/ticket-types/${floor}/waitlist`).set(W.h).send({ quantity: 1 }).expect(201);
+    await http.post(`/v1/orders/${held.body.id}/cancel`).set(H.h).expect(200);
+    const wl = app.get(WaitlistService);
+    await wl.expireOffers(new Date());
+    await wl.assignOffers(new Date());
+    expect((await prisma.waitlistEntry.findUniqueOrThrow({ where: { id: j.body.entryId } })).status).toBe('OFFERED');
+    const wo = await http.post(`/v1/events/${wlId}/orders`).set(W.h).send({ items: [{ ticketTypeId: floor, quantity: 1 }], waitlistEntryId: j.body.entryId, listNoticeShown: true }).expect(201);
+    await payOrder(W, wo.body.id);
+    expect(await row(W, wlId)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+    const R = await consumer('Receiver');
+    const wt = (await http.get('/v1/me/tickets').set(W.h).expect(200)).body.find((t: any) => t.event.id === wlId);
+    await http.post(`/v1/me/tickets/${wt.id}/transfer`).set(W.h).send({ phone: R.local }).expect(200);
+    expect(await row(R, wlId)).toBeNull();
+    expect(ids(await attendees(R, { eventId: wlId, ttId: floor, paidId: floor }).expect(200))).toEqual([]); // W lost the ticket
   });
 });

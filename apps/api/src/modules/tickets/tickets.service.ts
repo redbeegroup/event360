@@ -27,7 +27,7 @@ export class TicketsService {
    * Free registration (Phase 1). Paid ticket types are rejected until payments land (Phase 2).
    * Inventory is reserved with a single conditional UPDATE so concurrent requests can never oversell.
    */
-  async registerFree(userId: string, eventId: string, ticketTypeId: string, quantity: number) {
+  async registerFree(userId: string, eventId: string, ticketTypeId: string, quantity: number, listNoticeShown = false) {
     const tt = await this.prisma.ticketType.findFirst({ where: { id: ticketTypeId, eventId }, include: { event: true } });
     if (!tt) throw new NotFoundException('Ticket type not found');
     const e = tt.event;
@@ -62,6 +62,7 @@ export class TicketsService {
           status: 'CONFIRMED',
           subtotalMmk: 0n,
           totalMmk: 0n,
+          listNoticeShown,
           items: { create: { ticketTypeId, quantity, unitPriceMmk: 0n } },
         },
       });
@@ -69,13 +70,13 @@ export class TicketsService {
         data: Array.from({ length: quantity }, () => ({ orderId: order.id, ticketTypeId, holderUserId: userId })),
       });
       // The person's own registration: listed when the event lists attendees by default and said so first
-      await listByDefaultIfDue(tx, order.id);
+      const listed = await listByDefaultIfDue(tx, order.id);
       const tickets = await tx.ticket.findMany({ where: { orderId: order.id }, select: { id: true } });
-      return { orderId: order.id, ticketIds: tickets.map((t) => t.id) };
+      return { orderId: order.id, ticketIds: tickets.map((t) => t.id), listed };
     });
-    void this.notify.ticketConfirmed(result.orderId);
+    void this.notify.ticketConfirmed(result.orderId, result.listed);
     void this.notify.checkSales(eventId, false);
-    return result;
+    return { orderId: result.orderId, ticketIds: result.ticketIds };
   }
 
   async myTickets(userId: string) {

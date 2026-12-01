@@ -13,6 +13,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { hashPassword, verifyPassword } from '../../common/util';
 import { SmsService } from '../notifications/sms.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { cleanDisplayName } from '../community/names';
 import { normalizeMyanmarPhone } from './phone';
 
 const MAX_ATTEMPTS = 5;
@@ -202,7 +203,10 @@ export class AuthService {
     };
   }
 
-  async acceptInvitation(token: string, password: string, displayName?: string): Promise<TokenPair> {
+  async acceptInvitation(token: string, password: string, rawName?: string): Promise<TokenPair> {
+    // The account's one name (also shown to other attendees in the event community): same rules as My profile,
+    // a phone-like name is refused. A blank one is the same as none.
+    const displayName = rawName?.trim() ? cleanDisplayName(rawName) : undefined;
     const inv = await this.prisma.invitation.findUnique({ where: { tokenHash: sha256(token) } });
     if (!inv || inv.acceptedAt || inv.expiresAt < new Date()) throw new BadRequestException('Invite is invalid or expired');
     // An invite link only proves someone received it, not that they own the email. If the email already

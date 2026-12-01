@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Put, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Put, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -7,11 +7,16 @@ import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { MAX_UPLOAD_IMAGE_BYTES } from '../media/media.module';
 import { UpdateProfileDto } from './profile.dto';
 import { ProfileService } from './profile.service';
+import { PerUserLimit, PerUserThrottleGuard } from './user-throttle';
 
 /** "My profile": everything here is the signed-in person's own, never cached. */
 @ApiTags('community')
 @Controller('me/profile')
 @Auth()
+// Limited per person (60/min, uploads 20/min); the per-IP limit is only a loose backstop, since many people share a venue's address
+@UseGuards(PerUserThrottleGuard)
+@PerUserLimit(60)
+@Throttle({ default: { ttl: 60_000, limit: 1200 } })
 export class ProfileController {
   constructor(private readonly profiles: ProfileService) {}
 
@@ -34,7 +39,8 @@ export class ProfileController {
     await this.profiles.delete(u.sub);
   }
 
-  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @Throttle({ default: { ttl: 60_000, limit: 200 } })
+  @PerUserLimit(20)
   @Put('photo')
   @Header('Cache-Control', 'private, no-store')
   @ApiConsumes('multipart/form-data')

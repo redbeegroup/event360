@@ -93,6 +93,10 @@ class CreateOrderDto {
   @IsOptional()
   @IsUUID()
   waitlistEntryId?: string;
+  @ApiPropertyOptional({ description: 'True only when the client showed the listed-by-default notice (event community) before this step; needed to be listed by default' })
+  @IsOptional()
+  @IsBoolean()
+  listNoticeShown?: boolean;
 }
 
 class PromoCheckDto {
@@ -158,7 +162,7 @@ export class CheckoutController {
   @Post('events/:id/orders')
   @Auth()
   create(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateOrderDto, @CurrentUser() u: AuthUser) {
-    return this.payments.createOrder(u.sub, id, dto.items ?? [], dto.idempotencyKey, dto.channel, dto.promoCode, dto.seats, dto.waitlistEntryId);
+    return this.payments.createOrder(u.sub, id, dto.items ?? [], dto.idempotencyKey, dto.channel, dto.promoCode, dto.seats, dto.waitlistEntryId, dto.listNoticeShown === true);
   }
 
   @Throttle({ default: { ttl: 60_000, limit: 10 } }) // codes can't be guessed by brute force

@@ -56,7 +56,7 @@ export class PublicEventsController {
   @Post(':id/registrations')
   @Auth()
   register(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RegisterDto, @CurrentUser() user: AuthUser) {
-    return this.tickets.registerFree(user.sub, id, dto.ticketTypeId, dto.quantity);
+    return this.tickets.registerFree(user.sub, id, dto.ticketTypeId, dto.quantity, dto.listNoticeShown === true);
   }
 }
 

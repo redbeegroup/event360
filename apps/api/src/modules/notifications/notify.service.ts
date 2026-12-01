@@ -186,19 +186,19 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   // ───────────── messages ─────────────
 
-  ticketConfirmed(orderId: string) {
-    return this.background(this.buildTicketConfirmed(orderId));
+  /** `listedByDefault`: the issuing transaction just listed the buyer by default (the notice is added only then). */
+  ticketConfirmed(orderId: string, listedByDefault = false) {
+    return this.background(this.buildTicketConfirmed(orderId, listedByDefault));
   }
 
-  private async buildTicketConfirmed(orderId: string) {
+  private async buildTicketConfirmed(orderId: string, listed: boolean) {
     const o = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { event: { select: { id: true, title: true, titleMy: true, startsAt: true, community: true, attendeeListMode: true } }, _count: { select: { tickets: true } } },
+      include: { event: { select: { id: true, title: true, titleMy: true, startsAt: true } }, _count: { select: { tickets: true } } },
     });
     if (!o || !o._count.tickets) return;
     const n = o._count.tickets;
-    // Listed-by-default events repeat the notice the person saw before checkout (inbox and push only, never SMS)
-    const listed = o.event.community && o.event.attendeeListMode === 'DEFAULT_LISTED';
+    // Listed by default with this order: repeat the notice the person saw before checkout (inbox and push only, never SMS)
     return this.toUsers([o.userId], {
       kind: 'ticket_confirmed',
       title: n === 1 ? 'Your ticket is ready' : `Your ${n} tickets are ready`,

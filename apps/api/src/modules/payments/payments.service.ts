@@ -240,6 +240,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     promoCode?: string,
     seats: string[] = [],
     waitlistEntryId?: string,
+    listNoticeShown = false,
   ) {
     if (idempotencyKey) {
       const existing = await this.prisma.order.findUnique({ where: { idempotencyKey } });
@@ -332,6 +333,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       total,
     );
 
+    let listed = false;
     const orderId = await this.prisma.$transaction(async (tx) => {
       // Serialize one buyer's checkouts so the per-person limit can't be raced. NO KEY UPDATE: inserts referencing the
       // user (KEY SHARE through the foreign key, e.g. a settle's tickets) don't wait for it (lock order step 1)
@@ -390,6 +392,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
           idempotencyKey: idempotencyKey ?? null,
           holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MINUTES * 60e3) : null,
           channel,
+          listNoticeShown,
           items: { create: lines.map(({ tt, quantity, seatKeys, unitPrice }) => ({ ticketTypeId: tt.id, quantity, unitPriceMmk: unitPrice, seatKeys })) },
         },
       });
@@ -397,14 +400,14 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         const c = await claimSeats(tx, eventId, seats, order.id, order.holdExpiresAt, !paid, offer?.id ?? null);
         if (!c.ok) throw seatsTaken(c.taken);
       }
-      if (!paid) await this.issueTickets(tx, order.id, userId, lines.map(({ tt, quantity, seatKeys }) => ({ ticketTypeId: tt.id, quantity, seatKeys })));
+      if (!paid) listed = await this.issueTickets(tx, order.id, userId, lines.map(({ tt, quantity, seatKeys }) => ({ ticketTypeId: tt.id, quantity, seatKeys })));
       if (seats.length) await this.seating.recountTicketTypes(tx, eventId, [], [...bySeatType.keys()]);
       // The offer's entry row last (lock order): it must still be live now, or everything above rolls back
       if (offer && !(await this.waitlist.markPurchased(tx, offer.id, userId, order.id))) throw new ConflictException({ message: 'This waitlist offer is no longer open', reasonCode: 'OFFER_CLOSED' });
       return order.id;
     }, seats.length ? SEATED_TX : undefined);
     if (!paid) {
-      void this.notify.ticketConfirmed(orderId);
+      void this.notify.ticketConfirmed(orderId, listed);
       void this.notify.checkSales(eventId, false);
     }
     return this.orderView(userId, orderId);
@@ -444,16 +447,17 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** One ticket per unit of a quantity line; one per seat of a seated line, with its label, and the seat becomes SOLD with it. */
-  private async issueTickets(tx: Prisma.TransactionClient, orderId: string, userId: string, items: IssueItem[]) {
+  /** Returns true when the buyer was just listed by default (the confirmation then says so). */
+  private async issueTickets(tx: Prisma.TransactionClient, orderId: string, userId: string, items: IssueItem[]): Promise<boolean> {
     await tx.ticket.createMany({
       data: items
         .filter((i) => !i.seatKeys?.length)
         .flatMap((i) => Array.from({ length: i.quantity }, () => ({ orderId, ticketTypeId: i.ticketTypeId, holderUserId: userId }))),
     });
     // The buyer's own checkout (free, or paid settle): listed when the event lists attendees by default and said so first
-    await listByDefaultIfDue(tx, orderId);
+    const listed = await listByDefaultIfDue(tx, orderId);
     const keys = items.flatMap((i) => i.seatKeys ?? []);
-    if (!keys.length) return;
+    if (!keys.length) return listed;
     const seats = new Map((await tx.eventSeat.findMany({ where: { orderId, seatKey: { in: keys } } })).map((s) => [s.seatKey, s]));
     const ticketIds = new Map<string, string>();
     const data = items.flatMap((i) =>
@@ -467,6 +471,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     );
     await tx.ticket.createMany({ data });
     await sellSeats(tx, orderId, ticketIds);
+    return listed;
   }
 
   async orderView(userId: string | null, orderId: string) {
@@ -803,7 +808,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         if (!issued) await flagForReview(tx, order.id, 'Paid after the hold expired and the tickets sold out: refund the buyer');
       }
       if (issued) await noteSettledLater(tx, order.id, order.reviewNote);
-      if (issued) await this.issueTickets(tx, order.id, order.userId, order.items.map((i) => ({ ticketTypeId: i.ticketTypeId, quantity: i.quantity, seatKeys: i.seatKeys })));
+      const listed = issued && (await this.issueTickets(tx, order.id, order.userId, order.items.map((i) => ({ ticketTypeId: i.ticketTypeId, quantity: i.quantity, seatKeys: i.seatKeys }))));
       if (seatedIn) await this.seating.recountTicketTypes(tx, seatedIn.eventId, [], seatedIn.typeIds);
       // The entry row last (lock order): the reopened offer was used by this payment
       if (issued && offerUsed && offer) {
@@ -814,10 +819,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         { account: ACC.payable(order.event.organizationId), credit: order.totalMmk - order.commissionMmk },
         { account: ACC.commission, credit: order.commissionMmk },
       ]);
-      return { orderId: order.id, issued };
+      return { orderId: order.id, issued, listed };
     }, txOpts);
     if (settled?.issued) {
-      void this.notify.ticketConfirmed(settled.orderId);
+      void this.notify.ticketConfirmed(settled.orderId, settled.listed);
       const o = await this.prisma.order.findUnique({ where: { id: settled.orderId }, select: { eventId: true } });
       if (o) void this.notify.checkSales(o.eventId, true);
     } else if (settled) {

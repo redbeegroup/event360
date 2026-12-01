@@ -525,6 +525,8 @@ model Order {
   holdExpiresAt   DateTime?   @map("hold_expires_at")
   channel         String      @default("APP") // APP | WEB | POS | COMP (guest tickets: zero total, outside revenue)
   paidAt          DateTime?   @map("paid_at")
+  /// The client showed the listed-by-default notice before this checkout (event community); old clients send nothing.
+  listNoticeShown Boolean     @default(false) @map("list_notice_shown")
   needsReview     Boolean     @default(false) @map("needs_review") // paid after the hold expired with no seats left → refund
   promoCodeId     String?     @map("promo_code_id") @db.Uuid
   discountMmk     BigInt      @default(0) @map("discount_mmk")
@@ -1417,6 +1419,8 @@ model EventPost {
   body        String
   createdAt   DateTime          @default(now()) @map("created_at")
   removedAt   DateTime?         @map("removed_at")
+  /// Author deleted a reported or removed post: hidden from everyone, kept for moderation.
+  deletedAt   DateTime?         @map("deleted_at")
   removedById String?           @map("removed_by_id") @db.Uuid
   event       Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
   user        User              @relation("PostAuthor", fields: [userId], references: [id], onDelete: Cascade)

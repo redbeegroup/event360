@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type Profile } from '@prisma/client';
+import { createHash } from 'crypto';
 import { MediaService } from '../media/media.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { COMPANY_ORDER, toCompanyDto } from './companies';
@@ -15,12 +16,34 @@ import {
   PostKindName,
   POSTS_PAGE,
 } from './community.dto';
-import type { StoredPhoto } from './photo-store';
+import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import { ProfileService } from './profile.service';
 import type { ContactDto } from './profile.dto';
-import { communityWindow, hasName, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
+import { communityWindow, hasRealName, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
 
 type Ev = { id: string; status: string; endsAt: Date; community: boolean; needsLeads: boolean; companiesPublic: boolean; attendeeListMode: 'OPT_IN' | 'DEFAULT_LISTED' };
+type Access = Ev & { readable: boolean; postingOpen: boolean };
+
+/** One person's row as read together with the visibility condition (so a hide or refund cannot slip in between). */
+type PersonRow = {
+  user_id: string;
+  display_name: string | null;
+  source: 'JOINED' | 'DEFAULT';
+  company: string | null;
+  job_title: string | null;
+  headline: string | null;
+  photo_key: string | null;
+  show_company: boolean | null;
+  show_job_title: boolean | null;
+  show_headline: boolean | null;
+  show_photo: boolean | null;
+};
+/** Columns of PersonRow; the query must join `event_attendee_listings l` (this event) and `LEFT JOIN profiles pr`. */
+const PERSON_COLUMNS = Prisma.sql`u.id AS user_id, u.display_name, l.source::text AS source, pr.company, pr.job_title, pr.headline, pr.photo_key,
+  pr.show_company, pr.show_job_title, pr.show_headline, pr.show_photo`;
+const personJoins = (eventId: string) => Prisma.sql`
+  JOIN event_attendee_listings l ON l.event_id = ${eventId}::uuid AND l.user_id = u.id
+  LEFT JOIN profiles pr ON pr.user_id = u.id`;
 
 const encodeCursor = (a: string, b: string) => Buffer.from(JSON.stringify([a, b])).toString('base64url');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,22 +58,49 @@ function decodeCursor(c: string | undefined): [string, string] | null {
   throw new BadRequestException('Invalid cursor');
 }
 const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+/** Photo version for cache busting: derived from the photo itself only, so it says nothing about other edits. */
+const photoVersion = (key: string) => createHash('sha256').update(key).digest('base64url').slice(0, 12);
+
+/**
+ * Reads rows in key order until `size + 1` rows with a real name are found (or the rows run out). SQL cannot tell a
+ * phone-like name, so those rows are dropped here; the page stays full and the cursor stays exact (it is the key
+ * of the last row served).
+ */
+async function realNamePage<T extends { display_name: string | null }>(
+  size: number,
+  start: [string, string] | null,
+  fetch: (after: [string, string] | null, limit: number) => Promise<T[]>,
+  key: (r: T) => [string, string],
+): Promise<{ items: T[]; next: [string, string] | null }> {
+  const out: T[] = [];
+  let after = start;
+  for (;;) {
+    const batch = await fetch(after, size + 1);
+    for (const r of batch) if (hasRealName(r.display_name) && out.length <= size) out.push(r);
+    if (out.length > size || batch.length < size + 1) break;
+    after = key(batch[batch.length - 1]);
+  }
+  const items = out.slice(0, size);
+  return { items, next: out.length > size ? key(items[items.length - 1]) : null };
+}
 
 /**
  * Ticket-holder side of the event community. Every method starts with `access` (unknown event 404, no usable
  * ticket 403, community off 404 COMMUNITY_OFF, and for reads, closed 410 COMMUNITY_CLOSED). Who is visible is
- * always computed at read time from listing + usable ticket (visiblePeopleWhere), and only fields a person shows
- * leave the server (ProfileService.toPublicFields); contacts only on the person endpoint.
+ * computed at read time, in the same statement that loads what is served: visiblePeopleWhere (listing + usable
+ * ticket) plus hasRealName on each row. Only fields a person shows leave the server (ProfileService.toPublicFields);
+ * contacts only on the person endpoint.
  */
 @Injectable()
 export class CommunityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly profiles: ProfileService,
+    private readonly photos: ProfilePhotoStore,
     private readonly media: MediaService,
   ) {}
 
-  private async access(userId: string, eventId: string, read: boolean): Promise<Ev & { readable: boolean; postingOpen: boolean }> {
+  private async access(userId: string, eventId: string, read: boolean): Promise<Access> {
     const e = await this.prisma.event.findUnique({
       where: { id: eventId },
       select: { id: true, status: true, endsAt: true, community: true, needsLeads: true, companiesPublic: true, attendeeListMode: true },
@@ -67,31 +117,27 @@ export class CommunityService {
     return { ...e, ...w };
   }
 
-  private async visibleIds(eventId: string, userIds: string[]): Promise<Set<string>> {
-    if (!userIds.length) return new Set();
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT u.id FROM users u WHERE u.id = ANY(${userIds}::uuid[]) AND ${visiblePeopleWhere(eventId)}`;
-    return new Set(rows.map((r) => r.id));
-  }
-
-  private person(eventId: string, u: { id: string; displayName: string | null; profile: Profile | null; listings: { source: string }[] }): PersonDto {
-    const f = this.profiles.toPublicFields(u, u.profile);
+  private person(eventId: string, r: PersonRow): PersonDto {
+    const profile = {
+      company: r.company,
+      jobTitle: r.job_title,
+      headline: r.headline,
+      photoKey: r.photo_key,
+      showCompany: r.show_company === true,
+      showJobTitle: r.show_job_title === true,
+      showHeadline: r.show_headline === true,
+      showPhoto: r.show_photo === true,
+    } as Profile;
+    const f = this.profiles.toPublicFields({ displayName: r.display_name }, r.show_company === null ? null : profile);
     return {
-      userId: u.id,
+      userId: r.user_id,
       name: f.name,
       company: f.company,
       jobTitle: f.jobTitle,
       headline: f.headline,
-      photoUrl: f.hasPhoto ? `/v1/me/events/${eventId}/attendees/${u.id}/photo?v=${u.profile!.updatedAt.getTime()}` : null,
-      listedByDefault: u.listings[0]?.source === 'DEFAULT',
+      photoUrl: f.hasPhoto && r.photo_key ? `/v1/me/events/${eventId}/attendees/${r.user_id}/photo?v=${photoVersion(r.photo_key)}` : null,
+      listedByDefault: r.source === 'DEFAULT',
     };
-  }
-
-  private loadPeople(eventId: string, ids: string[]) {
-    return this.prisma.user.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, displayName: true, profile: true, listings: { where: { eventId }, select: { source: true } } },
-    });
   }
 
   // ───────────── community + listing ─────────────
@@ -100,20 +146,21 @@ export class CommunityService {
     return this.summary(userId, await this.access(userId, eventId, false));
   }
 
-  private async summary(userId: string, e: Awaited<ReturnType<CommunityService['access']>>): Promise<CommunityDto> {
+  private async summary(userId: string, e: Access): Promise<CommunityDto> {
     const eventId = e.id;
-    const [row, people, kinds, mine, companies] = await Promise.all([
+    // Counts match what is listed: the same condition, and the same real-name check on each name
+    const [row, people, posts, mine, companies] = await Promise.all([
       this.prisma.eventAttendeeListing.findUnique({ where: { eventId_userId: { eventId, userId } }, select: { state: true, source: true } }),
-      e.readable ? this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM users u WHERE ${visiblePeopleWhere(eventId)}` : [{ n: 0 }],
+      e.readable ? this.prisma.$queryRaw<{ display_name: string }[]>`SELECT u.display_name FROM users u WHERE ${visiblePeopleWhere(eventId)}` : [],
       e.readable && e.needsLeads
-        ? this.prisma.$queryRaw<{ kind: PostKindName; n: number }[]>`
-            SELECT p.kind::text AS kind, count(*)::int AS n FROM event_posts p JOIN users u ON u.id = p.user_id
-            WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND ${visiblePeopleWhere(eventId)}
-            GROUP BY p.kind`
+        ? this.prisma.$queryRaw<{ kind: PostKindName; display_name: string }[]>`
+            SELECT p.kind::text AS kind, u.display_name FROM event_posts p JOIN users u ON u.id = p.user_id
+            WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND p.deleted_at IS NULL AND ${visiblePeopleWhere(eventId)}`
         : [],
-      this.prisma.eventPost.count({ where: { eventId, userId, removedAt: null } }),
+      this.prisma.eventPost.count({ where: { eventId, userId, removedAt: null, deletedAt: null } }),
       e.readable || e.companiesPublic ? this.prisma.eventCompany.findMany({ where: { eventId }, orderBy: COMPANY_ORDER }) : [],
     ]);
+    const shownPosts = posts.filter((p) => hasRealName(p.display_name));
     const state = row?.state ?? 'NONE';
     return {
       listing: { state, source: row?.source ?? null },
@@ -123,7 +170,11 @@ export class CommunityService {
       companiesPublic: e.companiesPublic,
       readable: e.readable,
       postingOpen: e.postingOpen,
-      counts: { people: people[0]?.n ?? 0, needs: kinds.find((k) => k.kind === 'NEED')?.n ?? 0, offers: kinds.find((k) => k.kind === 'OFFER')?.n ?? 0 },
+      counts: {
+        people: people.filter((p) => hasRealName(p.display_name)).length,
+        needs: shownPosts.filter((p) => p.kind === 'NEED').length,
+        offers: shownPosts.filter((p) => p.kind === 'OFFER').length,
+      },
       myOpenPosts: mine,
       companies: companies.map((c) => toCompanyDto(c, (k) => this.media.url(k))),
     };
@@ -136,7 +187,7 @@ export class CommunityService {
     if (listed) {
       if (!e.readable) throw closed();
       const me = await this.prisma.user.findUnique({ where: { id: userId }, select: { displayName: true } });
-      if (!hasName(me?.displayName)) throw new BadRequestException({ message: 'Add your name in My profile first', reasonCode: 'NAME_REQUIRED' });
+      if (!hasRealName(me?.displayName)) throw new BadRequestException({ message: 'Add your name in My profile first', reasonCode: 'NAME_REQUIRED' });
       // Conditional writes only, so a concurrent removal by the organizer always wins
       const set = { state: 'LISTED' as const, source: 'JOINED' as const };
       let n = (await this.prisma.eventAttendeeListing.updateMany({ where: { ...key, state: { not: 'REMOVED' } }, data: set })).count;
@@ -155,44 +206,51 @@ export class CommunityService {
 
   async attendees(userId: string, eventId: string, q: string | undefined, cursor: string | undefined): Promise<{ items: PersonDto[]; nextCursor: string | null }> {
     await this.access(userId, eventId, true);
-    const after = decodeCursor(cursor);
     const term = q?.trim();
     // Search only looks at what the person shows: the name, and the company when shown
     const search = term
-      ? Prisma.sql`AND (u.display_name ILIKE ${likePattern(term)} ESCAPE '\\' OR (p.show_company AND p.company ILIKE ${likePattern(term)} ESCAPE '\\'))`
+      ? Prisma.sql`AND (u.display_name ILIKE ${likePattern(term)} ESCAPE '\\' OR (pr.show_company AND pr.company ILIKE ${likePattern(term)} ESCAPE '\\'))`
       : Prisma.empty;
-    const page = after ? Prisma.sql`AND (u.display_name, u.id) > (${after[0]}, ${after[1]}::uuid)` : Prisma.empty;
-    const rows = await this.prisma.$queryRaw<{ id: string; name: string }[]>`
-      SELECT u.id, u.display_name AS name FROM users u LEFT JOIN profiles p ON p.user_id = u.id
-      WHERE ${visiblePeopleWhere(eventId)} ${search} ${page}
-      ORDER BY u.display_name, u.id
-      LIMIT ${PEOPLE_PAGE + 1}`;
-    const more = rows.length > PEOPLE_PAGE;
-    const pageRows = rows.slice(0, PEOPLE_PAGE);
-    const byId = new Map((await this.loadPeople(eventId, pageRows.map((r) => r.id))).map((u) => [u.id, u]));
-    const items = pageRows.filter((r) => byId.has(r.id)).map((r) => this.person(eventId, byId.get(r.id)!));
-    const last = pageRows[pageRows.length - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.name, last.id) : null };
+    const page = await realNamePage<PersonRow>(
+      PEOPLE_PAGE,
+      decodeCursor(cursor),
+      (after, limit) => this.prisma.$queryRaw<PersonRow[]>`
+        SELECT ${PERSON_COLUMNS} FROM users u ${personJoins(eventId)}
+        WHERE ${visiblePeopleWhere(eventId)} ${search}
+          ${after ? Prisma.sql`AND (u.display_name, u.id) > (${after[0]}, ${after[1]}::uuid)` : Prisma.empty}
+        ORDER BY u.display_name, u.id
+        LIMIT ${limit}`,
+      (r) => [r.display_name ?? '', r.user_id],
+    );
+    return { items: page.items.map((r) => this.person(eventId, r)), nextCursor: page.next ? encodeCursor(...page.next) : null };
   }
 
   async attendee(userId: string, eventId: string, personId: string): Promise<PersonDetailDto> {
     await this.access(userId, eventId, true);
-    if (!(await this.visibleIds(eventId, [personId])).has(personId)) throw notVisible();
-    const [u] = await this.loadPeople(eventId, [personId]);
-    if (!u) throw notVisible();
-    const contacts = ((u.profile?.contacts as unknown as ContactDto[] | undefined) ?? [])
+    const rows = await this.prisma.$queryRaw<(PersonRow & { contacts: unknown })[]>`
+      SELECT ${PERSON_COLUMNS}, pr.contacts FROM users u ${personJoins(eventId)}
+      WHERE u.id = ${personId}::uuid AND ${visiblePeopleWhere(eventId)}`;
+    const r = rows[0];
+    if (!r || !hasRealName(r.display_name)) throw notVisible();
+    const contacts = ((r.contacts as ContactDto[] | null) ?? [])
       .filter((c) => c.show === true)
       .map((c) => ({ kind: c.kind, value: c.value, label: c.label ?? null }));
-    return { ...this.person(eventId, u), contacts };
+    return { ...this.person(eventId, r), contacts };
   }
 
-  /** Another holder's photo: only while that person is visible at this event and shows a photo. */
+  /**
+   * Another holder's photo: only while that person is visible at this event and shows a photo. Visibility, the
+   * show flag and the key are read in one statement, and that key's bytes are served (so this cannot use
+   * ProfileService.sharedPhotoBytes, which reads the profile again by itself).
+   */
   async attendeePhoto(userId: string, eventId: string, personId: string): Promise<StoredPhoto> {
     await this.access(userId, eventId, true);
-    if (!(await this.visibleIds(eventId, [personId])).has(personId)) throw notVisible();
-    const p = await this.prisma.profile.findUnique({ where: { userId: personId }, select: { showPhoto: true, photoKey: true } });
-    if (!p?.showPhoto || !p.photoKey) throw notVisible();
-    const bytes = await this.profiles.photoBytes(personId);
+    const rows = await this.prisma.$queryRaw<{ display_name: string | null; photo_key: string }[]>`
+      SELECT u.display_name, pr.photo_key FROM users u JOIN profiles pr ON pr.user_id = u.id
+      WHERE u.id = ${personId}::uuid AND pr.show_photo AND pr.photo_key IS NOT NULL AND ${visiblePeopleWhere(eventId)}`;
+    const r = rows[0];
+    if (!r || !hasRealName(r.display_name)) throw notVisible();
+    const bytes = await this.photos.get(r.photo_key);
     if (!bytes) throw notVisible();
     return bytes;
   }
@@ -203,41 +261,41 @@ export class CommunityService {
     if (!e.needsLeads) throw new NotFoundException({ message: 'Needs and leads are off for this event', reasonCode: 'NEEDS_LEADS_OFF' });
   }
 
-  private async toPosts(userId: string, eventId: string, ids: string[]): Promise<PostDto[]> {
-    if (!ids.length) return [];
-    const [rows, reports] = await Promise.all([
-      this.prisma.eventPost.findMany({
-        where: { id: { in: ids } },
-        include: { user: { select: { id: true, displayName: true, profile: true, listings: { where: { eventId }, select: { source: true } } } } },
-      }),
-      this.prisma.eventPostReport.findMany({ where: { userId, postId: { in: ids } }, select: { postId: true } }),
-    ]);
+  private async toPosts(userId: string, eventId: string, rows: PostRow[]): Promise<PostDto[]> {
+    if (!rows.length) return [];
+    const reports = await this.prisma.eventPostReport.findMany({ where: { userId, postId: { in: rows.map((r) => r.id) } }, select: { postId: true } });
     const reported = new Set(reports.map((r) => r.postId));
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return ids
-      .filter((id) => byId.has(id))
-      .map((id) => {
-        const p = byId.get(id)!;
-        return { id: p.id, kind: p.kind, body: p.body, createdAt: p.createdAt, author: this.person(eventId, p.user), mine: p.userId === userId, reportedByMe: reported.has(p.id) };
-      });
+    return rows.map((p) => ({ id: p.id, kind: p.kind, body: p.body, createdAt: p.created_at, author: this.person(eventId, p), mine: p.user_id === userId, reportedByMe: reported.has(p.id) }));
+  }
+
+  /** Posts with their authors, in one statement with the author's visibility; not removed, not deleted. */
+  private postRows(eventId: string, where: Prisma.Sql, limit: number) {
+    return this.prisma.$queryRaw<PostRow[]>`
+      SELECT p.id, p.kind::text AS kind, p.body, p.created_at, ${PERSON_COLUMNS}
+      FROM event_posts p JOIN users u ON u.id = p.user_id ${personJoins(eventId)}
+      WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND p.deleted_at IS NULL AND ${visiblePeopleWhere(eventId)} ${where}
+      ORDER BY p.created_at DESC, p.id DESC
+      LIMIT ${limit}`;
   }
 
   async posts(userId: string, eventId: string, kind: PostKindName | undefined, cursor: string | undefined): Promise<{ items: PostDto[]; nextCursor: string | null }> {
     const e = await this.access(userId, eventId, true);
     this.needsLeadsOn(e);
-    const after = decodeCursor(cursor);
-    if (after && Number.isNaN(Date.parse(after[0]))) throw new BadRequestException('Invalid cursor');
-    const rows = await this.prisma.$queryRaw<{ id: string; created_at: Date }[]>`
-      SELECT p.id, p.created_at FROM event_posts p JOIN users u ON u.id = p.user_id
-      WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND ${visiblePeopleWhere(eventId)}
-        ${kind ? Prisma.sql`AND p.kind = ${kind}::"PostKind"` : Prisma.empty}
-        ${after ? Prisma.sql`AND (p.created_at, p.id) < (${new Date(after[0])}, ${after[1]}::uuid)` : Prisma.empty}
-      ORDER BY p.created_at DESC, p.id DESC
-      LIMIT ${POSTS_PAGE + 1}`;
-    const more = rows.length > POSTS_PAGE;
-    const pageRows = rows.slice(0, POSTS_PAGE);
-    const last = pageRows[pageRows.length - 1];
-    return { items: await this.toPosts(userId, eventId, pageRows.map((r) => r.id)), nextCursor: more && last ? encodeCursor(last.created_at.toISOString(), last.id) : null };
+    const start = decodeCursor(cursor);
+    if (start && Number.isNaN(Date.parse(start[0]))) throw new BadRequestException('Invalid cursor');
+    const page = await realNamePage<PostRow>(
+      POSTS_PAGE,
+      start,
+      (after, limit) =>
+        this.postRows(
+          eventId,
+          Prisma.sql`${kind ? Prisma.sql`AND p.kind = ${kind}::"PostKind"` : Prisma.empty}
+            ${after ? Prisma.sql`AND (p.created_at, p.id) < (${new Date(after[0])}, ${after[1]}::uuid)` : Prisma.empty}`,
+          limit,
+        ),
+      (r) => [r.created_at.toISOString(), r.id],
+    );
+    return { items: await this.toPosts(userId, eventId, page.items), nextCursor: page.next ? encodeCursor(...page.next) : null };
   }
 
   async createPost(userId: string, eventId: string, dto: CreatePostDto): Promise<PostDto> {
@@ -250,30 +308,44 @@ export class CommunityService {
     const id = await this.prisma.$transaction(async (tx) => {
       // The person's listing row serializes their posts, so the limit holds under concurrent requests
       await tx.$queryRaw`SELECT id FROM event_attendee_listings WHERE event_id = ${eventId}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
-      const me = await tx.$queryRaw<{ id: string }[]>`SELECT u.id FROM users u WHERE u.id = ${userId}::uuid AND ${visiblePeopleWhere(eventId)}`;
-      if (!me.length) throw new ForbiddenException({ message: 'Join the attendee list to post', reasonCode: 'JOIN_FIRST' });
-      const open = await tx.eventPost.count({ where: { eventId, userId, removedAt: null } });
+      const me = await tx.$queryRaw<{ display_name: string | null }[]>`SELECT u.display_name FROM users u WHERE u.id = ${userId}::uuid AND ${visiblePeopleWhere(eventId)}`;
+      if (!me.length || !hasRealName(me[0].display_name)) throw new ForbiddenException({ message: 'Join the attendee list to post', reasonCode: 'JOIN_FIRST' });
+      const open = await tx.eventPost.count({ where: { eventId, userId, removedAt: null, deletedAt: null } });
       if (open >= OPEN_POSTS_MAX) throw new ConflictException({ message: `At most ${OPEN_POSTS_MAX} open posts per event`, reasonCode: 'POST_LIMIT' });
       return (await tx.eventPost.create({ data: { eventId, userId, kind: dto.kind, body }, select: { id: true } })).id;
     });
-    return (await this.toPosts(userId, eventId, [id]))[0];
+    const [row] = await this.postRows(eventId, Prisma.sql`AND p.id = ${id}::uuid`, 1);
+    if (!row) throw new ForbiddenException({ message: 'Join the attendee list to post', reasonCode: 'JOIN_FIRST' }); // hidden meanwhile
+    return (await this.toPosts(userId, eventId, [row]))[0];
   }
 
+  /**
+   * The author deletes their own post, whatever their ticket or listing is now (signed in, event exists, own post).
+   * A post that was reported or removed is kept for moderation (soft delete: hidden from everyone); otherwise it is
+   * deleted.
+   */
   async deletePost(userId: string, eventId: string, postId: string): Promise<void> {
-    await this.access(userId, eventId, false);
-    const n = await this.prisma.eventPost.deleteMany({ where: { id: postId, eventId, userId } });
-    if (!n.count) throw new NotFoundException('Post not found');
+    if (!(await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true } }))) throw new NotFoundException('Event not found');
+    const mine = { id: postId, eventId, userId, deletedAt: null };
+    const soft = await this.prisma.eventPost.updateMany({
+      where: { ...mine, OR: [{ removedAt: { not: null } }, { reports: { some: {} } }] },
+      data: { deletedAt: new Date() },
+    });
+    if (soft.count) return;
+    const hard = await this.prisma.eventPost.deleteMany({ where: { ...mine, removedAt: null, reports: { none: {} } } });
+    if (hard.count) return;
+    // A report or removal landed between the two statements: keep it
+    const late = await this.prisma.eventPost.updateMany({ where: mine, data: { deletedAt: new Date() } });
+    if (!late.count) throw new NotFoundException('Post not found');
   }
 
   async reportPost(userId: string, eventId: string, postId: string, reason: string | undefined): Promise<{ ok: true }> {
     const e = await this.access(userId, eventId, true);
     this.needsLeadsOn(e);
-    // Only a post the reporter can see: in this event, not removed, its author visible
-    const rows = await this.prisma.$queryRaw<{ user_id: string }[]>`
-      SELECT p.user_id FROM event_posts p JOIN users u ON u.id = p.user_id
-      WHERE p.id = ${postId}::uuid AND p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND ${visiblePeopleWhere(eventId)}`;
-    if (!rows.length) throw new NotFoundException('Post not found');
-    if (rows[0].user_id === userId) throw new BadRequestException('You cannot report your own post');
+    // Only a post the reporter can see: in this event, not removed or deleted, its author visible
+    const [row] = await this.postRows(eventId, Prisma.sql`AND p.id = ${postId}::uuid`, 1);
+    if (!row || !hasRealName(row.display_name)) throw new NotFoundException('Post not found');
+    if (row.user_id === userId) throw new BadRequestException('You cannot report your own post');
     try {
       await this.prisma.eventPostReport.create({ data: { postId, userId, reason: reason?.trim() || null } });
     } catch (err) {
@@ -283,6 +355,8 @@ export class CommunityService {
     return { ok: true };
   }
 }
+
+type PostRow = PersonRow & { id: string; kind: PostKindName; body: string; created_at: Date };
 
 const closed = () => new GoneException({ message: 'The community for this event has closed', reasonCode: 'COMMUNITY_CLOSED' });
 const notVisible = () => new NotFoundException('Person not found');

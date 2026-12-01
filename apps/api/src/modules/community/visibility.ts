@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { isPhoneLike } from './names';
 
 /** Ticket statuses that make a person a holder of an event ("usable"). */
 export const USABLE_TICKET_STATUSES = ['VALID', 'CHECKED_IN'] as const;
@@ -8,7 +9,8 @@ export const READABLE_AFTER_END_MS = 7 * 86400e3;
 
 /**
  * SQL condition (on a `users` row aliased `u`): this person is visible to other holders of `eventId` right now.
- * A LISTED listing for the event, a name with at least one non-space character, and a VALID or CHECKED_IN ticket
+ * A LISTED listing for the event, a name with at least one non-space character (the phone-like check is done in
+ * application code with hasRealName on every row read), and a VALID or CHECKED_IN ticket
  * of the event. Computed at read time from listing + ticket, never from a stored flag, so a refund, void, transfer,
  * hide, removal or profile deletion hides the person (and their posts) in the same instant it commits. The event's
  * own conditions (community on, the time window) are checked by the caller (see communityWindow).
@@ -23,8 +25,12 @@ export function visiblePeopleWhere(eventId: string): Prisma.Sql {
   )`;
 }
 
-/** True when a display name counts as a name (null, empty and whitespace-only do not). */
-export const hasName = (s: string | null | undefined): s is string => !!s && /\S/.test(s);
+/**
+ * True when a display name is a real name: not null, not empty or whitespace-only, and not phone-like (names stored
+ * before this feature or set through other paths were never checked). SQL cannot run isPhoneLike, so every read
+ * path filters the rows of visiblePeopleWhere through this too.
+ */
+export const hasRealName = (s: string | null | undefined): s is string => !!s && /\S/.test(s) && !isPhoneLike(s);
 
 /**
  * The community's time window: readable until 7 days after the end and closed at once when cancelled; posting
