@@ -956,7 +956,7 @@ run('Conference guide organizer editors', () => {
     const notesBefore = await prisma.notification.count({ where: { eventId: ev.eventId } });
     const [g] = (await put(ev, 'groups', { items: [{ name: 'G', ticketTypeIds: [ev.ttId] }] }).expect(200)).body.groups;
     await put(ev, 'info-cards', { items: [{ kind: 'CARD', icon: 'wifi', title: 'Wi-Fi', body: 'x', phones: [], isPublic: false }] }).expect(200);
-    await put(ev, 'day-notes', { items: [{ day: ev.startsAt.toISOString().slice(0, 10), body: 'Hello' }] }).expect(200);
+    await put(ev, 'day-notes', { items: [{ day: new Date(ev.startsAt.getTime() + 6.5 * 3600e3).toISOString().slice(0, 10) /* the Yangon day, as the server checks */, body: 'Hello' }] }).expect(200);
     await put(ev, `tickets/${(await mine(H))[0].id}/groups`, { groupIds: [g.id] }).expect(200);
     await addSessions(ev, 1);
     await notify.idle();
