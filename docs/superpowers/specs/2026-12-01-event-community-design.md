@@ -75,9 +75,36 @@ Calls made by the designer, for the owner to correct:
   admin. Posting closes when the event ends; posts stay readable for 7 days after, like the guide.
 - Limits: profile line 160 characters; a post 280 characters; 5 open posts per person per event; 3 contact
   details per profile; 200 companies per event.
-- A profile photo is an image the person uploads (same size limits and checks as organizer images). The organizer
+- A profile photo is an image the person uploads (same size limits and checks as organizer images; private —
+  see below). The organizer
   can remove a person from their event's list; an admin can clear a profile's photo or text.
 - Deleting the profile removes it from every event at once.
+
+*Settled after the builder's read*
+- Listed by default applies only to tickets a person gets for themselves through checkout or registration in the
+  app or web app (waitlist offers included). Someone who receives a ticket by **transfer** or as a **guest
+  ticket** never saw the notice, so they are not listed automatically; they get the invitation to join.
+- A person with no name when their ticket is issued gets no listing at all (and so the invitation), not a
+  listing that appears later.
+- People can set and change their **name** in "My profile". It is the account's one name, so organizers see it
+  too (guest list, check-in, orders) and it appears in transfer messages. At most 60 characters; a value that
+  looks like a phone number is refused.
+- **Profile photos are private**: stored apart from the public images, served only to a signed-in person with a
+  usable ticket for an event where the owner is listed (and to that event's staff and admins), and the stored
+  file is deleted when replaced, cleared or when the profile is deleted. Company logos are ordinary public images.
+- Switching an event from listed-by-default back to opt-in hides everyone who was listed by default and never
+  confirmed it themselves. The default starts counting from when the switch takes effect (after approval, when a
+  review was needed).
+- Deleting the profile deletes the person's listings and posts everywhere, except that an organizer's removal is
+  remembered (deleting and re-creating a profile does not let a removed person re-join that event).
+- An organizer can undo a removal; the person comes back as hidden and may join again themselves.
+- The list, people's pages and posts are readable until 7 days after the event ends, and close at once when the
+  event is cancelled.
+- Search only looks at fields a person shows.
+- When a person hides, is removed or loses their ticket, their posts are not shown; they return if the person is
+  listed again. "5 open posts" counts posts that are neither deleted nor removed.
+- Switching community off hides everything and keeps the data; switching it on again restores it.
+- The listed-by-default line is shown on the in-app confirmation screen and in the inbox message, not by SMS.
 
 ## Approaches considered
 
@@ -120,8 +147,10 @@ Calls made by the designer, for the owner to correct:
     and company; each with only the fields they show. Contacts are in `GET attendees/:userId`, not in the list.
   - `PUT listing { listed: boolean }` — join or hide. Joining needs a display name. A REMOVED person gets 403.
   - `GET posts?kind=&cursor=`, `POST posts`, `DELETE posts/:id` (own), `POST posts/:id/report`.
-- `GET/PUT /v1/me/profile`, `DELETE /v1/me/profile`, photo upload through the existing media service.
-- Default listing: when a ticket is issued (paid, free, guest, transfer in) for an event in DEFAULT_LISTED mode
+- `GET/PUT /v1/me/profile` (also sets the account's display name), `DELETE /v1/me/profile`; photo upload and
+  serving through a private path (see the decisions above), not the public image route.
+- Default listing: when a ticket is issued through checkout or registration (paid settle, free registration;
+  not guest tickets, not transfers) for an event in DEFAULT_LISTED mode
   after `attendeeListDefaultSince`, and the holder has no listing row for it, one is created as LISTED / DEFAULT.
   An existing row (HIDDEN, REMOVED, LISTED) is never changed by this.
 - Rate limits on listing reads and posts; the attendees endpoint is not cached across users.
