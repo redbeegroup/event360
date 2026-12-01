@@ -54,6 +54,12 @@ const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…
  * and — only for event changes/cancellations — sent by SMS. Delivery runs in the background so the request that
  * caused it (cancel an event, a payment callback, …) is not slowed down; `idle()` waits for it (tests, shutdown).
  */
+/** Said before checkout on listed-by-default events, and again in the ticket confirmation. */
+export const LISTED_NOTICE = {
+  en: 'This event lists attendees by name to other attendees. You can hide yourself at any time.',
+  my: 'ဤပွဲတွင် တက်ရောက်သူများ၏ အမည်ကို အခြားတက်ရောက်သူများအား ပြသပါသည်။ မိမိကိုယ်ကို အချိန်မရွေး ဖျောက်ထားနိုင်ပါသည်။',
+};
+
 @Injectable()
 export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotifyService.name);
@@ -187,16 +193,18 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private async buildTicketConfirmed(orderId: string) {
     const o = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { event: { select: { id: true, title: true, titleMy: true, startsAt: true } }, _count: { select: { tickets: true } } },
+      include: { event: { select: { id: true, title: true, titleMy: true, startsAt: true, community: true, attendeeListMode: true } }, _count: { select: { tickets: true } } },
     });
     if (!o || !o._count.tickets) return;
     const n = o._count.tickets;
+    // Listed-by-default events repeat the notice the person saw before checkout (inbox and push only, never SMS)
+    const listed = o.event.community && o.event.attendeeListMode === 'DEFAULT_LISTED';
     return this.toUsers([o.userId], {
       kind: 'ticket_confirmed',
       title: n === 1 ? 'Your ticket is ready' : `Your ${n} tickets are ready`,
       titleMy: `လက်မှတ် ${n} စောင် အသင့်ဖြစ်ပါပြီ`,
-      body: `${o.event.title} · ${when(o.event.startsAt)}. Show the QR code at the entrance.`,
-      bodyMy: `${o.event.titleMy || o.event.title} · ${when(o.event.startsAt, 'my')}။ ဝင်ပေါက်တွင် QR ကုဒ်ကို ပြပါ။`,
+      body: `${o.event.title} · ${when(o.event.startsAt)}. Show the QR code at the entrance.${listed ? ` ${LISTED_NOTICE.en}` : ''}`,
+      bodyMy: `${o.event.titleMy || o.event.title} · ${when(o.event.startsAt, 'my')}။ ဝင်ပေါက်တွင် QR ကုဒ်ကို ပြပါ။${listed ? ` ${LISTED_NOTICE.my}` : ''}`,
       link: '/tickets',
       eventId: o.event.id,
     });

@@ -124,7 +124,7 @@ run('Conference guide data', () => {
     const check = async () => {
       const pubBody = await publicDetail(ev);
       for (const body of [pubBody, await orgDetail(ev)]) {
-        expect(Object.keys(body)).toEqual([...EVENT_KEYS.slice(0, EVENT_KEYS.indexOf('ticketTypes')), 'conferenceGuide', ...EVENT_KEYS.slice(EVENT_KEYS.indexOf('ticketTypes'))]);
+        expect(Object.keys(body)).toEqual([...EVENT_KEYS.slice(0, EVENT_KEYS.indexOf('ticketTypes')), 'conferenceGuide', 'community', ...EVENT_KEYS.slice(EVENT_KEYS.indexOf('ticketTypes'))]);
         expect(body.conferenceGuide).toBe(false);
         // the staff view always lists the link ids (so a line-up edit can warn); the public detail is today's keys
         expect(Object.keys(body.sessions[0])).toEqual(body === pubBody ? SESSION_KEYS : [...SESSION_KEYS, 'groupIds', 'performerIds']);
@@ -176,7 +176,7 @@ run('Conference guide data', () => {
     for (const staff of [false, true]) {
       const body = staff ? await orgDetail(ev) : await publicDetail(ev);
       const keys = Object.keys(body);
-      expect(keys.filter((k) => !EVENT_KEYS.includes(k))).toEqual(['conferenceGuide', 'groups', 'dayNotes', 'infoCards']);
+      expect(keys.filter((k) => !EVENT_KEYS.includes(k))).toEqual(['conferenceGuide', 'groups', 'dayNotes', 'infoCards', 'community']);
       expect(body.conferenceGuide).toBe(true);
       expect(body.groups).toEqual([
         { id: gA.id, name: 'Group A', nameMy: null, color: null, ...(staff ? { ticketTypeIds: [] } : {}) },

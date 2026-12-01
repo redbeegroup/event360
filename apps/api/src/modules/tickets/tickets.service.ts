@@ -8,6 +8,7 @@ import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-claims';
 import { PrismaService } from '../prisma/prisma.service';
+import { listByDefaultIfDue } from '../community/listing';
 import { TicketTokenService } from './ticket-token.service';
 import { reserveFreed } from '../waitlist/waitlist-stock';
 import { effectiveGroups } from '../events/conference-groups';
@@ -67,6 +68,8 @@ export class TicketsService {
       await tx.ticket.createMany({
         data: Array.from({ length: quantity }, () => ({ orderId: order.id, ticketTypeId, holderUserId: userId })),
       });
+      // The person's own registration: listed when the event lists attendees by default and said so first
+      await listByDefaultIfDue(tx, order.id);
       const tickets = await tx.ticket.findMany({ where: { orderId: order.id }, select: { id: true } });
       return { orderId: order.id, ticketIds: tickets.map((t) => t.id) };
     });

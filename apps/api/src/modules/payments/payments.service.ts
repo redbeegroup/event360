@@ -18,6 +18,7 @@ import { normalizeMyanmarPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { PaymentSettingsService } from '../notifications/settings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { listByDefaultIfDue } from '../community/listing';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { claimSeats, SEATED_TX, shareLockEvent, refundSeats, releaseSeats, sellSeats, unclaimSeats } from '../seating/seat-claims';
 import { commission, pickRule } from './fee';
@@ -449,6 +450,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         .filter((i) => !i.seatKeys?.length)
         .flatMap((i) => Array.from({ length: i.quantity }, () => ({ orderId, ticketTypeId: i.ticketTypeId, holderUserId: userId }))),
     });
+    // The buyer's own checkout (free, or paid settle): listed when the event lists attendees by default and said so first
+    await listByDefaultIfDue(tx, orderId);
     const keys = items.flatMap((i) => i.seatKeys ?? []);
     if (!keys.length) return;
     const seats = new Map((await tx.eventSeat.findMany({ where: { orderId, seatKey: { in: keys } } })).map((s) => [s.seatKey, s]));

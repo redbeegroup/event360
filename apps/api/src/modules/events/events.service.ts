@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { reserveFreed } from '../waitlist/waitlist-stock';
 import { randomUUID } from 'crypto';
 import { effectiveGroups, toGroupDto, toInfoCardDto } from './conference-groups';
+import { COMPANY_ORDER, toCompanyDto } from '../community/companies';
 import {
   CreateEventDto,
   FaqItemDto,
@@ -62,6 +63,8 @@ const fullInclude = {
   performers: { orderBy: { sortOrder: 'asc' as const } },
   media: { orderBy: { sortOrder: 'asc' as const } },
   faqs: { orderBy: { sortOrder: 'asc' as const } },
+  // Organizer content; the public detail shows them only with community on and companiesPublic (see details())
+  companies: { orderBy: COMPANY_ORDER },
 } satisfies Prisma.EventInclude;
 type EventFull = Prisma.EventGetPayload<{ include: typeof fullInclude }>;
 
@@ -185,6 +188,17 @@ export class EventsService implements OnModuleDestroy {
             dayNotes:
               full?.dayNotes.filter((n) => staff || (n.day.toISOString().slice(0, 10) >= yangonDay(e.startsAt) && n.day.toISOString().slice(0, 10) <= yangonDay(e.endsAt))).map((n) => ({ day: n.day.toISOString().slice(0, 10), title: n.title, titleMy: n.titleMy, body: n.body, bodyMy: n.bodyMy })) ?? [],
             infoCards: full?.infoCards.map(toInfoCardDto) ?? [], // public cards only, unless staffInclude loaded them all
+          }
+        : {}),
+      // Event community: settings only, never any person or post (those are holder-only endpoints)
+      community: e.community,
+      ...(e.community
+        ? {
+            attendeeListMode: e.attendeeListMode,
+            needsLeads: e.needsLeads,
+            companiesPublic: e.companiesPublic,
+            ...(e.companiesPublic || staff ? { companies: full?.companies.map((c) => toCompanyDto(c, (k) => this.media.url(k))) ?? [] } : {}),
+            ...(staff ? { attendeeListDefaultSince: e.attendeeListDefaultSince } : {}),
           }
         : {}),
     };
