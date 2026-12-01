@@ -166,8 +166,8 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
     try {
       final s = await setListedAndRefresh(ref, widget.eventId, false);
       if (mounted) _apply(s);
-    } on ApiException {
-      if (mounted) setState(() => _error = t.communityTryAgain);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = actionFailedText(t, e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -203,6 +203,8 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
           onPressed: _busy ? null : _hide,
           child: _busy ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(t.communityHideMe),
         ),
+        // Hiding takes my posts off the lists too: said where "Hide me" is, when there are posts to hide.
+        if (s.myOpenPosts > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Text(t.communityPostsHidden, key: const Key('communityPostsHidden'), style: theme.textTheme.bodySmall)),
         ?error,
       ]);
     }
@@ -294,7 +296,7 @@ class _JoinSheetState extends ConsumerState<JoinSheet> {
         } else if (e.reasonCode == 'COMMUNITY_CLOSED') {
           _error = t.communityClosed;
         } else {
-          _error = t.communityTryAgain;
+          _error = actionFailedText(t, e);
         }
       });
     } finally {

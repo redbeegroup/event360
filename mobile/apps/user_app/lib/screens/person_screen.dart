@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/community_providers.dart';
+import '../app/community_text.dart';
 import '../app/guide_providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/community_gate.dart';
@@ -77,6 +78,22 @@ class _PersonBodyState extends ConsumerState<_PersonBody> {
         }
         if (e.isNotFound) return scaffold(MessageView(icon: Icons.person_off_outlined, message: t.personGone));
         if (e.isGone) return scaffold(MessageView(icon: Icons.lock_clock, message: t.communityClosed));
+      }
+      final limited = rateLimitText(t, e);
+      if (limited != null) {
+        // Too many requests: said as it is, never as a lost connection. Today's view limit has nothing to retry until tomorrow.
+        return scaffold(Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(limited, key: const Key('personLimited'), textAlign: TextAlign.center, style: theme.textTheme.bodyLarge),
+              if (!isViewLimit(e)) ...[
+                const SizedBox(height: 16),
+                OutlinedButton(key: const Key('personRetry'), style: E360Buttons.outline, onPressed: () => ref.invalidate(personProvider(key)), child: Text(t.retry)),
+              ],
+            ]),
+          ),
+        ));
       }
       if (person.hasError) {
         return scaffold(MessageView(icon: Icons.wifi_off, message: t.communityConnect, actionLabel: t.retry, onAction: () => ref.invalidate(personProvider(key))));

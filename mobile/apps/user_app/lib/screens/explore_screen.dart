@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/event_row.dart';
+import '../widgets/select_chip.dart';
 
 const _cities = ['Yangon', 'Mandalay', 'Naypyidaw', 'Bago', 'Mawlamyine', 'Taunggyi'];
 
@@ -64,7 +65,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         SizedBox(
           height: 48,
           child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
-            FilterChip(
+            selectFilterChip(
+              context,
+              key: const Key('exploreFreeOnly'),
               label: Text(t.freeOnly),
               selected: _query.freeOnly,
               onSelected: (v) => setState(() => _query = _query.copyWith(freeOnly: v)),
@@ -82,17 +85,21 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               child: Chip(avatar: const Icon(Icons.place_outlined, size: 18), label: Text(_query.city ?? t.city)),
             ),
             const SizedBox(width: 8),
-            ChoiceChip(
+            selectChip(
+              context,
+              key: const Key('exploreCategory-all'),
               label: Text(t.allCategories),
               selected: _query.category == null,
-              onSelected: (_) => setState(() => _query = _query.copyWith(clearCategory: true)),
+              onSelected: () => setState(() => _query = _query.copyWith(clearCategory: true)),
             ),
             for (final c in cats) ...[
               const SizedBox(width: 8),
-              ChoiceChip(
+              selectChip(
+                context,
+                key: Key('exploreCategory-${c.slug}'),
                 label: Text(c.name(lang)),
                 selected: _query.category == c.slug,
-                onSelected: (_) => setState(() => _query = _query.copyWith(category: c.slug)),
+                onSelected: () => setState(() => _query = _query.copyWith(category: c.slug)),
               ),
             ],
           ]),

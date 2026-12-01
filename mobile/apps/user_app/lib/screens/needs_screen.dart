@@ -203,13 +203,14 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
 
   Future<void> _delete(CommunityPost p) async {
     final messenger = ScaffoldMessenger.of(context);
-    final failed = L10n.of(context).postDeleteFailed;
-    final ok = await ref.read(postsProvider(_key).notifier).delete(p.id);
+    final t = L10n.of(context);
+    final notifier = ref.read(postsProvider(_key).notifier);
+    final ok = await notifier.delete(p.id);
     if (ok == null || !mounted) return; // nothing to do (already on its way), or this page is gone
     if (ok) {
       refreshCommunityCounts(ref);
     } else {
-      messenger.showSnackBar(SnackBar(content: Text(failed)));
+      messenger.showSnackBar(SnackBar(content: Text(rateLimitText(t, notifier.lastDeleteError) ?? t.postDeleteFailed)));
     }
   }
 
@@ -235,7 +236,7 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
         if (mounted) notifier.remove(p.id);
         say = t.postGone;
       } else {
-        say = t.communityTryAgain;
+        say = actionFailedText(t, e);
       }
     }
     messenger.showSnackBar(SnackBar(content: Text(say)));
@@ -266,7 +267,9 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
       if (err is ApiException && err.isGone) {
         rest = [message(t.communityClosed)];
       } else if (posts.hasError) {
-        rest = [message(t.communityConnect, retry: () => ref.invalidate(postsProvider(_key)))];
+        final limited = rateLimitText(t, err);
+        void retry() => ref.invalidate(postsProvider(_key));
+        rest = [limited != null ? message(limited, retry: isViewLimit(err) ? null : retry) : message(t.communityConnect, retry: retry)];
       } else {
         rest = [stateBlock(const CircularProgressIndicator())];
       }
@@ -286,7 +289,7 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (value.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t.communityTryAgain, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
+              if (value.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(actionFailedText(t, value.moreError), textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
               OutlinedButton(
                 key: Key('needsMore-${widget.kind}'),
                 style: E360Buttons.outline,

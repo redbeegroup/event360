@@ -961,7 +961,7 @@ class L10nEn extends L10n {
 
   @override
   String get profileIntro =>
-      'Other attendees see only what you tick. Your phone number is never shown.';
+      'Other attendees see only what you tick. Your account\'s phone number is never shown. A contact number you add and tick is.';
 
   @override
   String get profileName => 'Name';
@@ -1287,4 +1287,40 @@ class L10nEn extends L10n {
 
   @override
   String get postGone => 'That post is gone.';
+
+  @override
+  String get communityPostLimitDay =>
+      'You\'ve reached today\'s posting limit for this event.';
+
+  @override
+  String get communityViewLimit =>
+      'You\'ve viewed a lot of profiles today. Try again tomorrow.';
+
+  @override
+  String get communityTooMany => 'Too many requests. Try again in a moment.';
+
+  @override
+  String profileMoreEvent(String count) {
+    return 'and $count more event';
+  }
+
+  @override
+  String profileMoreEvents(String count) {
+    return 'and $count more events';
+  }
+
+  @override
+  String get communityPostsHidden => 'Your posts are hidden too.';
+
+  @override
+  String get profileShownEverywhere =>
+      'Shown at every event where you are listed.';
+
+  @override
+  String get profilePhotoVisibleNow =>
+      'A new photo is visible to others as soon as it uploads.';
+
+  @override
+  String get contactLinkBad =>
+      'Enter a web address, for example https://example.com';
 }

@@ -888,7 +888,7 @@ void main() {
       await tester.tap(key('myProfileTile'));
       await tester.pumpAndSettle();
       expect(key('myProfileList'), findsOneWidget);
-      expect(textOf(tester, 'profileIntro'), contains('Your phone number is never shown'));
+      expect(textOf(tester, 'profileIntro'), contains("Your account's phone number is never shown"));
       await h.finish();
     });
 

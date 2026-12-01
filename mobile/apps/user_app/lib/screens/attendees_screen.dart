@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/community_providers.dart';
+import '../app/community_text.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/community_gate.dart';
@@ -105,7 +106,9 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
       if (err is ApiException && err.isGone) {
         rest = [message(t.communityClosed)];
       } else if (people.hasError) {
-        rest = [message(t.communityConnect, retry: () => ref.invalidate(peopleProvider((eventId: id, q: _q))))];
+        final limited = rateLimitText(t, err);
+        void retry() => ref.invalidate(peopleProvider((eventId: id, q: _q)));
+        rest = [limited != null ? message(limited, retry: isViewLimit(err) ? null : retry) : message(t.communityConnect, retry: retry)];
       } else {
         rest = [stateBlock(const CircularProgressIndicator())];
       }
@@ -118,7 +121,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (peopleValue.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t.communityTryAgain, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
+              if (peopleValue.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(actionFailedText(t, peopleValue.moreError), textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
               OutlinedButton(
                 key: const Key('attendeesMore'),
                 style: E360Buttons.outline,

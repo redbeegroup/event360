@@ -1,0 +1,395 @@
+import 'dart:async';
+
+import 'package:event360_core/event360_core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:user_app/app/providers.dart';
+import 'package:user_app/main.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'community_people_test.dart' show CommunityApi, NoticeApi, communityEvent, communitySetup, key, listedExtra, pumpCommunity, see, textOf;
+import 'community_posts_test.dart' show PostsApi, mandalay, needA, needsRoute, postsSetup, typePost;
+import 'event_guide_test.dart' show Harness, pumpGuide, reveal, ticketJson;
+import 'widget_test.dart' show FakeApi, phoneScreen;
+
+const english = 'SERVER ENGLISH';
+
+ApiException limit(String? code) => ApiException(429, english, reasonCode: code);
+
+const viewLimitText = "You've viewed a lot of profiles today. Try again tomorrow.";
+const postDayText = "You've reached today's posting limit for this event.";
+const tooManyText = 'Too many requests. Try again in a moment.';
+const connectionText = "That didn't work. Check your connection and try again.";
+
+/// The community fake with errors that can be injected on the people, person and posts calls.
+class RateApi extends PostsApi {
+  RateApi(super.store);
+  ApiException? personErr, peopleErr, morePeopleErr;
+  Object? communityErr;
+
+  @override
+  Future<CommunityPerson> communityPerson(String eventId, String userId) async {
+    if (personErr != null) throw personErr!;
+    return super.communityPerson(eventId, userId);
+  }
+
+  @override
+  Future<CommunityPage<CommunityPerson>> communityPeople(String eventId, {String? q, String? cursor}) async {
+    if (peopleErr != null) throw peopleErr!;
+    if (cursor != null && morePeopleErr != null) throw morePeopleErr!;
+    return super.communityPeople(eventId, q: q, cursor: cursor);
+  }
+
+  @override
+  Future<CommunityState> community(String eventId) async {
+    if (communityErr != null) throw communityErr!;
+    return super.community(eventId);
+  }
+}
+
+Future<(Harness, RateApi)> pumpRate(WidgetTester tester, {String lang = 'en', void Function(RateApi)? setup, String? route}) async {
+  late RateApi api;
+  final h = await pumpGuide(
+    tester,
+    lang: lang,
+    route: route,
+    makeApi: (store) => api = RateApi(store),
+    setup: (a) => postsSetup(more: (p) => setup?.call(p as RateApi))(a as RateApi),
+  );
+  return (h, api);
+}
+
+Matcher get noWifi => findsNothing;
+
+void main() {
+  setUpAll(() async {
+    await initializeDateFormatting('en');
+    await initializeDateFormatting('my');
+  });
+
+  // ───── 1. 429 reason codes ─────
+
+  group('429 wording', () {
+    final cases = <String, (ApiException, String)>{
+      'VIEW_LIMIT': (limit('VIEW_LIMIT'), viewLimitText),
+      'another 429': (limit(null), tooManyText),
+    };
+
+    for (final c in cases.entries) {
+      testWidgets('person page: ${c.key} is a message, never a connection problem', (tester) async {
+        final (h, _) = await pumpRate(tester, setup: (a) => a.personErr = c.value.$1, route: '/event/c1/guide/attendee/u-aye');
+        expect(find.text(c.value.$2), findsOneWidget);
+        expect(find.byIcon(Icons.wifi_off), noWifi);
+        expect(find.text('Connect to see this'), findsNothing);
+        if (c.key == 'VIEW_LIMIT') expect(find.text('Retry'), findsNothing, reason: 'nothing to retry until tomorrow');
+        expect(find.textContaining(english), findsNothing);
+        await h.finish();
+      });
+
+      testWidgets('attendee list: ${c.key} is a message, never a connection problem', (tester) async {
+        final (h, _) = await pumpRate(tester, setup: (a) => a.peopleErr = c.value.$1, route: '/event/c1/guide/attendees');
+        expect(find.text(c.value.$2), findsOneWidget);
+        expect(find.text('Connect to see this'), findsNothing);
+        if (c.key == 'VIEW_LIMIT') expect(key('attendeesRetry'), findsNothing);
+        await h.finish();
+      });
+
+      testWidgets('attendee list "Show more": ${c.key}', (tester) async {
+        final (h, _) = await pumpRate(tester, setup: (a) {
+          a.pageSize = 1;
+          a.morePeopleErr = c.value.$1;
+        }, route: '/event/c1/guide/attendees');
+        await see(tester, key('attendeesMore'));
+        await tester.tap(key('attendeesMore'));
+        await tester.pumpAndSettle();
+        await see(tester, find.text(c.value.$2));
+        expect(find.text(c.value.$2), findsOneWidget);
+        expect(find.text(connectionText), findsNothing);
+        await h.finish();
+      });
+
+      testWidgets('posts list: ${c.key}', (tester) async {
+        final (h, _) = await pumpRate(tester, setup: (a) => a.postsError = c.value.$1, route: needsRoute);
+        expect(find.text(c.value.$2), findsOneWidget);
+        expect(find.byIcon(Icons.wifi_off), noWifi);
+        expect(find.text('Connect to see this'), findsNothing);
+        if (c.key == 'VIEW_LIMIT') expect(key('needsRetry-NEED'), findsNothing);
+        await h.finish();
+      });
+    }
+
+    testWidgets('Myanmar: the daily view limit is in Myanmar', (tester) async {
+      final (h, _) = await pumpRate(tester, lang: 'my', setup: (a) => a.personErr = limit('VIEW_LIMIT'), route: '/event/c1/guide/attendee/u-aye');
+      expect(find.text('ယနေ့ ပရိုဖိုင်များစွာ ကြည့်ပြီးပါပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။'), findsOneWidget);
+      await h.finish();
+    });
+
+    Future<void> postWith(WidgetTester tester, RateApi api, ApiException e) async {
+      api.createError = e;
+      await tester.tap(key('needsPost'));
+      await tester.pumpAndSettle();
+      await typePost(tester, 'Hello there');
+      await tester.tap(key('postSubmit'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('posting: POST_LIMIT_DAY says the daily limit', (tester) async {
+      final (h, api) = await pumpRate(tester, route: needsRoute);
+      await postWith(tester, api, limit('POST_LIMIT_DAY'));
+      expect(textOf(tester, 'postError'), postDayText);
+      await h.finish();
+    });
+
+    testWidgets('join: a 429 is not "check your connection"', (tester) async {
+      final (h, api) = await pumpRate(tester, setup: (a) => a.listing = 'NONE', route: '/event/c1/guide');
+      api.listError = limit(null);
+      await reveal(tester, key('communityJoin'));
+      await tester.tap(key('communityJoin'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('joinSubmit'));
+      await tester.pumpAndSettle();
+      expect(textOf(tester, 'joinError'), tooManyText);
+      await h.finish();
+    });
+
+    testWidgets('hide: a 429 is not "check your connection"', (tester) async {
+      final (h, api) = await pumpRate(tester, route: '/event/c1/guide');
+      api.listError = limit(null);
+      await reveal(tester, key('communityHide'));
+      await tester.tap(key('communityHide'));
+      await tester.pumpAndSettle();
+      expect(textOf(tester, 'communityError'), tooManyText);
+      await h.finish();
+    });
+
+    testWidgets('delete: a 429 is said, and the post is back', (tester) async {
+      final (h, api) = await pumpRate(tester, route: needsRoute);
+      api.deleteError = limit(null);
+      await tester.tap(key('postDelete-p3'));
+      await tester.pumpAndSettle();
+      expect(find.text(tooManyText), findsOneWidget);
+      expect(find.text('The post could not be deleted. It is back in the list.'), findsNothing);
+      expect(key('post-p3'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('report: a 429 is said (daily wording for its code)', (tester) async {
+      final (h, api) = await pumpRate(tester, route: needsRoute);
+      api.reportError = limit('POST_LIMIT_DAY');
+      await tester.tap(key('postReport-p1'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('reportSend'));
+      await tester.pumpAndSettle();
+      expect(find.text(postDayText), findsOneWidget);
+      expect(find.text(connectionText), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('a real connection failure still says check your connection', (tester) async {
+      final (h, api) = await pumpRate(tester, route: needsRoute);
+      api.deleteError = ApiException(null, 'Network error');
+      await tester.tap(key('postDelete-p3'));
+      await tester.pumpAndSettle();
+      expect(find.text('The post could not be deleted. It is back in the list.'), findsOneWidget);
+      await h.finish();
+    });
+  });
+
+  // ───── 2. a community parse error does not take down the guide ─────
+
+  group('community unavailable', () {
+    for (final (label, err) in [('a parse error', FormatException('bad json')), ('a type error', StateError('x')), ('a server error', ApiException(500, 'boom'))]) {
+      testWidgets('$label: the guide renders and the community block says connect', (tester) async {
+        final (h, _) = await pumpRate(tester, setup: (a) => a.communityErr = err, route: '/event/c1/guide');
+        expect(key('guideList'), findsOneWidget);
+        expect(find.text('Event c1'), findsWidgets);
+        await reveal(tester, key('communityConnect'));
+        expect(key('communityConnect'), findsOneWidget);
+        await h.finish();
+      });
+    }
+  });
+
+  group('a malformed company in the community state', () {
+    testWidgets('is skipped: the guide, the community block and the other company stay', (tester) async {
+      final (h, _) = await pumpRate(tester, setup: (a) => a.companies = [mandalay, {'id': 5, 'name': null}], route: '/event/c1/guide');
+      await reveal(tester, key('communityCompaniesEntry'));
+      expect(find.text('Companies (1)'), findsOneWidget);
+      await h.finish();
+    });
+  });
+
+  // ───── 3. more events than are listed ─────
+
+  group('where you are listed', () {
+    Future<(Harness, CommunityApi)> profileWith(WidgetTester tester, int events) => pumpCommunity(tester, setup: communitySetup(more: (a) {
+          a.listing = 'LISTED';
+          a.source = 'JOINED';
+          a.tickets = [for (var i = 0; i < events; i++) ticketJson('tk-$i', 'e$i', starts: Duration(days: 3 + i))];
+          for (var i = 0; i < events; i++) {
+            a.eventData['e$i'] = communityEvent('e$i');
+          }
+        }), route: '/profile/me');
+
+    testWidgets('ten current events: eight are listed and a line says two more', (tester) async {
+      final (h, _) = await profileWith(tester, 10);
+      await see(tester, key('profileListed-e7'));
+      expect(key('profileListed-e8'), findsNothing);
+      await see(tester, key('profileMoreEvents'));
+      expect(textOf(tester, 'profileMoreEvents'), 'and 2 more events');
+      await h.finish();
+    });
+
+    testWidgets('nine: "and 1 more event"', (tester) async {
+      final (h, _) = await profileWith(tester, 9);
+      await see(tester, key('profileMoreEvents'));
+      expect(textOf(tester, 'profileMoreEvents'), 'and 1 more event');
+      await h.finish();
+    });
+
+    testWidgets('eight: no such line', (tester) async {
+      final (h, _) = await profileWith(tester, 8);
+      await see(tester, key('profileListed-e7'));
+      expect(key('profileMoreEvents'), findsNothing);
+      await h.finish();
+    });
+  });
+
+  // ───── 4. hiding hides posts too ─────
+
+  group('hide also hides posts', () {
+    testWidgets('guide card: said when I have open posts', (tester) async {
+      final (h, _) = await pumpRate(tester, route: '/event/c1/guide');
+      await reveal(tester, key('communityHide'));
+      expect(find.text('Your posts are hidden too.'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('attendee list card: said when I have open posts', (tester) async {
+      final (h, _) = await pumpRate(tester, route: '/event/c1/guide/attendees');
+      expect(find.text('Your posts are hidden too.'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('not said when I have none', (tester) async {
+      final (h, _) = await pumpRate(tester, setup: (a) => a.posts = [needA], route: '/event/c1/guide/attendees');
+      expect(key('communityHide'), findsOneWidget);
+      expect(find.text('Your posts are hidden too.'), findsNothing);
+      await h.finish();
+    });
+  });
+
+  // ───── 5. wording ─────
+
+  group('profile wording', () {
+    testWidgets('intro, show line and the photo line', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.profile = {...a.profile, 'photoUrl': '/v1/me/profile/photo?v=1', 'showPhoto': false};
+      }), route: '/profile/me');
+      expect(textOf(tester, 'profileIntro'), contains("Your account's phone number is never shown. A contact number you add and tick is."));
+      expect(find.text('Shown at every event where you are listed.'), findsOneWidget);
+      expect(key('profilePhotoVisibleNow'), findsNothing, reason: 'only when "show photo" is ticked');
+      await see(tester, key('showPhoto'));
+      await tester.tap(key('showPhoto'));
+      await tester.pumpAndSettle();
+      expect(find.text('A new photo is visible to others as soon as it uploads.'), findsOneWidget);
+      expect(api.saved, isEmpty);
+      await h.finish();
+    });
+  });
+
+  // ───── 7 and 8. contact forms ─────
+
+  group('contact forms', () {
+    Future<(Harness, CommunityApi)> withContact(WidgetTester tester, String kind, String value) async {
+      final r = await pumpCommunity(tester, setup: communitySetup(), route: '/profile/me');
+      await see(tester, key('contactAdd'));
+      await tester.tap(key('contactAdd'));
+      await tester.pumpAndSettle();
+      if (kind != 'EMAIL') {
+        await tester.tap(key('contactKind-0'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(kind == 'PHONE' ? 'Phone' : 'Link').last);
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(key('contactValue-0'), value);
+      await see(tester, key('profileSave'));
+      await tester.tap(key('profileSave'));
+      await tester.pumpAndSettle();
+      return r;
+    }
+
+    testWidgets('a phone typed in Myanmar digits is accepted and saved in Latin digits', (tester) async {
+      final (h, api) = await withContact(tester, 'PHONE', '၀၉ ၁၂၃ ၄၅၆ ၇၈၉');
+      expect(find.text('Check this contact detail.'), findsNothing);
+      expect(api.saved.single['contacts'], [
+        {'kind': 'PHONE', 'value': '09 123 456 789', 'label': null, 'show': false}
+      ]);
+      await h.finish();
+    });
+
+    testWidgets('a link without a scheme gets https:// and is saved', (tester) async {
+      final (h, api) = await withContact(tester, 'LINK', 'linkedin.com/in/x');
+      expect((api.saved.single['contacts'] as List).single['value'], 'https://linkedin.com/in/x');
+      expect(tester.widget<TextField>(key('contactValue-0')).controller!.text, 'https://linkedin.com/in/x');
+      await h.finish();
+    });
+
+    testWidgets('a link that still fails says what to enter', (tester) async {
+      final (h, api) = await withContact(tester, 'LINK', 'not a link');
+      expect(api.saved, isEmpty);
+      expect(find.text('Enter a web address, for example https://example.com'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('a link with another scheme is refused, not given https://', (tester) async {
+      final (h, api) = await withContact(tester, 'LINK', 'javascript:alert(1)');
+      expect(api.saved, isEmpty);
+      expect(find.text('Enter a web address, for example https://example.com'), findsOneWidget);
+      await h.finish();
+    });
+  });
+
+  // ───── 6. free waitlist offer ─────
+
+  group('waitlist offer confirmation', () {
+    Future<NoticeApi> offer(WidgetTester tester, {String listing = 'LISTED', String? source = 'DEFAULT', Map<String, dynamic> extra = listedExtra}) async {
+      phoneScreen(tester);
+      SharedPreferences.setMockInitialValues({'lang': 'en'});
+      final sp = await SharedPreferences.getInstance();
+      final store = MemoryTokenStore();
+      await store.save('a', 'r');
+      final api = NoticeApi(store, extra: extra)
+        ..listing = listing
+        ..source = source
+        ..waitlist = [FakeApi.waitlistRow('w1', status: 'OFFERED', event: 'e1', type: 'tt-e1', offeredQty: 2, left: const Duration(minutes: 23, milliseconds: 900))];
+      await tester.pumpWidget(ProviderScope(overrides: [prefsProvider.overrideWithValue(sp), apiProvider.overrideWithValue(api)], child: const UserApp()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('offerBanner')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const Key('offerSubmit')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      return api;
+    }
+
+    const notice = 'This event lists attendees by name to other attendees. You can hide yourself at any time.';
+
+    testWidgets('a free offer on a listed-by-default event says it, when the server lists me by default', (tester) async {
+      await offer(tester);
+      expect(find.textContaining(notice), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final (label, listing, source) in [('hidden already', 'HIDDEN', 'JOINED'), ('listed by myself', 'LISTED', 'JOINED'), ('no listing', 'NONE', null)]) {
+      testWidgets('nothing is said when I am $label', (tester) async {
+        await offer(tester, listing: listing, source: source);
+        expect(find.textContaining(notice), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  });
+}

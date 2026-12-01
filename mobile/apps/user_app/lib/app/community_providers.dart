@@ -1,3 +1,4 @@
+import 'dart:collection' show ListBase;
 import 'dart:typed_data';
 
 import 'package:event360_core/event360_core.dart';
@@ -92,10 +93,13 @@ final personProvider = FutureProvider.autoDispose.family<CommunityPerson, ({Stri
 
 /// One loaded page or more of the attendee list for a search text.
 class PeopleState {
-  const PeopleState({this.items = const [], this.next, this.moreFailed = false});
+  const PeopleState({this.items = const [], this.next, this.moreFailed = false, this.moreError});
   final List<CommunityPerson> items;
   final String? next;
   final bool moreFailed;
+
+  /// Why the last "Show more" failed (for a 429, which has its own words).
+  final ApiException? moreError;
 }
 
 typedef PeopleKey = ({String eventId, String q});
@@ -150,8 +154,8 @@ class PeopleNotifier extends AsyncNotifier<PeopleState> {
       final r = await _pages(cur.items, cur.next);
       if (!ref.mounted || ref.read(communityUserProvider) != _owner) return; // the person left meanwhile
       state = AsyncData(sameOwner(cur, PeopleState(items: r.items, next: r.next)));
-    } on ApiException {
-      if (ref.mounted && ref.read(communityUserProvider) == _owner) state = AsyncData(sameOwner(cur, PeopleState(items: cur.items, next: cur.next, moreFailed: true)));
+    } on ApiException catch (e) {
+      if (ref.mounted && ref.read(communityUserProvider) == _owner) state = AsyncData(sameOwner(cur, PeopleState(items: cur.items, next: cur.next, moreFailed: true, moreError: e)));
     } finally {
       _loadingMore = false;
     }
@@ -163,10 +167,13 @@ final peopleProvider = AsyncNotifierProvider.autoDispose.family<PeopleNotifier, 
 /// Needs-and-leads posts of one kind (NEED or OFFER). Live only: held in memory, never written anywhere, and dropped when the signed-in user
 /// changes ([communityGuardProvider]).
 class PostsState {
-  const PostsState({this.items = const [], this.next, this.moreFailed = false});
+  const PostsState({this.items = const [], this.next, this.moreFailed = false, this.moreError});
   final List<CommunityPost> items;
   final String? next;
   final bool moreFailed;
+
+  /// Why the last "Show more" failed (for a 429, which has its own words).
+  final ApiException? moreError;
 }
 
 typedef PostsKey = ({String eventId, String kind});
@@ -183,6 +190,9 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
   /// Posts I am deleting right now: they are not shown, whatever a refresh brings, until the call has come back.
   final _deleting = <String>{};
 
+  /// Why the last [delete] failed (null when it did not): the screen words a 429 differently from a lost connection.
+  ApiException? lastDeleteError;
+
   /// Posts that are gone (I deleted them, or the server said so) for as long as this person is here: no page, however stale, brings them back.
   final _gone = <String>{};
 
@@ -195,8 +205,8 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
 
   List<CommunityPost> _live(List<CommunityPost> items) => [for (final p in items) if (!_deleting.contains(p.id) && !_gone.contains(p.id)) p];
 
-  PostsState _next(PostsState from, List<CommunityPost> items, {String? next, bool moreFailed = false}) =>
-      sameOwner(from, PostsState(items: items, next: next, moreFailed: moreFailed));
+  PostsState _next(PostsState from, List<CommunityPost> items, {String? next, bool moreFailed = false, ApiException? moreError}) =>
+      sameOwner(from, PostsState(items: items, next: next, moreFailed: moreFailed, moreError: moreError));
 
   @override
   Future<PostsState> build() async {
@@ -227,8 +237,8 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
       final r = await _pages(cur.items, cur.next);
       if (!_mine) return;
       state = AsyncData(_next(cur, _live(r.items), next: r.next));
-    } on ApiException {
-      if (_mine) state = AsyncData(_next(cur, cur.items, next: cur.next, moreFailed: true));
+    } on ApiException catch (e) {
+      if (_mine) state = AsyncData(_next(cur, cur.items, next: cur.next, moreFailed: true, moreError: e));
     } finally {
       _loadingMore = false;
     }
@@ -254,7 +264,8 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
     if (at < 0) return null;
     final post = cur.items[at];
     _deleting.add(id);
-    state = AsyncData(_next(cur, [...cur.items]..removeAt(at), next: cur.next, moreFailed: cur.moreFailed));
+    lastDeleteError = null;
+    state = AsyncData(_next(cur, [...cur.items]..removeAt(at), next: cur.next, moreFailed: cur.moreFailed, moreError: cur.moreError));
     try {
       await ref.read(apiProvider).deletePost(key.eventId, id);
       _made.removeWhere((m) => m.$2.id == id);
@@ -265,11 +276,12 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
         _gone.add(id);
         return true;
       }
+      lastDeleteError = e;
       if (_mine) {
         final now = state.value;
         if (now != null && !now.items.any((p) => p.id == id)) {
           final i = at.clamp(0, now.items.length);
-          state = AsyncData(_next(now, [...now.items]..insert(i, post), next: now.next, moreFailed: now.moreFailed));
+          state = AsyncData(_next(now, [...now.items]..insert(i, post), next: now.next, moreFailed: now.moreFailed, moreError: now.moreError));
         }
       }
       return false;
@@ -282,7 +294,7 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
   void markReported(String id) {
     final cur = state.value;
     if (cur == null || !_mine) return;
-    state = AsyncData(_next(cur, [for (final p in cur.items) p.id == id ? _reported(p) : p], next: cur.next, moreFailed: cur.moreFailed));
+    state = AsyncData(_next(cur, [for (final p in cur.items) p.id == id ? _reported(p) : p], next: cur.next, moreFailed: cur.moreFailed, moreError: cur.moreError));
   }
 
   /// Takes a post out of the list (it is gone on the server).
@@ -290,7 +302,7 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
     _gone.add(id);
     final cur = state.value;
     if (cur == null || !_mine) return;
-    state = AsyncData(_next(cur, [for (final p in cur.items) if (p.id != id) p], next: cur.next, moreFailed: cur.moreFailed));
+    state = AsyncData(_next(cur, [for (final p in cur.items) if (p.id != id) p], next: cur.next, moreFailed: cur.moreFailed, moreError: cur.moreError));
   }
 }
 
@@ -407,9 +419,28 @@ class MyListing {
   final bool byDefault;
 }
 
-final myListingsProvider = FutureProvider.autoDispose<List<MyListing>>((ref) async {
+/// The listings shown, plus how many more current events there are than were looked at ([moreEvents]; the list is capped, not the count).
+class MyListings extends ListBase<MyListing> {
+  MyListings(this._items, {this.moreEvents = 0});
+  final List<MyListing> _items;
+  final int moreEvents;
+
+  @override
+  int get length => _items.length;
+  @override
+  set length(int _) => throw UnsupportedError('read only');
+  @override
+  MyListing operator [](int index) => _items[index];
+  @override
+  void operator []=(int index, MyListing value) => throw UnsupportedError('read only');
+}
+
+/// How many events at most are looked at for [myListingsProvider].
+const maxListedEvents = 8;
+
+final myListingsProvider = FutureProvider.autoDispose<MyListings>((ref) async {
   final user = ref.watch(communityUserProvider);
-  if (user == null) return <MyListing>[];
+  if (user == null) return MyListings(const []);
   final tickets = await ref.watch(myTicketsProvider.future);
   final now = ref.read(nowProvider)();
   final seen = <String>{};
@@ -419,7 +450,7 @@ final myListingsProvider = FutureProvider.autoDispose<List<MyListing>>((ref) asy
     if (t.eventStatus == 'CANCELLED' || t.endsAt.add(const Duration(days: 7)).isBefore(now)) continue;
     if (seen.add(t.eventId)) events.add(t);
   }
-  // Events that are not over come first (soonest first), then those still readable after their end (latest first); at most 8.
+  // Events that are not over come first (soonest first), then those still readable after their end (latest first); at most [maxListedEvents].
   final upcoming = events.where((t) => t.endsAt.isAfter(now)).toList()..sort((a, b) => a.startsAt.compareTo(b.startsAt));
   final past = events.where((t) => !t.endsAt.isAfter(now)).toList()..sort((a, b) => b.endsAt.compareTo(a.endsAt));
   final api = ref.read(apiProvider);
@@ -436,7 +467,7 @@ final myListingsProvider = FutureProvider.autoDispose<List<MyListing>>((ref) asy
     }
   }
 
-  final found = await Future.wait([for (final t in [...upcoming, ...past].take(8)) one(t)]);
+  final found = await Future.wait([for (final t in [...upcoming, ...past].take(maxListedEvents)) one(t)]);
   if (network != null) throw network!; // offline: say so, do not show an empty section
-  return tagOwner(<MyListing>[for (final l in found) ?l], user);
+  return tagOwner(MyListings(<MyListing>[for (final l in found) ?l], moreEvents: events.length > maxListedEvents ? events.length - maxListedEvents : 0), user);
 });

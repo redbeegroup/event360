@@ -159,6 +159,10 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
           communityFailed = true;
           companies = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.companies ?? const [];
         }
+      } catch (_) {
+        // Anything else (an answer that cannot be read) is "community unavailable": the rest of the guide is still shown.
+        communityFailed = true;
+        companies = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.companies ?? const [];
       }
     }
     // Only while the same account is signed in: a fetch that finishes after sign-out (or for someone else) must not leave a copy behind.

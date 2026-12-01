@@ -1744,7 +1744,7 @@ abstract class L10n {
   /// No description provided for @profileIntro.
   ///
   /// In en, this message translates to:
-  /// **'Other attendees see only what you tick. Your phone number is never shown.'**
+  /// **'Other attendees see only what you tick. Your account\'s phone number is never shown. A contact number you add and tick is.'**
   String get profileIntro;
 
   /// No description provided for @profileName.
@@ -2340,6 +2340,60 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'That post is gone.'**
   String get postGone;
+
+  /// No description provided for @communityPostLimitDay.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve reached today\'s posting limit for this event.'**
+  String get communityPostLimitDay;
+
+  /// No description provided for @communityViewLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve viewed a lot of profiles today. Try again tomorrow.'**
+  String get communityViewLimit;
+
+  /// No description provided for @communityTooMany.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Try again in a moment.'**
+  String get communityTooMany;
+
+  /// No description provided for @profileMoreEvent.
+  ///
+  /// In en, this message translates to:
+  /// **'and {count} more event'**
+  String profileMoreEvent(String count);
+
+  /// No description provided for @profileMoreEvents.
+  ///
+  /// In en, this message translates to:
+  /// **'and {count} more events'**
+  String profileMoreEvents(String count);
+
+  /// No description provided for @communityPostsHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Your posts are hidden too.'**
+  String get communityPostsHidden;
+
+  /// No description provided for @profileShownEverywhere.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown at every event where you are listed.'**
+  String get profileShownEverywhere;
+
+  /// No description provided for @profilePhotoVisibleNow.
+  ///
+  /// In en, this message translates to:
+  /// **'A new photo is visible to others as soon as it uploads.'**
+  String get profilePhotoVisibleNow;
+
+  /// No description provided for @contactLinkBad.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a web address, for example https://example.com'**
+  String get contactLinkBad;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

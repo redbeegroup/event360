@@ -937,7 +937,7 @@ class L10nMy extends L10n {
 
   @override
   String get profileIntro =>
-      'သင် အမှန်ခြစ်ထားသည့် အချက်များကိုသာ အခြားတက်ရောက်သူများ မြင်ရပါမည်။ သင့်ဖုန်းနံပါတ်ကို မည်သည့်အခါမျှ မပြပါ။';
+      'သင် အမှန်ခြစ်ထားသည့် အချက်များကိုသာ အခြားတက်ရောက်သူများ မြင်ရပါမည်။ သင့်အကောင့်၏ ဖုန်းနံပါတ်ကို မည်သည့်အခါမျှ မပြပါ။ သင် ထည့်ပြီး အမှန်ခြစ်ထားသော ဆက်သွယ်ရန် နံပါတ်ကိုမူ ပြပါမည်။';
 
   @override
   String get profileName => 'အမည်';
@@ -1265,4 +1265,40 @@ class L10nMy extends L10n {
 
   @override
   String get postGone => 'ထိုပို့စ် မရှိတော့ပါ။';
+
+  @override
+  String get communityPostLimitDay =>
+      'ဤပွဲအတွက် ယနေ့ ပို့စ်တင်ခွင့် ပြည့်သွားပါပြီ။';
+
+  @override
+  String get communityViewLimit =>
+      'ယနေ့ ပရိုဖိုင်များစွာ ကြည့်ပြီးပါပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get communityTooMany =>
+      'တောင်းဆိုမှု များလွန်းနေပါသည်။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String profileMoreEvent(String count) {
+    return 'နောက်ထပ် ပွဲ $count ခု';
+  }
+
+  @override
+  String profileMoreEvents(String count) {
+    return 'နောက်ထပ် ပွဲ $count ခု';
+  }
+
+  @override
+  String get communityPostsHidden => 'သင့်ပို့စ်များကိုလည်း ဖျောက်ထားပါသည်။';
+
+  @override
+  String get profileShownEverywhere =>
+      'သင့်အမည် ပါရှိသည့် ပွဲအားလုံးတွင် ပြပါမည်။';
+
+  @override
+  String get profilePhotoVisibleNow =>
+      'ဓာတ်ပုံအသစ်ကို တင်ပြီးသည်နှင့် အခြားသူများ မြင်ရပါမည်။';
+
+  @override
+  String get contactLinkBad => 'ဝက်ဘ်လိပ်စာ ထည့်ပါ။ ဥပမာ https://example.com';
 }

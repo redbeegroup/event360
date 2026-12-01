@@ -21,6 +21,23 @@ import '../l10n/app_localizations.dart';
   return (nameFieldError: name, general: name ?? t.profileSaveRejected);
 }
 
+/// The one wording of a 429 for every community action. `POST_LIMIT_DAY` and `VIEW_LIMIT` are the server's daily limits; any other 429 (the
+/// per-minute limits carry no code) is "too many requests". Null for anything that is not a 429: that is a connection problem or another refusal.
+String? rateLimitText(L10n t, Object? e) {
+  if (e is! ApiException || !e.isRateLimited) return null;
+  return switch ((e.reasonCode ?? '').toUpperCase()) {
+    'POST_LIMIT_DAY' => t.communityPostLimitDay,
+    'VIEW_LIMIT' => t.communityViewLimit,
+    _ => t.communityTooMany,
+  };
+}
+
+/// The server said this viewer has opened too many people's pages today: nothing to retry until tomorrow.
+bool isViewLimit(Object? e) => e is ApiException && e.isRateLimited && (e.reasonCode ?? '').toUpperCase() == 'VIEW_LIMIT';
+
+/// "That didn't work. Check your connection" for an action that failed, unless the failure was a 429, which says what it was.
+String actionFailedText(L10n t, Object? e) => rateLimitText(t, e) ?? t.communityTryAgain;
+
 /// What went wrong with a post, so the sheet and the screen can do more than show a message.
 enum PostProblem { generic, joinFirst, limit, closed, off }
 
@@ -37,7 +54,11 @@ const maxPostLength = 280;
   if (code == 'POST_LIMIT') return (problem: PostProblem.limit, message: t.postLimit);
   if (code == 'NEEDS_LEADS_OFF') return (problem: PostProblem.off, message: t.needsOff);
   if (code == 'POSTING_CLOSED' || code == 'COMMUNITY_CLOSED' || e.isGone) return (problem: PostProblem.closed, message: t.needsClosed);
-  if (e.isRateLimited) return (problem: PostProblem.generic, message: t.postRateLimit);
+  if (e.isRateLimited) {
+    // The daily limits have their own words; the per-minute limit (no code) is the "too fast" line, which only posting can hit.
+    final daily = code == 'POST_LIMIT_DAY' || code == 'VIEW_LIMIT';
+    return (problem: PostProblem.generic, message: daily ? rateLimitText(t, e)! : t.postRateLimit);
+  }
   if (e.status == 400) return (problem: PostProblem.generic, message: t.postBodyBad);
   return (problem: PostProblem.generic, message: t.communityTryAgain);
 }

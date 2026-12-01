@@ -1042,7 +1042,7 @@ void main() {
         await tester.tap(key('reportSend'));
         await tester.pumpAndSettle();
         expect(find.text('You are posting too fast. Wait a minute and try again.'), findsNothing, reason: 'that wording is for posting');
-        expect(find.text("That didn't work. Check your connection and try again."), findsOneWidget);
+        expect(find.text('Too many requests. Try again in a moment.'), findsOneWidget, reason: 'a 429 is not a connection problem');
         expect(find.textContaining(serverEnglish), findsNothing);
         expect(key('postReport-p1'), findsOneWidget);
         api.reportError = null;

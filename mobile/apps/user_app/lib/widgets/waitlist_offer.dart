@@ -227,9 +227,23 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
         ref.invalidate(waitlistProvider);
+        // The same confirmation line as the seat picker's, only when the server says this order listed the person by default.
+        var listedNow = false;
+        if (told) {
+          try {
+            final s = await ref.read(apiProvider).community(e.eventId);
+            listedNow = s.listingState == 'LISTED' && s.listingSource == 'DEFAULT';
+          } catch (_) {}
+        }
         if (mounted) {
+          final t = L10n.of(context);
+          final messenger = ScaffoldMessenger.of(context);
           Navigator.of(context).pop();
           context.go('/tickets');
+          if (listedNow) {
+            messenger.hideCurrentSnackBar();
+            messenger.showSnackBar(SnackBar(content: Text(t.listedNotice), duration: const Duration(seconds: 4)));
+          }
         }
       } else {
         ref.invalidate(pendingOrdersProvider);

@@ -36,6 +36,16 @@ String? profilePhotoFileName(List<int> b) {
   return null;
 }
 
+/// A contact value as it is checked and saved: a phone in Myanmar digits in Latin digits (the server takes only those), and a web address
+/// typed without a scheme ("linkedin.com/in/x") with `https://` in front. Anything with another scheme is left alone (and refused).
+String _cleanContact(String kind, String raw) {
+  final v = raw.trim();
+  if (v.isEmpty) return v;
+  if (kind == 'PHONE') return latinDigits(v);
+  if (kind == 'LINK' && !RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]*:').hasMatch(v)) return 'https://$v';
+  return v;
+}
+
 class _ContactForm {
   _ContactForm(ProfileContact? c)
       : kind = c?.kind ?? 'EMAIL',
@@ -169,8 +179,9 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     final nameError = _checkName(t);
     var contactsOk = true;
     for (final c in _contacts) {
-      final probe = ProfileContact(kind: c.kind, value: c.value.text.trim());
-      c.error = contactUri(probe) == null ? t.contactBad : null;
+      final v = _cleanContact(c.kind, c.value.text);
+      if (v != c.value.text.trim()) c.value.text = v; // shown as it will be saved (Latin digits, https://)
+      c.error = contactUri(ProfileContact(kind: c.kind, value: v)) == null ? (c.kind == 'LINK' ? t.contactLinkBad : t.contactBad) : null;
       if (c.error != null) contactsOk = false;
     }
     setState(() {
@@ -187,7 +198,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
         'jobTitle': blankToNull(_jobTitle),
         'headline': blankToNull(_headline),
         'contacts': [
-          for (final c in _contacts) ProfileContact(kind: c.kind, value: c.value.text.trim(), label: blankToNull(c.label), show: c.show).toJson(),
+          for (final c in _contacts) ProfileContact(kind: c.kind, value: _cleanContact(c.kind, c.value.text), label: blankToNull(c.label), show: c.show).toJson(),
         ],
         'showCompany': _showCompany,
         'showJobTitle': _showJobTitle,
@@ -264,8 +275,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     try {
       await setListedAndRefresh(ref, eventId, false);
       if (mounted) setState(() => _hidden.add(eventId));
-    } on ApiException {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L10n.of(context).communityTryAgain)));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(actionFailedText(L10n.of(context), e))));
     } finally {
       _hiding.remove(eventId);
       if (mounted) setState(() {});
@@ -363,6 +374,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         Text(t.profileIntro, key: const Key('profileIntro'), style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 6),
+        Text(t.profileShownEverywhere, key: const Key('profileShownEverywhere'), style: theme.textTheme.bodySmall),
         const SizedBox(height: 12),
         field(const Key('profileNameField'), _name, t.profileName, maxLength: 60, error: _nameError, help: t.profileNameHelp),
         const SizedBox(height: 12),
@@ -385,6 +398,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
         ]),
         if (_photoError != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_photoError!, key: const Key('profilePhotoError'), style: TextStyle(color: theme.colorScheme.error))),
         if (_photoUrl != null) tick(const Key('showPhoto'), _showPhoto, (v) => _showPhoto = v),
+        if (_photoUrl != null && _showPhoto) Padding(padding: const EdgeInsets.only(left: 4, bottom: 4), child: Text(t.profilePhotoVisibleNow, key: const Key('profilePhotoVisibleNow'), style: theme.textTheme.bodySmall)),
         const SizedBox(height: 12),
         field(const Key('profileCompanyField'), _company, t.profileCompany, maxLength: 80),
         tick(const Key('showCompany'), _showCompany, (v) => _showCompany = v),
@@ -461,6 +475,15 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
                     OutlinedButton(key: Key('profileHide-${l.eventId}'), style: E360Buttons.outline, onPressed: _hiding.contains(l.eventId) ? null : () => _hide(l.eventId), child: Text(t.communityHideMe)),
                   ]),
                 ),
+              ),
+            ),
+          if ((listingsValue?.moreEvents ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                listingsValue!.moreEvents == 1 ? t.profileMoreEvent(formatCount(1, lang)) : t.profileMoreEvents(formatCount(listingsValue.moreEvents, lang)),
+                key: const Key('profileMoreEvents'),
+                style: theme.textTheme.bodyMedium,
               ),
             ),
         ],
