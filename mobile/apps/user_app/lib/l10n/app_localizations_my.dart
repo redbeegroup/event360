@@ -928,4 +928,224 @@ class L10nMy extends L10n {
   String infoCallNumber(String number) {
     return '$number သို့ ဖုန်းခေါ်ရန်';
   }
+
+  @override
+  String get myProfile => 'ကျွန်ုပ်၏ ပရိုဖိုင်';
+
+  @override
+  String get myProfileHint => 'အခြားတက်ရောက်သူများ မြင်နိုင်သည့် သင့်အချက်အလက်';
+
+  @override
+  String get profileIntro =>
+      'သင် အမှန်ခြစ်ထားသည့် အချက်များကိုသာ အခြားတက်ရောက်သူများ မြင်ရပါမည်။ သင့်ဖုန်းနံပါတ်ကို မည်သည့်အခါမျှ မပြပါ။';
+
+  @override
+  String get profileName => 'အမည်';
+
+  @override
+  String get profileNameHelp =>
+      'တက်ရောက်သူစာရင်းတွင် ပြပါမည်။ စီစဉ်သူများလည်း မြင်ရပါမည်။';
+
+  @override
+  String get profileNameRequired => 'သင့်အမည်ကို ထည့်ပါ။';
+
+  @override
+  String get profileNamePhone => 'ဖုန်းနံပါတ် မဟုတ်ဘဲ အမည်ကို ထည့်ပါ။';
+
+  @override
+  String get profileNameLong => 'စာလုံး ၆၀ အထိသာ ထည့်နိုင်ပါသည်။';
+
+  @override
+  String get profileCompany => 'ကုမ္ပဏီ';
+
+  @override
+  String get profileJobTitle => 'ရာထူး';
+
+  @override
+  String get profileHeadline => 'သင့်အကြောင်း စာတိုတစ်ကြောင်း';
+
+  @override
+  String get profileShowThis => 'အခြားတက်ရောက်သူများအား ပြမည်';
+
+  @override
+  String get profilePhoto => 'ဓာတ်ပုံ';
+
+  @override
+  String get profilePhotoChoose => 'ဓာတ်ပုံ ရွေးမည်';
+
+  @override
+  String get profilePhotoChange => 'ဓာတ်ပုံ ပြောင်းမည်';
+
+  @override
+  String get profilePhotoRemove => 'ဓာတ်ပုံ ဖယ်ရှားမည်';
+
+  @override
+  String get profilePhotoTooBig =>
+      'ဓာတ်ပုံသည် 5 MB ထက် ကြီးနေပါသည်။ ပိုသေးသည်ကို ရွေးပါ။';
+
+  @override
+  String get profilePhotoBadType =>
+      'JPEG၊ PNG သို့မဟုတ် WebP ဓာတ်ပုံများကိုသာ သုံးနိုင်ပါသည်။';
+
+  @override
+  String get profilePhotoFailed => 'ဓာတ်ပုံကို တင်၍ မရပါ။';
+
+  @override
+  String get profileContacts => 'သင့်ကို ဆက်သွယ်ရန် နည်းလမ်းများ';
+
+  @override
+  String get profileContactsHint =>
+      '၃ ခုအထိ ထည့်နိုင်သည်။ အခြားတက်ရောက်သူများက အက်ပ်ပြင်ပတွင် သုံးပါမည်။';
+
+  @override
+  String get contactEmail => 'အီးမေးလ်';
+
+  @override
+  String get contactPhone => 'ဖုန်း';
+
+  @override
+  String get contactLink => 'လင့်ခ်';
+
+  @override
+  String get contactValueEmail => 'အီးမေးလ် လိပ်စာ';
+
+  @override
+  String get contactValuePhone =>
+      'ဖုန်းနံပါတ် (ပြလိုသည့် သင့်ကိုယ်ပိုင်နံပါတ်)';
+
+  @override
+  String get contactValueLink => 'https:// ဖြင့် စသည့် ဝက်ဘ်လင့်ခ်';
+
+  @override
+  String get contactLabel => 'အမည်တပ်ရန် (မထည့်လည်းရသည်)';
+
+  @override
+  String get contactAdd => 'ဆက်သွယ်ရန် ထပ်ထည့်မည်';
+
+  @override
+  String get contactRemove => 'ဤဆက်သွယ်ရန်ကို ဖယ်ရှားမည်';
+
+  @override
+  String get contactBad => 'ဤဆက်သွယ်ရန် အချက်အလက်ကို စစ်ဆေးပါ။';
+
+  @override
+  String get profileSave => 'သိမ်းမည်';
+
+  @override
+  String get profileSaved => 'သိမ်းပြီးပါပြီ';
+
+  @override
+  String get profileSaveFailed =>
+      'သိမ်း၍ မရပါ။ အင်တာနက်ကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get profileDelete => 'ကျွန်ုပ်၏ ပရိုဖိုင်ကို ဖျက်မည်';
+
+  @override
+  String get profileDeleteAsk => 'သင့်ပရိုဖိုင်ကို ဖျက်မလား။';
+
+  @override
+  String get profileDeleteBody =>
+      'သင့်ကို တက်ရောက်သူစာရင်း အားလုံးမှ ဖယ်ရှားပြီး သင့်ပို့စ်များလည်း ပျောက်သွားပါမည်။ သင့်အမည်မူ အကောင့်တွင် ကျန်ရှိပါမည်။';
+
+  @override
+  String get profileDeleteYes => 'ပရိုဖိုင်ကို ဖျက်မည်';
+
+  @override
+  String get profileListedHeading => 'သင့်အမည် ပါရှိသည့် စာရင်းများ';
+
+  @override
+  String get communityTitle => 'အသိုင်းအဝိုင်း';
+
+  @override
+  String get communityAttendees => 'တက်ရောက်မည့်သူများ';
+
+  @override
+  String communityAttendeesCount(String count) {
+    return 'တက်ရောက်မည့်သူများ ($count)';
+  }
+
+  @override
+  String get communityConnect => 'ကြည့်ရန် အင်တာနက် ချိတ်ဆက်ပါ';
+
+  @override
+  String get communityTryAgain =>
+      'မအောင်မြင်ပါ။ အင်တာနက်ကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get communityJoin => 'စာရင်းတွင် ပါဝင်မည်';
+
+  @override
+  String get communityJoinBody =>
+      'အခြားတက်ရောက်သူများ သင့်ကို တွေ့နိုင်စေရန်။ သူတို့ မြင်ရမည့်အရာကို သင်ရွေးချယ်ပါ။';
+
+  @override
+  String get communityListed => 'သင် စာရင်းတွင် ပါရှိသည်';
+
+  @override
+  String get communityListedByName => 'သင့်အမည်ဖြင့် စာရင်းတွင် ပါရှိသည်';
+
+  @override
+  String get communityHideMe => 'ကျွန်ုပ်ကို ဖျောက်မည်';
+
+  @override
+  String get communityRemoved => 'စီစဉ်သူက သင့်ကို ဤစာရင်းမှ ဖယ်ရှားထားပါသည်။';
+
+  @override
+  String get communityClosed => 'ဤစာရင်းကို ပိတ်လိုက်ပါပြီ။';
+
+  @override
+  String get communityYou => 'သင်';
+
+  @override
+  String get joinShows => 'အခြားတက်ရောက်သူများ မြင်ရမည့်အရာ';
+
+  @override
+  String get joinNameOnly =>
+      'သင့်အမည်သာ ဖြစ်သည်။ ပိုမိုထည့်လိုပါက ကျွန်ုပ်၏ ပရိုဖိုင်တွင် ထည့်နိုင်ပါသည်။';
+
+  @override
+  String get joinEditProfile => 'ကျွန်ုပ်၏ ပရိုဖိုင်ကို ပြင်မည်';
+
+  @override
+  String get joinNameNeeded =>
+      'အမည်ကို အရင်ထည့်ပါ။ တက်ရောက်သူစာရင်းတွင် ပြပါမည်။';
+
+  @override
+  String get joinSaveAndJoin => 'အမည်သိမ်းပြီး ပါဝင်မည်';
+
+  @override
+  String get joinYourPhoto => 'သင့်ဓာတ်ပုံ';
+
+  @override
+  String get attendeesSearch => 'အမည် သို့မဟုတ် ကုမ္ပဏီဖြင့် ရှာမည်';
+
+  @override
+  String get attendeesEmpty => 'စာရင်းတွင် မည်သူမျှ မပါသေးပါ။';
+
+  @override
+  String attendeesNoMatch(String q) {
+    return '\"$q\" နှင့် ကိုက်ညီသူ မရှိပါ။';
+  }
+
+  @override
+  String get attendeesMore => 'ထပ်ပြမည်';
+
+  @override
+  String personNoDetails(String name) {
+    return '$name သည် အချက်အလက် မထည့်ထားပါ။';
+  }
+
+  @override
+  String get personContact => 'ဆက်သွယ်ရန်';
+
+  @override
+  String get personGone => 'ဤသူသည် စာရင်းတွင် မရှိတော့ပါ။';
+
+  @override
+  String get listedNotice =>
+      'ဤပွဲတွင် တက်ရောက်သူများ၏ အမည်ကို အခြားတက်ရောက်သူများအား ပြသပါသည်။ မိမိကိုယ်ကို အချိန်မရွေး ဖျောက်ထားနိုင်ပါသည်။';
+
+  @override
+  String get profileDeleted => 'သင့်ပရိုဖိုင်ကို ဖျက်ပြီးပါပြီ။';
 }

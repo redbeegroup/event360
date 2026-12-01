@@ -330,6 +330,7 @@ Future<Harness> pumpGuide(
   String? route,
   List<Override> Function(SharedPreferences prefs, DateTime Function() now)? extraOverrides,
   bool settle = true,
+  GuideApi Function(MemoryTokenStore store)? makeApi,
 }) async {
   tester.view.physicalSize = const Size(412 * 3, 915 * 3);
   tester.view.devicePixelRatio = 3;
@@ -338,7 +339,7 @@ Future<Harness> pumpGuide(
   final sp = await SharedPreferences.getInstance();
   final store = MemoryTokenStore();
   if (signedIn) await store.save('a', 'r');
-  final api = GuideApi(store);
+  final api = makeApi?.call(store) ?? GuideApi(store);
   setup?.call(api);
   final opened = <Uri>[];
   final h = Harness(tester, api, sp, () => now ?? base, opened);

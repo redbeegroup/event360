@@ -9,9 +9,11 @@ import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/listed_notice.dart';
 
 /// Opens a payment URL (wallet checkout page / KBZPay PWA). Overridden in tests.
 final openPaymentUrlProvider = Provider<Future<void> Function(String url)>(
@@ -133,6 +135,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
     final lang = ref.watch(langProvider);
     final theme = Theme.of(context);
     final o = _order;
+    // Listed by default: the order's event says so, and the same line is shown while paying and in the confirmation.
+    final event = o == null ? null : ref.watch(eventProvider(o.eventId)).value;
     Widget body;
     if (o == null) {
       body = _error != null
@@ -144,6 +148,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
         icon: Icons.check_circle,
         color: theme.brightness == Brightness.dark ? E360DarkColors.success : E360Colors.success,
         text: t.paymentReceived,
+        note: listedByDefault(event) ? ListedNotice(event) : null,
         action: FilledButton(style: E360Buttons.gold, onPressed: () => context.go('/tickets'), child: Text(t.viewTickets)),
       );
     } else if (o.status == 'CANCELLED') {
@@ -245,6 +250,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
             ),
           ),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error))),
+        if (listedByDefault(event)) Padding(padding: const EdgeInsets.only(top: 12), child: ListedNotice(event)),
         const SizedBox(height: 12),
         FilledButton(
           key: const Key('pay'),
@@ -313,11 +319,14 @@ class _MethodCard extends StatelessWidget {
 }
 
 class _Result extends StatelessWidget {
-  const _Result({super.key, required this.icon, required this.color, required this.text, required this.action});
+  const _Result({super.key, required this.icon, required this.color, required this.text, required this.action, this.note});
   final IconData icon;
   final Color color;
   final String text;
   final Widget action;
+
+  /// Something to say under the text (the listed-by-default line).
+  final Widget? note;
   @override
   Widget build(BuildContext context) => Center(
         child: Padding(
@@ -326,6 +335,7 @@ class _Result extends StatelessWidget {
             Icon(icon, size: 64, color: color),
             const SizedBox(height: 16),
             Text(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+            if (note != null) Padding(padding: const EdgeInsets.only(top: 16), child: note),
             const SizedBox(height: 20),
             action,
           ]),

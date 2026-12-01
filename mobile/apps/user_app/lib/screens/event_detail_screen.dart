@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/promo_text.dart';
 import '../app/providers.dart';
@@ -18,6 +19,7 @@ import '../widgets/discount_lines.dart';
 import '../widgets/event_card.dart';
 import '../widgets/event_search.dart';
 import '../widgets/info_cards.dart';
+import '../widgets/listed_notice.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
@@ -280,6 +282,8 @@ class _Detail extends ConsumerWidget {
               ),
               if (!payable && e.ticketTypes.any((tt) => !tt.isFree))
                 Padding(padding: const EdgeInsets.only(top: 8), child: Text(t.paidSoon, style: theme.textTheme.bodySmall)),
+              // Listed by default: said before the buyer gets a ticket.
+              if (listedByDefault(e)) Padding(padding: const EdgeInsets.only(top: 12), child: ListedNotice(e)),
             ]),
             _WatchSection(eventId: e.id, lang: lang),
             if (e.gallery.isNotEmpty)
@@ -942,6 +946,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
   }
   String? _error;
   bool _done = false;
+  bool _told = false; // the listed-by-default notice was on screen when the order was sent
 
   int get _max => [_type.maxPerOrder, _type.remaining].reduce((a, b) => a < b ? a : b);
 
@@ -952,7 +957,9 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
     });
     try {
       final code = _promoResult?.valid == true ? _promo.text.trim() : null;
-      final o = await ref.read(apiProvider).createOrder(widget.event.id, {_type.id: _qty}, idempotencyKey: '$_idempotencyKey-${_type.id}-$_qty-${code ?? ''}', promoCode: code);
+      // The notice is in this sheet exactly when the event lists attendees by default; only then is it said to have been shown.
+      _told = listedByDefault(widget.event);
+      final o = await ref.read(apiProvider).createOrder(widget.event.id, {_type.id: _qty}, idempotencyKey: '$_idempotencyKey-${_type.id}-$_qty-${code ?? ''}', promoCode: code, listNoticeShown: _told);
       ref.invalidate(eventProvider(widget.event.id));
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
@@ -1112,6 +1119,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
             ),
           ),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: scheme.error))),
+          if (listedByDefault(e)) Padding(padding: const EdgeInsets.only(top: 12), child: ListedNotice(e)),
           const SizedBox(height: 14),
           FilledButton(
             key: const Key('sheetSubmit'),
@@ -1133,6 +1141,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
                 Icon(Icons.check_circle, size: 56, color: scheme.primary),
                 const SizedBox(height: 12),
                 Text(t.registered, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                if (_told) Padding(padding: const EdgeInsets.only(top: 16), child: ListedNotice(e)),
                 const SizedBox(height: 20),
                 FilledButton(
                   style: E360Buttons.navy,

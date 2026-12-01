@@ -1728,6 +1728,408 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Call {number}'**
   String infoCallNumber(String number);
+
+  /// No description provided for @myProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'My profile'**
+  String get myProfile;
+
+  /// No description provided for @myProfileHint.
+  ///
+  /// In en, this message translates to:
+  /// **'What other attendees can see about you'**
+  String get myProfileHint;
+
+  /// No description provided for @profileIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Other attendees see only what you tick. Your phone number is never shown.'**
+  String get profileIntro;
+
+  /// No description provided for @profileName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get profileName;
+
+  /// No description provided for @profileNameHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown on attendee lists. Organizers see it too.'**
+  String get profileNameHelp;
+
+  /// No description provided for @profileNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your name.'**
+  String get profileNameRequired;
+
+  /// No description provided for @profileNamePhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a name, not a phone number.'**
+  String get profileNamePhone;
+
+  /// No description provided for @profileNameLong.
+  ///
+  /// In en, this message translates to:
+  /// **'At most 60 characters.'**
+  String get profileNameLong;
+
+  /// No description provided for @profileCompany.
+  ///
+  /// In en, this message translates to:
+  /// **'Company'**
+  String get profileCompany;
+
+  /// No description provided for @profileJobTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Job title'**
+  String get profileJobTitle;
+
+  /// No description provided for @profileHeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'A short line about you'**
+  String get profileHeadline;
+
+  /// No description provided for @profileShowThis.
+  ///
+  /// In en, this message translates to:
+  /// **'Show to other attendees'**
+  String get profileShowThis;
+
+  /// No description provided for @profilePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo'**
+  String get profilePhoto;
+
+  /// No description provided for @profilePhotoChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a photo'**
+  String get profilePhotoChoose;
+
+  /// No description provided for @profilePhotoChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change photo'**
+  String get profilePhotoChange;
+
+  /// No description provided for @profilePhotoRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove photo'**
+  String get profilePhotoRemove;
+
+  /// No description provided for @profilePhotoTooBig.
+  ///
+  /// In en, this message translates to:
+  /// **'That photo is over 5 MB. Choose a smaller one.'**
+  String get profilePhotoTooBig;
+
+  /// No description provided for @profilePhotoBadType.
+  ///
+  /// In en, this message translates to:
+  /// **'Only JPEG, PNG or WebP photos can be used.'**
+  String get profilePhotoBadType;
+
+  /// No description provided for @profilePhotoFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The photo could not be uploaded.'**
+  String get profilePhotoFailed;
+
+  /// No description provided for @profileContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Ways to reach you'**
+  String get profileContacts;
+
+  /// No description provided for @profileContactsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to 3. Other attendees use them outside the app.'**
+  String get profileContactsHint;
+
+  /// No description provided for @contactEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Email'**
+  String get contactEmail;
+
+  /// No description provided for @contactPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone'**
+  String get contactPhone;
+
+  /// No description provided for @contactLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get contactLink;
+
+  /// No description provided for @contactValueEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Email address'**
+  String get contactValueEmail;
+
+  /// No description provided for @contactValuePhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone number (your own, to be shown)'**
+  String get contactValuePhone;
+
+  /// No description provided for @contactValueLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Web link, starting with https://'**
+  String get contactValueLink;
+
+  /// No description provided for @contactLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Label (optional)'**
+  String get contactLabel;
+
+  /// No description provided for @contactAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a contact'**
+  String get contactAdd;
+
+  /// No description provided for @contactRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this contact'**
+  String get contactRemove;
+
+  /// No description provided for @contactBad.
+  ///
+  /// In en, this message translates to:
+  /// **'Check this contact detail.'**
+  String get contactBad;
+
+  /// No description provided for @profileSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get profileSave;
+
+  /// No description provided for @profileSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get profileSaved;
+
+  /// No description provided for @profileSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save. Check your connection and try again.'**
+  String get profileSaveFailed;
+
+  /// No description provided for @profileDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete my profile'**
+  String get profileDelete;
+
+  /// No description provided for @profileDeleteAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete your profile?'**
+  String get profileDeleteAsk;
+
+  /// No description provided for @profileDeleteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You will be removed from every attendee list and your posts will go. Your name stays on your account.'**
+  String get profileDeleteBody;
+
+  /// No description provided for @profileDeleteYes.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete profile'**
+  String get profileDeleteYes;
+
+  /// No description provided for @profileListedHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Where you are listed'**
+  String get profileListedHeading;
+
+  /// No description provided for @communityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Community'**
+  String get communityTitle;
+
+  /// No description provided for @communityAttendees.
+  ///
+  /// In en, this message translates to:
+  /// **'Who\'s attending'**
+  String get communityAttendees;
+
+  /// No description provided for @communityAttendeesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Who\'s attending ({count})'**
+  String communityAttendeesCount(String count);
+
+  /// No description provided for @communityConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to see this'**
+  String get communityConnect;
+
+  /// No description provided for @communityTryAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'That didn\'t work. Check your connection and try again.'**
+  String get communityTryAgain;
+
+  /// No description provided for @communityJoin.
+  ///
+  /// In en, this message translates to:
+  /// **'Join the list'**
+  String get communityJoin;
+
+  /// No description provided for @communityJoinBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Let other attendees find you. You choose what they see.'**
+  String get communityJoinBody;
+
+  /// No description provided for @communityListed.
+  ///
+  /// In en, this message translates to:
+  /// **'You are listed'**
+  String get communityListed;
+
+  /// No description provided for @communityListedByName.
+  ///
+  /// In en, this message translates to:
+  /// **'You are listed by name'**
+  String get communityListedByName;
+
+  /// No description provided for @communityHideMe.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide me'**
+  String get communityHideMe;
+
+  /// No description provided for @communityRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'The organizer removed you from this list.'**
+  String get communityRemoved;
+
+  /// No description provided for @communityClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'This list has closed.'**
+  String get communityClosed;
+
+  /// No description provided for @communityYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get communityYou;
+
+  /// No description provided for @joinShows.
+  ///
+  /// In en, this message translates to:
+  /// **'Other attendees will see'**
+  String get joinShows;
+
+  /// No description provided for @joinNameOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Only your name. You can add more in My profile.'**
+  String get joinNameOnly;
+
+  /// No description provided for @joinEditProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit my profile'**
+  String get joinEditProfile;
+
+  /// No description provided for @joinNameNeeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Add your name first. It is shown on the attendee list.'**
+  String get joinNameNeeded;
+
+  /// No description provided for @joinSaveAndJoin.
+  ///
+  /// In en, this message translates to:
+  /// **'Save name and join'**
+  String get joinSaveAndJoin;
+
+  /// No description provided for @joinYourPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Your photo'**
+  String get joinYourPhoto;
+
+  /// No description provided for @attendeesSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name or company'**
+  String get attendeesSearch;
+
+  /// No description provided for @attendeesEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No one is on the list yet.'**
+  String get attendeesEmpty;
+
+  /// No description provided for @attendeesNoMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'No one matches \"{q}\".'**
+  String attendeesNoMatch(String q);
+
+  /// No description provided for @attendeesMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Show more'**
+  String get attendeesMore;
+
+  /// No description provided for @personNoDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} has not added any details.'**
+  String personNoDetails(String name);
+
+  /// No description provided for @personContact.
+  ///
+  /// In en, this message translates to:
+  /// **'Contact'**
+  String get personContact;
+
+  /// No description provided for @personGone.
+  ///
+  /// In en, this message translates to:
+  /// **'This person is no longer on the list.'**
+  String get personGone;
+
+  /// No description provided for @listedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'This event lists attendees by name to other attendees. You can hide yourself at any time.'**
+  String get listedNotice;
+
+  /// No description provided for @profileDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Your profile was deleted.'**
+  String get profileDeleted;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

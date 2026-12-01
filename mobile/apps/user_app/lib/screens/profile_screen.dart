@@ -59,6 +59,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               subtitle: me?.phone == null ? null : Text(t.signedInAs(me!.phone!)),
             ),
             const Divider(),
+            if (me != null) ...[
+              ListTile(
+                key: const Key('myProfileTile'),
+                minTileHeight: 64,
+                leading: Icon(Icons.badge_outlined, color: scheme.primary),
+                title: Text(t.myProfile, style: theme.textTheme.titleMedium),
+                subtitle: Text(t.myProfileHint),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/profile/me'),
+              ),
+              const Divider(),
+            ],
             ListTile(
               minTileHeight: 64,
               leading: Icon(Icons.translate, color: scheme.primary),

@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/promo_text.dart';
 import '../app/providers.dart';
 import '../app/waitlist_text.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/discount_lines.dart';
+import '../widgets/listed_notice.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
 
@@ -398,11 +400,13 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       _notice = null;
     });
     try {
+      // The notice sits above the Continue button exactly when the event lists attendees by default; only then is it said to have been shown.
+      final told = listedByDefault(event);
       final key = '$_idempotencyKey-${Object.hashAll([...([...keys]..sort()), code ?? '']).toRadixString(16)}';
       // Only an order that includes the offered seats draws on the offer
       final offer = _offer;
       final fromOffer = offer != null && _selected.any(_reserved.contains);
-      final o = await ref.read(apiProvider).createOrder(event.id, const {}, idempotencyKey: key, seats: keys, promoCode: code, waitlistEntryId: fromOffer ? offer.id : null);
+      final o = await ref.read(apiProvider).createOrder(event.id, const {}, idempotencyKey: key, seats: keys, promoCode: code, waitlistEntryId: fromOffer ? offer.id : null, listNoticeShown: told);
       _idempotencyKey = _newSalt();
       if (fromOffer) _boughtFromOffer = true;
       ref.invalidate(waitlistProvider);
@@ -411,7 +415,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       if (!mounted) return;
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
-        _snack(t.registered);
+        _snack(told ? '${t.registered}\n${t.listedNotice}' : t.registered);
         context.go('/tickets');
       } else {
         setState(() => _selected = []);
@@ -552,6 +556,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
           onRemovePromo: _removePromo,
           onBest: _best,
           onContinue: _continue,
+          listedNotice: listedByDefault(event) ? ListedNotice(event) : null,
         ),
       ]);
     }
@@ -631,6 +636,7 @@ class _BottomBar extends StatelessWidget {
     required this.onRemovePromo,
     required this.onBest,
     required this.onContinue,
+    this.listedNotice,
   });
   final SeatLayout layout;
   final List<int> selected;
@@ -653,6 +659,9 @@ class _BottomBar extends StatelessWidget {
   final VoidCallback onRemovePromo;
   final VoidCallback onBest;
   final VoidCallback onContinue;
+
+  /// The listed-by-default notice, kept right above the buttons (outside the part that scrolls with large text).
+  final Widget? listedNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -775,10 +784,15 @@ class _BottomBar extends StatelessWidget {
                   constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.5),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Flexible(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: top))),
+                    if (listedNotice != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: listedNotice),
                     actions,
                   ]),
                 )
-              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [...top, actions]),
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  ...top,
+                  if (listedNotice != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: listedNotice),
+                  actions,
+                ]),
         ),
       ),
     );

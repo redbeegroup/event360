@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../l10n/app_localizations.dart';
+import '../screens/attendees_screen.dart';
 import '../screens/checkout_screen.dart';
 import '../screens/event_detail_screen.dart';
 import '../screens/event_guide_screen.dart';
@@ -11,8 +12,10 @@ import '../screens/explore_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/language_screen.dart';
 import '../screens/login_screen.dart';
+import '../screens/my_profile_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/organizer_screen.dart';
+import '../screens/person_screen.dart';
 import '../screens/seat_picker_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/programme_screen.dart';
@@ -71,8 +74,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
         builder: (_, s) => GuideSessionScreen(eventId: s.pathParameters['id']!, sessionId: s.pathParameters['sessionId']!),
       ),
+      // The event community (attendee list and person pages) follows the guide's access rules too.
+      GoRoute(
+        path: '/event/:id/guide/attendees',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => AttendeesScreen(eventId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/event/:id/guide/attendee/:userId',
+        redirect: (context, state) => guideRedirect(ref, state.pathParameters['id']!, state.uri.path),
+        builder: (_, s) => PersonScreen(eventId: s.pathParameters['id']!, userId: s.pathParameters['userId']!),
+      ),
       GoRoute(path: '/event/:id/session/:sessionId', builder: (_, s) => PublicSessionScreen(idOrSlug: s.pathParameters['id']!, sessionId: s.pathParameters['sessionId']!)),
       GoRoute(path: '/ticket/:id', builder: (_, s) => TicketScreen(ticketId: s.pathParameters['id']!)),
+      GoRoute(
+        path: '/profile/me',
+        // Signed-in people only (the screen shows a spinner while the session is still being checked).
+        redirect: (context, state) {
+          final session = ref.read(sessionProvider);
+          return session.hasValue && session.value == null && !session.isLoading ? '/login?from=${Uri.encodeQueryComponent('/profile/me')}' : null;
+        },
+        builder: (_, __) => const MyProfileScreen(),
+      ),
       GoRoute(path: '/notifications', builder: (_, __) => const NotificationsScreen()),
       GoRoute(path: '/checkout/:id', builder: (_, s) => CheckoutScreen(orderId: s.pathParameters['id']!)),
       GoRoute(

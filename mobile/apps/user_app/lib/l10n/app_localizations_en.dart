@@ -952,4 +952,222 @@ class L10nEn extends L10n {
   String infoCallNumber(String number) {
     return 'Call $number';
   }
+
+  @override
+  String get myProfile => 'My profile';
+
+  @override
+  String get myProfileHint => 'What other attendees can see about you';
+
+  @override
+  String get profileIntro =>
+      'Other attendees see only what you tick. Your phone number is never shown.';
+
+  @override
+  String get profileName => 'Name';
+
+  @override
+  String get profileNameHelp =>
+      'Shown on attendee lists. Organizers see it too.';
+
+  @override
+  String get profileNameRequired => 'Enter your name.';
+
+  @override
+  String get profileNamePhone => 'Use a name, not a phone number.';
+
+  @override
+  String get profileNameLong => 'At most 60 characters.';
+
+  @override
+  String get profileCompany => 'Company';
+
+  @override
+  String get profileJobTitle => 'Job title';
+
+  @override
+  String get profileHeadline => 'A short line about you';
+
+  @override
+  String get profileShowThis => 'Show to other attendees';
+
+  @override
+  String get profilePhoto => 'Photo';
+
+  @override
+  String get profilePhotoChoose => 'Choose a photo';
+
+  @override
+  String get profilePhotoChange => 'Change photo';
+
+  @override
+  String get profilePhotoRemove => 'Remove photo';
+
+  @override
+  String get profilePhotoTooBig =>
+      'That photo is over 5 MB. Choose a smaller one.';
+
+  @override
+  String get profilePhotoBadType =>
+      'Only JPEG, PNG or WebP photos can be used.';
+
+  @override
+  String get profilePhotoFailed => 'The photo could not be uploaded.';
+
+  @override
+  String get profileContacts => 'Ways to reach you';
+
+  @override
+  String get profileContactsHint =>
+      'Up to 3. Other attendees use them outside the app.';
+
+  @override
+  String get contactEmail => 'Email';
+
+  @override
+  String get contactPhone => 'Phone';
+
+  @override
+  String get contactLink => 'Link';
+
+  @override
+  String get contactValueEmail => 'Email address';
+
+  @override
+  String get contactValuePhone => 'Phone number (your own, to be shown)';
+
+  @override
+  String get contactValueLink => 'Web link, starting with https://';
+
+  @override
+  String get contactLabel => 'Label (optional)';
+
+  @override
+  String get contactAdd => 'Add a contact';
+
+  @override
+  String get contactRemove => 'Remove this contact';
+
+  @override
+  String get contactBad => 'Check this contact detail.';
+
+  @override
+  String get profileSave => 'Save';
+
+  @override
+  String get profileSaved => 'Saved';
+
+  @override
+  String get profileSaveFailed =>
+      'Couldn\'t save. Check your connection and try again.';
+
+  @override
+  String get profileDelete => 'Delete my profile';
+
+  @override
+  String get profileDeleteAsk => 'Delete your profile?';
+
+  @override
+  String get profileDeleteBody =>
+      'You will be removed from every attendee list and your posts will go. Your name stays on your account.';
+
+  @override
+  String get profileDeleteYes => 'Delete profile';
+
+  @override
+  String get profileListedHeading => 'Where you are listed';
+
+  @override
+  String get communityTitle => 'Community';
+
+  @override
+  String get communityAttendees => 'Who\'s attending';
+
+  @override
+  String communityAttendeesCount(String count) {
+    return 'Who\'s attending ($count)';
+  }
+
+  @override
+  String get communityConnect => 'Connect to see this';
+
+  @override
+  String get communityTryAgain =>
+      'That didn\'t work. Check your connection and try again.';
+
+  @override
+  String get communityJoin => 'Join the list';
+
+  @override
+  String get communityJoinBody =>
+      'Let other attendees find you. You choose what they see.';
+
+  @override
+  String get communityListed => 'You are listed';
+
+  @override
+  String get communityListedByName => 'You are listed by name';
+
+  @override
+  String get communityHideMe => 'Hide me';
+
+  @override
+  String get communityRemoved => 'The organizer removed you from this list.';
+
+  @override
+  String get communityClosed => 'This list has closed.';
+
+  @override
+  String get communityYou => 'You';
+
+  @override
+  String get joinShows => 'Other attendees will see';
+
+  @override
+  String get joinNameOnly => 'Only your name. You can add more in My profile.';
+
+  @override
+  String get joinEditProfile => 'Edit my profile';
+
+  @override
+  String get joinNameNeeded =>
+      'Add your name first. It is shown on the attendee list.';
+
+  @override
+  String get joinSaveAndJoin => 'Save name and join';
+
+  @override
+  String get joinYourPhoto => 'Your photo';
+
+  @override
+  String get attendeesSearch => 'Search by name or company';
+
+  @override
+  String get attendeesEmpty => 'No one is on the list yet.';
+
+  @override
+  String attendeesNoMatch(String q) {
+    return 'No one matches \"$q\".';
+  }
+
+  @override
+  String get attendeesMore => 'Show more';
+
+  @override
+  String personNoDetails(String name) {
+    return '$name has not added any details.';
+  }
+
+  @override
+  String get personContact => 'Contact';
+
+  @override
+  String get personGone => 'This person is no longer on the list.';
+
+  @override
+  String get listedNotice =>
+      'This event lists attendees by name to other attendees. You can hide yourself at any time.';
+
+  @override
+  String get profileDeleted => 'Your profile was deleted.';
 }

@@ -14,7 +14,16 @@ export 'providers.dart' show eventCacheProvider, PrefsKeyValueStore;
 /// What the guide shows: the event and its announcements, live or from the saved copy.
 @immutable
 class GuideData {
-  const GuideData({required this.event, this.announcements = const [], this.infoCards = const [], this.savedAt, this.neverSaved = false});
+  const GuideData({
+    required this.event,
+    this.announcements = const [],
+    this.infoCards = const [],
+    this.community,
+    this.communityFailed = false,
+    this.companies = const [],
+    this.savedAt,
+    this.neverSaved = false,
+  });
 
   /// Null only when [neverSaved].
   final EventSummary? event;
@@ -25,6 +34,16 @@ class GuideData {
 
   /// What the Info section and the search show: every holder card, else the event's own (public) ones.
   List<InfoCard> get cards => infoCards.isNotEmpty ? infoCards : (event?.infoCards ?? const []);
+
+  /// The holder's community state (listing, counts) of an event with community on: live only, never saved. Null when the event
+  /// has community off, the holder is refused (401, 403, 404, 410), or it could not be read ([communityFailed]).
+  final CommunityState? community;
+
+  /// Community is on but its state could not be read (no connection, a server error, or the saved copy): the section says "Connect to see this".
+  final bool communityFailed;
+
+  /// The event's companies for a holder (live, else from the saved copy); empty with community off or when refused.
+  final List<EventCompany> companies;
 
   /// Non-null when this came from the saved copy (the network was down); the time it was saved.
   final DateTime? savedAt;
@@ -71,7 +90,7 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
     Future<GuideData> fromSaved() async {
       final found = await findSavedEvent(cache, idOrSlug);
       if (found == null) return const GuideData(event: null, neverSaved: true);
-      return GuideData(event: EventSummary.fromJson(found.saved.event), announcements: found.saved.announcements, infoCards: found.saved.infoCards, savedAt: found.saved.savedAt);
+      return GuideData(event: EventSummary.fromJson(found.saved.event), announcements: found.saved.announcements, infoCards: found.saved.infoCards, companies: found.saved.companies, communityFailed: true, savedAt: found.saved.savedAt);
     }
 
     final Map<String, dynamic> raw;
@@ -123,14 +142,32 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
         }
       }
     }
+    // Community on only: the holder's state (never saved) and the event's companies (saved with the event). Refused or gone (401, 403, 404,
+    // 410) means none, and the saved companies go; any other failure keeps the companies that are already saved.
+    CommunityState? community;
+    var communityFailed = false;
+    var companies = const <EventCompany>[];
+    if (event.community) {
+      try {
+        community = await api.community(event.id);
+        companies = community.companies;
+      } on ApiException catch (e) {
+        if (e.isUnauthorized) {
+          sessionEnded = true;
+        } else if (!e.isForbidden && !e.isNotFound && !e.isGone) {
+          communityFailed = true;
+          companies = kIsWeb ? const [] : (await findSavedEvent(cache, event.id))?.saved.companies ?? const [];
+        }
+      }
+    }
     // Only while the same account is signed in: a fetch that finishes after sign-out (or for someone else) must not leave a copy behind.
     final nowUser = ref.read(sessionProvider).value?.id;
     if (!kIsWeb && !sessionEnded && nowUser != null && nowUser == startedFor) {
       try {
-        await cache.write(event.id, raw, announcements, infoCards: infoCards);
+        await cache.write(event.id, raw, announcements, infoCards: infoCards, companies: companies);
       } catch (_) {} // a full or failing disk must not hide the live guide
     }
-    return GuideData(event: event, announcements: announcements, infoCards: infoCards);
+    return GuideData(event: event, announcements: announcements, infoCards: infoCards, community: community, communityFailed: communityFailed, companies: companies);
   },
   retry: (_, __) => null,
 );
@@ -341,8 +378,18 @@ class EventSaver {
             if (!e.isForbidden && !e.isNotFound) infoCards = saved?.infoCards ?? const [];
           }
         }
+        // The event's companies (community on only), saved with it; the people and posts of an event are never saved.
+        var companies = const <EventCompany>[];
+        if (raw['community'] == true) {
+          try {
+            companies = (await api.community(t.eventId)).companies;
+          } on ApiException catch (e) {
+            if (e.isUnauthorized) rethrow;
+            if (!e.isForbidden && !e.isNotFound && !e.isGone) companies = saved?.companies ?? const [];
+          }
+        }
         if (!same()) return; // signed out or switched while loading: nothing fetched for the previous user is written
-        await cache.write(t.eventId, raw, announcements, infoCards: infoCards);
+        await cache.write(t.eventId, raw, announcements, infoCards: infoCards, companies: companies);
       } catch (_) {} // one event failing must not stop the others
     }
     if (!same()) return;

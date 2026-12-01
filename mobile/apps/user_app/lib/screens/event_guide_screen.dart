@@ -10,6 +10,7 @@ import '../app/format.dart';
 import '../app/guide_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/community_section.dart';
 import '../widgets/event_search.dart';
 import '../widgets/event_sections.dart';
 import '../widgets/group_chips.dart';
@@ -26,6 +27,9 @@ class GuideContext {
     required this.event,
     required this.announcements,
     this.infoCards = const [],
+    this.community,
+    this.communityFailed = false,
+    this.companies = const [],
     required this.tickets,
     required this.streams,
     required this.savedAt,
@@ -42,6 +46,13 @@ class GuideContext {
 
   /// Conference guide: the cards of the Info section (every holder card, else the public ones).
   final List<InfoCard> infoCards;
+
+  /// Community on: the holder's state (never saved); null when off, refused or unreadable ([communityFailed]).
+  final CommunityState? community;
+  final bool communityFailed;
+
+  /// Community on: the event's companies for the holder (saved with the event).
+  final List<EventCompany> companies;
 
   /// The viewer's usable tickets for this event.
   final List<MyTicket> tickets;
@@ -84,12 +95,15 @@ final List<GuideSection> guideSections = [
 ];
 
 /// The sections for this event. With the conference guide on, "My programme" takes the place of "Now and next"; otherwise the list is [guideSections].
+///
+/// With community on, the Community block follows Info (conference guide) or the venue; with it off nothing here changes.
 List<GuideSection> guideSectionsFor(EventSummary? event) {
-  if (event == null || !event.conferenceGuide) return guideSections;
+  if (event == null || (!event.conferenceGuide && !event.community)) return guideSections;
   return [
     for (final s in guideSections) ...[
-      s.id == 'nowNext' ? GuideSection('myProgramme', _myProgrammeSection) : s,
-      if (s.id == 'venue') GuideSection('conferenceInfo', _conferenceInfoSection),
+      event.conferenceGuide && s.id == 'nowNext' ? GuideSection('myProgramme', _myProgrammeSection) : s,
+      if (s.id == 'venue' && event.conferenceGuide) GuideSection('conferenceInfo', _conferenceInfoSection),
+      if (s.id == 'venue' && event.community) GuideSection('community', _communitySection),
     ],
   ];
 }
@@ -238,6 +252,9 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
       event: data.event,
       announcements: data.announcements,
       infoCards: data.cards,
+      community: data.community,
+      communityFailed: data.communityFailed,
+      companies: data.companies,
       tickets: access.tickets,
       streams: data.offline ? null : ref.watch(guideStreamsProvider(id)).value,
       savedAt: data.savedAt,
@@ -652,6 +669,12 @@ Widget? _venueSection(BuildContext context, GuideContext g) {
 }
 
 /// Conference guide: emergency and team buttons, then the cards. Holders see every card; offline they come from the saved copy.
+Widget? _communitySection(BuildContext context, GuideContext g) {
+  if (g.event?.community != true || g.phase == GuidePhase.cancelled) return null;
+  final w = CommunitySection(eventId: g.event!.id, community: g.community, failed: g.communityFailed || g.offline, lang: g.lang);
+  return w.visible ? w : null;
+}
+
 Widget? _conferenceInfoSection(BuildContext context, GuideContext g) {
   if (g.infoCards.isEmpty || g.phase == GuidePhase.cancelled) return null;
   return _titled(context, key: const Key('guideConferenceInfo'), title: L10n.of(context).infoTitle, children: [InfoSection(cards: g.infoCards, lang: g.lang)]);

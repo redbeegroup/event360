@@ -1,0 +1,94 @@
+import 'package:event360_core/event360_core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../app/guide_providers.dart';
+import '../app/providers.dart';
+import '../l10n/app_localizations.dart';
+import 'package:event360_ui/event360_ui.dart';
+
+/// The access rules of the community pages (people lists and person pages): only a holder of a usable ticket, on an event with community on,
+/// live. Like `GuideGate`, which also needs the conference guide and so cannot serve an event that only has community on. The people
+/// of an event are never saved on the phone: from the saved copy [builder] is not run and "Connect to see this" is shown.
+class CommunityGate extends ConsumerStatefulWidget {
+  const CommunityGate({super.key, required this.eventId, required this.from, required this.title, required this.builder});
+  final String eventId;
+
+  /// The page itself, for the sign-in return.
+  final String from;
+  final String title;
+  final Widget Function(BuildContext context, EventSummary event, GuideData data) builder;
+
+  @override
+  ConsumerState<CommunityGate> createState() => _CommunityGateState();
+}
+
+class _CommunityGateState extends ConsumerState<CommunityGate> {
+  bool _leaving = false;
+
+  void _leave(String to) {
+    if (_leaving) return;
+    _leaving = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.go(to);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final id = widget.eventId;
+    final access = guideAccessOf(
+      session: ref.watch(sessionProvider),
+      tickets: ref.watch(myTicketsProvider),
+      idOrSlug: id,
+      ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
+      ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
+    );
+    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(widget.title)), body: body);
+    Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
+
+    switch (access.access) {
+      case GuideAccess.loading:
+        return loading();
+      case GuideAccess.error:
+        return scaffold(MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(myTicketsProvider)));
+      case GuideAccess.signedOut:
+        _leave('/login?from=${Uri.encodeQueryComponent(widget.from)}');
+        return loading();
+      case GuideAccess.noTicket:
+        _leave('/event/$id');
+        return loading();
+      case GuideAccess.allowed:
+        break;
+    }
+
+    final guide = ref.watch(guideProvider(id));
+    final data = guide.value;
+    if (data == null) {
+      final error = guide.error;
+      if (error is ApiException && error.isNotFound) {
+        return scaffold(MessageView(
+          icon: Icons.event_busy,
+          message: t.guideGone,
+          actionLabel: MaterialLocalizations.of(context).backButtonTooltip,
+          onAction: () => context.canPop() ? context.pop() : context.go('/tickets'),
+        ));
+      }
+      if (guide.hasError) {
+        return scaffold(MessageView(icon: Icons.wifi_off, message: t.communityConnect, actionLabel: t.retry, onAction: () => ref.invalidate(guideProvider(id))));
+      }
+      return loading();
+    }
+    final event = data.event;
+    if (event == null || data.offline) {
+      return scaffold(MessageView(icon: Icons.wifi_off, message: t.communityConnect, actionLabel: t.retry, onAction: () => ref.invalidate(guideProvider(id))));
+    }
+    if (!event.community) {
+      _leave('/event/$id/guide'); // nothing here with community off
+      return loading();
+    }
+    return widget.builder(context, event, data);
+  }
+}
