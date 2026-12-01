@@ -13,7 +13,7 @@ const DIGIT_RUN = /[\p{Nd}ဝ]+/gu;
 export function isPhoneLike(s: string): boolean {
   const t = s
     .normalize('NFKC')
-    .replace(/[\p{Cf}\p{Cc}\p{P}\p{Z}\p{S}]/gu, '')
+    .replace(/[\p{Cf}\p{Cc}\p{M}\p{P}\p{Z}\p{S}]/gu, '') // marks are invisible padding here
     .replace(DIGIT_RUN, (run) => (/\p{Nd}/u.test(run) ? run.split(MY_WA).join(MY_ZERO) : run));
   return Array.from(t).length >= 6 && /^\p{Nd}+$/u.test(t);
 }
@@ -23,7 +23,9 @@ export function isPhoneLike(s: string): boolean {
  * overrides, zero-width space...) except the zero-width (non-)joiners Myanmar shaping needs. 400 otherwise.
  */
 export function assertPlainText(s: string, what: string): void {
-  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s.replace(/[\u200c\u200d]/g, ''))) {
+  // U+034F and the variation selectors are invisible combining marks (used to pad a phone number); other marks,
+  // which Myanmar text is full of, are fine
+  if (/[\p{Cc}\p{Cf}\u2028\u2029\u034f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(s.replace(/[\u200c\u200d]/g, ''))) {
     throw new BadRequestException(`${what} contains characters that are not allowed`);
   }
 }

@@ -1,8 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 
 /**
- * Removes metadata (EXIF incl. GPS, XMP, comments, text chunks, timestamps) from an uploaded JPEG, PNG or WebP
- * without re-encoding the pixels, and refuses images larger than 6000 pixels on a side (decompression-bomb guard).
+ * Removes metadata (EXIF incl. GPS, XMP, comments, text chunks, timestamps, appended images) from an uploaded JPEG,
+ * PNG or WebP without re-encoding the pixels, and refuses images larger than 6000 pixels on a side
+ * (decompression-bomb guard). It is an ALLOWLIST: only the segments/chunks needed to decode are copied, everything
+ * else (known or unknown) is dropped, and anything after the image's end is truncated.
  *
  * JPEG orientation lives in EXIF. Choice: the orientation tag is read first and, when it is not 1, a minimal
  * EXIF segment holding ONLY the orientation tag is written back, so the photo still displays upright. PNG and WebP
@@ -88,25 +90,30 @@ function stripJpeg(buf: Buffer): Buffer {
   const out: Buffer[] = [buf.subarray(0, 2)];
   let exifPlaced = orientation === 1;
   let sawSize = false;
-  let i = 2;
+  let scans = 0;
   const placeExif = () => {
     if (!exifPlaced) {
       out.push(minimalExif(orientation));
       exifPlaced = true;
     }
   };
+  let i = 2;
   for (;;) {
     if (i + 2 > buf.length || buf[i] !== 0xff) throw bad();
     let m = buf[i + 1];
     while (m === 0xff) {
-      // fill bytes
+      // fill bytes before a marker
       i++;
       if (i + 2 > buf.length) throw bad();
       m = buf[i + 1];
     }
-    if (m === 0xd9) throw bad(); // EOI before any scan
-    if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) {
-      i += 2; // standalone markers carry no length
+    if (m === 0xd9) {
+      if (!scans) throw bad();
+      out.push(Buffer.from([0xff, 0xd9]));
+      return Buffer.concat(out); // anything after the first EOI (second JPEG, MPF, gain map) is dropped
+    }
+    if (m === 0x00 || m === 0x01 || (m >= 0xd0 && m <= 0xd8)) {
+      i += 2; // stray standalone markers outside a scan: dropped
       continue;
     }
     if (i + 4 > buf.length) throw bad();
@@ -114,34 +121,45 @@ function stripJpeg(buf: Buffer): Buffer {
     const end = i + 2 + len;
     if (len < 2 || end > buf.length) throw bad();
     const seg = buf.subarray(i, end);
-    if (m === 0xda) {
-      if (!sawSize) throw bad();
-      placeExif();
-      out.push(buf.subarray(i)); // scan data and everything after, verbatim
-      return Buffer.concat(out);
-    }
-    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+    const isSof = m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
+    if (isSof) {
       if (len < 9) throw bad();
       checkSize(buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5));
       sawSize = true;
     }
-    const isAppOrCom = (m >= 0xe0 && m <= 0xef) || m === 0xfe;
-    let keep = !isAppOrCom;
-    if (m === 0xe0) keep = true; // JFIF
-    if (m === 0xe2 && seg.subarray(4, 16).toString('latin1') === 'ICC_PROFILE\0') keep = true; // colour profile
-    if (m === 0xee && seg.subarray(4, 9).toString('latin1') === 'Adobe') keep = true; // needed to decode CMYK/YCCK
-    if (keep) {
-      if (m !== 0xe0) placeExif();
-      out.push(seg);
-    }
+    // allowlist: SOFn, DHT, DAC, DQT, DRI, DNL, SOS, and three APPn kinds that are needed to decode
+    let keep = isSof || m === 0xc4 || m === 0xcc || m === 0xdb || m === 0xdd || m === 0xdc || m === 0xda;
+    if (m === 0xe0 && seg.subarray(4, 9).toString('latin1') === 'JFIF\0') keep = true;
+    if (m === 0xe2 && seg.subarray(4, 16).toString('latin1') === 'ICC_PROFILE\0') keep = true;
+    if (m === 0xee && seg.subarray(4, 9).toString('latin1') === 'Adobe') keep = true;
+    if (keep && m !== 0xe0) placeExif();
+    if (keep) out.push(seg);
     i = end;
+    if (m === 0xda) {
+      if (!sawSize) throw bad();
+      scans++;
+      // entropy-coded data: byte-stuffed FF00 and RSTn belong to the scan; any other marker ends it
+      const start = i;
+      for (;;) {
+        if (i + 1 >= buf.length) throw bad();
+        if (buf[i] !== 0xff) {
+          i++;
+          continue;
+        }
+        const n = buf[i + 1];
+        if (n === 0x00 || (n >= 0xd0 && n <= 0xd7)) i += 2;
+        else if (n === 0xff) i++;
+        else break;
+      }
+      out.push(buf.subarray(start, i));
+    }
   }
 }
 
 // ───────────────────────────── PNG ─────────────────────────────
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_DROP = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME']);
+const PNG_KEEP = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'pHYs', 'bKGD', 'acTL', 'fcTL', 'fdAT']);
 
 function stripPng(buf: Buffer): Buffer {
   if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) throw bad();
@@ -159,7 +177,7 @@ function stripPng(buf: Buffer): Buffer {
       checkSize(buf.readUInt32BE(i + 8), buf.readUInt32BE(i + 12));
       first = false;
     }
-    if (!PNG_DROP.has(type)) out.push(buf.subarray(i, end));
+    if (PNG_KEEP.has(type)) out.push(buf.subarray(i, end));
     i = end;
     if (type === 'IEND') return Buffer.concat(out); // anything after IEND is dropped
   }
@@ -167,42 +185,76 @@ function stripPng(buf: Buffer): Buffer {
 
 // ───────────────────────────── WebP ─────────────────────────────
 
+const WEBP_TOP = new Set(['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ICCP', 'ANIM', 'ANMF']);
+const WEBP_FRAME = new Set(['VP8 ', 'VP8L', 'ALPH']);
+
+const wchunk = (type: string, data: Buffer): Buffer => {
+  const h = Buffer.alloc(8);
+  h.write(type, 0, 'latin1');
+  h.writeUInt32LE(data.length, 4);
+  return Buffer.concat([h, data, data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+};
+
+/** Splits RIFF chunks in `b` (starting at `from`); a chunk that overruns the data is a damaged file. */
+function riffChunks(b: Buffer, from: number): { type: string; data: Buffer }[] {
+  const list: { type: string; data: Buffer }[] = [];
+  let i = from;
+  while (i + 8 <= b.length) {
+    const len = b.readUInt32LE(i + 4);
+    if (i + 8 + len > b.length) throw bad();
+    list.push({ type: b.toString('latin1', i, i + 4), data: b.subarray(i + 8, i + 8 + len) });
+    i += 8 + len + (len & 1);
+  }
+  return list;
+}
+
+/** Validates (and reads the size of) a bitstream chunk. Returns true when it carried a size. */
+function checkBitstream(type: string, data: Buffer): boolean {
+  if (type === 'VP8 ') {
+    if (data.length < 10 || data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) throw bad();
+    checkSize(data.readUInt16LE(6) & 0x3fff, data.readUInt16LE(8) & 0x3fff);
+    return true;
+  }
+  if (type === 'VP8L') {
+    if (data.length < 5 || data[0] !== 0x2f) throw bad();
+    const bits = data.readUInt32LE(1);
+    checkSize((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    return true;
+  }
+  return false;
+}
+
 function stripWebp(buf: Buffer): Buffer {
   if (buf.length < 20 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') throw bad();
   const total = Math.min(buf.length, buf.readUInt32LE(4) + 8);
-  const chunks: Buffer[] = [];
-  let i = 12;
+  const out: Buffer[] = [];
   let sized = false;
-  while (i + 8 <= total) {
-    const type = buf.toString('latin1', i, i + 4);
-    const len = buf.readUInt32LE(i + 4);
-    const end = i + 8 + len + (len & 1);
-    if (i + 8 + len > total) throw bad();
-    const data = buf.subarray(i + 8, i + 8 + len);
-    if (type === 'EXIF' || type === 'XMP ') {
-      i = end;
-      continue;
-    }
-    let chunk = buf.subarray(i, Math.min(end, total));
+  let bitstream = false;
+  for (const { type, data } of riffChunks(buf.subarray(0, total), 12)) {
+    if (!WEBP_TOP.has(type)) continue;
     if (type === 'VP8X') {
-      if (len < 10) throw bad();
+      if (data.length < 10) throw bad();
       checkSize((data[4] | (data[5] << 8) | (data[6] << 16)) + 1, (data[7] | (data[8] << 8) | (data[9] << 16)) + 1);
       sized = true;
-      chunk = Buffer.from(chunk);
-      chunk[8] &= ~(0x08 | 0x04); // EXIF and XMP flags
-    } else if (type === 'VP8 ' && len >= 10) {
-      if (data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) throw bad();
-      if (!sized) checkSize(data.readUInt16LE(6) & 0x3fff, data.readUInt16LE(8) & 0x3fff);
-    } else if (type === 'VP8L' && len >= 5) {
-      if (data[0] !== 0x2f) throw bad();
-      const bits = data.readUInt32LE(1);
-      if (!sized) checkSize((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+      bitstream = true;
+      const x = Buffer.from(data);
+      x[0] &= ~(0x08 | 0x04); // EXIF and XMP flags
+      out.push(wchunk(type, x));
+    } else if (type === 'ANMF') {
+      if (data.length < 16) throw bad();
+      const frames = riffChunks(data, 16).filter((c) => WEBP_FRAME.has(c.type));
+      for (const f of frames) checkBitstream(f.type, f.data);
+      out.push(wchunk(type, Buffer.concat([data.subarray(0, 16), ...frames.map((f) => wchunk(f.type, f.data))])));
+    } else {
+      if (checkBitstream(type, data)) {
+        sized = true;
+        bitstream = true;
+      }
+      out.push(wchunk(type, data));
     }
-    chunks.push(chunk);
-    i = end;
   }
-  if (!chunks.length) throw bad();
-  const body = Buffer.concat(chunks);
+  if (!bitstream || !sized) throw bad();
+  const body = Buffer.concat(out);
   const head = Buffer.alloc(12);
   head.write('RIFF', 0, 'latin1');
   head.writeUInt32LE(body.length + 4, 4);

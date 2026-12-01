@@ -14,9 +14,12 @@ describe('names', () => {
     '09–123–456–789',
     '09,123,456,789',
     '０９１２３４５６７８９', // full-width
+    '0\ufe0f9123456789', // variation selector
+    '09\u034f123456789', // combining grapheme joiner
+    '09\u0301123\u0300456789', // combining accents
     '09\u2009123\u00a0456 789', // thin and no-break spaces
   ];
-  const NAMES = ['Ko Aung 2', 'Aung 2', 'U Kyaw Zin', 'ဝင်းမြင့်', 'ဝင်းမြင့် 2', 'Studio 54', 'Mg Mg', '12345', 'A 123456', '123 456 x', ''];
+  const NAMES = ['Ko Aung 2', 'Aung 2', 'U Kyaw Zin', 'ဝင်းမြင့်', 'ဝင်းမြင့် 2', 'မောင်မောင် ၂', 'ကျော်ဇင်လတ်', 'José 2', 'Studio 54', 'Mg Mg', '12345', 'A 123456', '123 456 x', ''];
 
   it('detects phone-like strings', () => {
     for (const s of PHONES) expect([s, isPhoneLike(s)]).toEqual([s, true]);
@@ -38,5 +41,13 @@ describe('names', () => {
       expect(() => cleanDisplayName(s)).toThrow();
     }
     expect(() => assertPlainText('က\u200dက\u200cက', 'x')).not.toThrow();
+  });
+  it('refuses invisible combining marks but accepts ordinary Myanmar and accented text as names', () => {
+    for (const s of ['0\ufe0f9123456789', '09\u034f123456789', 'a\u{e0100}b', 'a\ufe00b']) expect(() => assertPlainText(s, 'x')).toThrow();
+    for (const s of ['ဝင်းမြင့်', 'မောင်မောင် ၂', 'ကျော်ဇင်လတ်', 'Jose\u0301 Perez', 'ဦးကျော်စွာ']) {
+      expect(() => assertPlainText(s, 'x')).not.toThrow();
+      expect(cleanDisplayName(s)).toBe(s);
+    }
+    for (const s of ['0\ufe0f9123456789', '09\u034f123456789']) expect(() => cleanDisplayName(s)).toThrow();
   });
 });
