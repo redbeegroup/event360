@@ -263,20 +263,20 @@ void main() {
     testWidgets('guide card: said when I have open posts', (tester) async {
       final (h, _) = await pumpRate(tester, route: '/event/c1/guide');
       await reveal(tester, key('communityHide'));
-      expect(find.text('Your posts are hidden too.'), findsOneWidget);
+      expect(find.text('Hiding yourself also hides your posts.'), findsOneWidget);
       await h.finish();
     });
 
     testWidgets('attendee list card: said when I have open posts', (tester) async {
       final (h, _) = await pumpRate(tester, route: '/event/c1/guide/attendees');
-      expect(find.text('Your posts are hidden too.'), findsOneWidget);
+      expect(find.text('Hiding yourself also hides your posts.'), findsOneWidget);
       await h.finish();
     });
 
     testWidgets('not said when I have none', (tester) async {
       final (h, _) = await pumpRate(tester, setup: (a) => a.posts = [needA], route: '/event/c1/guide/attendees');
       expect(key('communityHide'), findsOneWidget);
-      expect(find.text('Your posts are hidden too.'), findsNothing);
+      expect(find.text('Hiding yourself also hides your posts.'), findsNothing);
       await h.finish();
     });
   });

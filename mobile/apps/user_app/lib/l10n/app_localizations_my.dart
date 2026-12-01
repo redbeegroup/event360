@@ -1289,7 +1289,8 @@ class L10nMy extends L10n {
   }
 
   @override
-  String get communityPostsHidden => 'သင့်ပို့စ်များကိုလည်း ဖျောက်ထားပါသည်။';
+  String get communityPostsHidden =>
+      'ကိုယ့်ကိုယ်ကို ဖျောက်လျှင် သင့်ပို့စ်များကိုလည်း ဖျောက်ပါမည်။';
 
   @override
   String get profileShownEverywhere =>

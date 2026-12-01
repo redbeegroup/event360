@@ -2374,7 +2374,7 @@ abstract class L10n {
   /// No description provided for @communityPostsHidden.
   ///
   /// In en, this message translates to:
-  /// **'Your posts are hidden too.'**
+  /// **'Hiding yourself also hides your posts.'**
   String get communityPostsHidden;
 
   /// No description provided for @profileShownEverywhere.
