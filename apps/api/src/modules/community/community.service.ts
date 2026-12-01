@@ -2,6 +2,9 @@ import { BadRequestException, ConflictException, ForbiddenException, GoneExcepti
 import { Prisma, type Profile } from '@prisma/client';
 import { createHash } from 'crypto';
 import { MediaService } from '../media/media.module';
+import { NotifyService } from '../notifications/notify.service';
+import { assertPlainText } from './names';
+import { countToday, DAILY_PERSON_VIEWS, DAILY_POSTS, dailyLimit } from './daily-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import { COMPANY_ORDER, toCompanyDto } from './companies';
 import {
@@ -103,6 +106,7 @@ export class CommunityService {
     private readonly profiles: ProfileService,
     private readonly photos: ProfilePhotoStore,
     private readonly media: MediaService,
+    private readonly notify: NotifyService,
   ) {}
 
   private async access(userId: string, eventId: string, read: boolean): Promise<Access> {
@@ -243,6 +247,10 @@ export class CommunityService {
 
   async attendee(userId: string, eventId: string, personId: string): Promise<PersonDetailDto> {
     await this.access(userId, eventId, true);
+    // People's pages carry contacts: at most DAILY_PERSON_VIEWS a day per viewer per event (only a count is kept)
+    if ((await countToday(this.prisma, `view:${eventId}:${userId}`)) > DAILY_PERSON_VIEWS) {
+      throw dailyLimit('VIEW_LIMIT', `You can open up to ${DAILY_PERSON_VIEWS} people's pages a day at this event`);
+    }
     const rows = await this.prisma.$queryRaw<(PersonRow & { contacts: unknown })[]>`
       SELECT ${PERSON_COLUMNS}, pr.contacts FROM users u ${personJoins(eventId)}
       WHERE u.id = ${personId}::uuid AND ${visiblePeopleWhere(eventId)}`;
@@ -318,9 +326,10 @@ export class CommunityService {
     const e = await this.access(userId, eventId, false);
     this.needsLeadsOn(e);
     if (!e.postingOpen) throw new ConflictException({ message: 'Posting has closed for this event', reasonCode: 'POSTING_CLOSED' });
-    const body = dto.body.trim();
+    const body = dto.body.replace(/\r\n?/g, '\n').trim();
     const len = Array.from(body).length;
     if (len < 1 || len > POST_MAX) throw new BadRequestException(`A post is 1 to ${POST_MAX} characters`);
+    assertPlainText(body.replace(/\n/g, ''), 'Post'); // line breaks are fine; no control or invisible characters
     const id = await this.prisma.$transaction(async (tx) => {
       // The person's listing row serializes their posts, so the limit holds under concurrent requests
       await tx.$queryRaw`SELECT id FROM event_attendee_listings WHERE event_id = ${eventId}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
@@ -328,6 +337,10 @@ export class CommunityService {
       if (!me.length || !hasRealName(me[0].display_name)) throw new ForbiddenException({ message: 'Join the attendee list to post', reasonCode: 'JOIN_FIRST' });
       const open = await tx.eventPost.count({ where: { eventId, userId, removedAt: null, deletedAt: null } });
       if (open >= OPEN_POSTS_MAX) throw new ConflictException({ message: `At most ${OPEN_POSTS_MAX} open posts per event`, reasonCode: 'POST_LIMIT' });
+      // Counted in this transaction, so a refused post does not use up the day's budget
+      if ((await countToday(tx, `post:${eventId}:${userId}`)) > DAILY_POSTS) {
+        throw dailyLimit('POST_LIMIT_DAY', `At most ${DAILY_POSTS} new posts a day at this event`);
+      }
       return (await tx.eventPost.create({ data: { eventId, userId, kind: dto.kind, body }, select: { id: true } })).id;
     });
     const [row] = await this.postRows(eventId, Prisma.sql`AND p.id = ${id}::uuid`, 1);
@@ -362,11 +375,21 @@ export class CommunityService {
     const [row] = await this.postRows(eventId, Prisma.sql`AND p.id = ${postId}::uuid`, 1);
     if (!row || !hasRealName(row.display_name)) throw new NotFoundException('Post not found');
     if (row.user_id === userId) throw new BadRequestException('You cannot report your own post');
+    const why = reason?.replace(/\r\n?/g, '\n').trim() || null;
+    if (why) assertPlainText(why.replace(/\n/g, ''), 'Reason');
+    let created: { id: string };
     try {
-      await this.prisma.eventPostReport.create({ data: { postId, userId, reason: reason?.trim() || null } });
+      created = await this.prisma.eventPostReport.create({ data: { postId, userId, reason: why }, select: { id: true } });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException({ message: 'You already reported this post', reasonCode: 'ALREADY_REPORTED' });
       throw err;
+    }
+    // The first report reaches the event's owners and managers (inbox and organizer app; no SMS). With concurrent
+    // first reports, only the one that sorts first notifies.
+    const first = await this.prisma.eventPostReport.findFirst({ where: { postId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
+    if (first?.id === created.id) {
+      const ev = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true, title: true, titleMy: true } });
+      if (ev) void this.notify.postReported(ev);
     }
     return { ok: true };
   }

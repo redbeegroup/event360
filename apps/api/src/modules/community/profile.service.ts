@@ -113,12 +113,18 @@ export class ProfileService {
     return rows[0]?.photo_key ?? null;
   }
 
-  /** Deletes the profile, its photo file and everything the person has in events, except organizer removals (kept). */
+  /**
+   * Deletes the profile, its photo file and everything the person has in events. Kept: organizer removals, and
+   * reported or removed posts (soft-deleted, for moderation; never shown to holders).
+   */
   async delete(userId: string): Promise<void> {
     const old = await this.prisma.$transaction(async (tx) => {
       const key = await this.lockPhotoKey(tx, userId);
       await tx.eventAttendeeListing.deleteMany({ where: { userId, state: { not: 'REMOVED' } } });
-      await tx.eventPost.deleteMany({ where: { userId } }); // reports on them cascade
+      // Reported or removed posts stay for moderation, marked deleted by the author (hidden from everyone else);
+      // the rest go, with nothing to keep
+      await tx.eventPost.updateMany({ where: { userId, deletedAt: null, OR: [{ removedAt: { not: null } }, { reports: { some: {} } }] }, data: { deletedAt: new Date() } });
+      await tx.eventPost.deleteMany({ where: { userId, deletedAt: null } });
       await tx.eventPostReport.deleteMany({ where: { userId } });
       await tx.profile.deleteMany({ where: { userId } });
       return key;

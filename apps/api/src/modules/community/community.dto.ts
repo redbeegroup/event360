@@ -95,6 +95,7 @@ export class CursorQuery {
 export class ClearProfileDto {
   @ApiPropertyOptional({ description: 'Delete the photo (and its stored file)' }) @IsOptional() @IsBoolean() photo?: boolean;
   @ApiPropertyOptional({ description: 'Clear company, job title, short line and contact details' }) @IsOptional() @IsBoolean() text?: boolean;
+  @ApiPropertyOptional({ description: "Reset the account's display name (the person is then on no list until they set a new one)" }) @IsOptional() @IsBoolean() name?: boolean;
 }
 
 export type ListingStateName = 'LISTED' | 'HIDDEN' | 'REMOVED';

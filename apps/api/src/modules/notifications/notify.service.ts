@@ -24,7 +24,8 @@ export type NotificationKind =
   | 'org_first_sale'
   | 'org_half_sold'
   | 'org_sold_out'
-  | 'org_daily';
+  | 'org_daily'
+  | 'org_post_reported';
 
 export interface NoticeText {
   kind: NotificationKind;
@@ -325,6 +326,32 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   private toOrg(organizationId: string, n: Omit<NoticeText, 'audience'>) {
     return this.background(this.orgStaff(organizationId).then((ids) => this.deliver(ids, { ...n, audience: 'organizer' })));
+  }
+
+  /**
+   * A post at the event was reported for the first time: the event's owners and managers (inbox and organizer app
+   * push; never SMS). Says nothing about the post, its author or the reporter.
+   */
+  postReported(e: { id: string; organizationId: string; title: string; titleMy: string | null }) {
+    return this.background(
+      this.prisma.organizationMember
+        .findMany({ where: { organizationId: e.organizationId, role: { in: ['ORG_OWNER', 'ORG_MANAGER'] } }, select: { userId: true } })
+        .then((m) =>
+          this.deliver(
+            m.map((x) => x.userId),
+            {
+              kind: 'org_post_reported',
+              title: 'A post was reported',
+              titleMy: 'ပို့စ်တစ်ခုကို တိုင်ကြားထားပါသည်',
+              body: `Someone reported a post in ${e.title}. Review it in the portal under Community.`,
+              bodyMy: `${e.titleMy || e.title} တွင် ပို့စ်တစ်ခုကို တိုင်ကြားထားပါသည်။ Portal ရှိ Community တွင် စစ်ဆေးပါ။`,
+              link: `/event/${e.id}`,
+              eventId: e.id,
+              audience: 'organizer',
+            },
+          ),
+        ),
+    );
   }
 
   eventReviewed(e: { id: string; organizationId: string; title: string; titleMy: string | null }, approved: boolean, reason?: string | null) {

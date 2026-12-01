@@ -1001,4 +1001,168 @@ run('Community: organizer and admin side', () => {
     r = await settings(un, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
     expect([r.body.reReviewRequired, await status(un), await since(un)]).toEqual([true, 'SUBMITTED', null]);
   });
+  // ───────────── final review fixes ─────────────
+
+  it('profile delete keeps a reported post for moderation (deleted by the author); holders never see it', async () => {
+    const ev = await communityEvent(VO, 'DelKeep', { needsLeads: true });
+    const H = await consumer('Leaving Author');
+    const R = await consumer();
+    for (const u of [H, R]) {
+      await register(u, ev);
+      await join(u, ev).expect(200);
+    }
+    const reported = await post(H, ev, 'reported then profile deleted');
+    const plain = await post(H, ev, 'plain then profile deleted');
+    await http.post(`${holder(ev)}/posts/${reported}/report`).set(R.h).send({ reason: 'abuse' }).expect(200);
+    await http.delete('/v1/me/profile').set(H.h).expect(204);
+    const staff = (await modPosts(ev).expect(200)).body.items as any[];
+    expect(staff.map((p) => p.id)).toEqual([reported]);
+    expect(staff[0]).toMatchObject({ deletedByAuthor: true, reports: { count: 1, reasons: ['abuse'] } });
+    const admin = (await http.get('/v1/admin/community/reports').set(A).expect(200)).body.items as any[];
+    expect(admin.find((p) => p.id === reported)).toMatchObject({ deletedByAuthor: true });
+    expect(await prisma.eventPost.findUnique({ where: { id: plain } })).toBeNull();
+    // H joins again with a new profile: the kept post never comes back for holders
+    await http.put('/v1/me/profile').set(H.h).send({ displayName: 'Back Again' }).expect(200);
+    await join(H, ev).expect(200);
+    expect(await holderPosts(R, ev)).toEqual([]);
+    expect((await http.get(`${holder(ev)}/community`).set(R.h).expect(200)).body.counts.needs).toBe(0);
+  });
+
+  it('staff person pages: 30 a minute per staff member, 300 a day (429 VIEW_LIMIT), each view audited', async () => {
+    const ev = await communityEvent(VO, 'StaffViews');
+    const H = await consumer();
+    await register(H, ev);
+    await join(H, ev).expect(200);
+    const one = () => http.get(`${ev.base}/community/attendees/${H.id}`);
+    await one().set(VO.O).expect(200);
+    const views = await prisma.auditLog.findMany({ where: { action: 'community.person.view', entityId: ev.eventId } });
+    expect(views.map((a) => (a.data as any).userId)).toEqual([H.id]);
+    const [row] = await prisma.communityDailyCounter.findMany({ where: { key: { startsWith: `staffview:${ev.eventId}:` } } });
+    expect(row.count).toBe(1);
+    expect(row.key).not.toContain(H.id);
+    await prisma.communityDailyCounter.update({ where: { key_day: { key: row.key, day: row.day } }, data: { count: 300 } });
+    const r = await one().set(VO.O).expect(429);
+    expect(r.body.reasonCode).toBe('VIEW_LIMIT');
+    await one().set(VO.M).expect(200); // another staff member has their own budget
+    process.env.THROTTLE_INTERNAL = 'true';
+    try {
+      const M2 = VO.M;
+      for (let i = 0; i < 30; i++) await one().set(M2).expect(200); // (the view above was not counted: local calls are only limited with THROTTLE_INTERNAL)
+      await one().set(M2).expect(429);
+      await staffList(ev, '', M2).expect(200); // other routes have their own limits
+    } finally {
+      delete process.env.THROTTLE_INTERNAL;
+    }
+  });
+
+  it('holder person pages: 300 a day per viewer per event (429 VIEW_LIMIT), only a count is kept', async () => {
+    const ev = await communityEvent(VO, 'HolderViews');
+    const [H, V, W] = [await consumer(), await consumer(), await consumer()];
+    for (const u of [H, V, W]) {
+      await register(u, ev);
+      await join(u, ev).expect(200);
+    }
+    await http.get(`${holder(ev)}/attendees/${H.id}`).set(V.h).expect(200);
+    const rows = await prisma.communityDailyCounter.findMany({ where: { key: { startsWith: `view:${ev.eventId}:` } } });
+    expect(rows.map((x) => [x.key, x.count])).toEqual([[`view:${ev.eventId}:${V.id}`, 1]]);
+    await prisma.communityDailyCounter.update({ where: { key_day: { key: rows[0].key, day: rows[0].day } }, data: { count: 300 } });
+    const r = await http.get(`${holder(ev)}/attendees/${H.id}`).set(V.h).expect(429);
+    expect(r.body).toMatchObject({ reasonCode: 'VIEW_LIMIT' });
+    expect(r.headers['cache-control']).toBe('private, no-store');
+    await http.get(`${holder(ev)}/attendees/${H.id}`).set(W.h).expect(200);
+    await http.get(`${holder(ev)}/attendees`).set(V.h).expect(200); // the list is not capped
+  });
+
+  it('per-IP backstop is 100× the per-person limit: 11 people behind one address are not blocked', async () => {
+    const ev = await communityEvent(VO, 'Venue');
+    const people: U[] = [];
+    for (let i = 0; i < 11; i++) {
+      const u = await consumer();
+      await register(u, ev);
+      people.push(u);
+    }
+    process.env.THROTTLE_INTERNAL = 'true';
+    try {
+      // 11 × 60 = 660 reads of GET community from one address (the old 10× backstop was 600)
+      for (const u of people) for (let i = 0; i < 60; i++) await http.get(`${holder(ev)}/community`).set(u.h).expect(200);
+      await http.get(`${holder(ev)}/community`).set(people[0].h).expect(429); // the person's own limit still holds
+    } finally {
+      delete process.env.THROTTLE_INTERNAL;
+    }
+  });
+
+  it('admin clear can reset the display name: unlisted everywhere until a new name, audited', async () => {
+    const ev = await communityEvent(VO, 'NameClear');
+    const H = await consumer('Fake Official Name');
+    const V = await consumer();
+    for (const u of [H, V]) {
+      await register(u, ev);
+      await join(u, ev).expect(200);
+    }
+    expect((await holderList(V, ev)).sort()).toEqual([H.id, V.id].sort());
+    const r = await http.post(`/v1/admin/community/profiles/${H.id}/clear`).set(A).send({ name: true }).expect(200);
+    expect(r.body.name).toBe('');
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: H.id } })).displayName).toBeNull();
+    expect(await holderList(V, ev)).toEqual([V.id]);
+    expect((await join(H, ev, true).expect(400)).body.reasonCode).toBe('NAME_REQUIRED');
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'community.profile.clear', entityId: H.id } });
+    expect(audit.data).toEqual({ photo: false, text: false, name: true });
+    await http.put('/v1/me/profile').set(H.h).send({ displayName: 'Real Name' }).expect(200);
+    expect((await holderList(V, ev)).sort()).toEqual([H.id, V.id].sort()); // their LISTED row shows them again
+  });
+
+  it('posts and reasons: no control or invisible characters (line breaks fine); 20 new posts a day (429 POST_LIMIT_DAY)', async () => {
+    const ev = await communityEvent(VO, 'PostText', { needsLeads: true });
+    const H = await consumer();
+    const R = await consumer();
+    for (const u of [H, R]) {
+      await register(u, ev);
+      await join(u, ev).expect(200);
+    }
+    for (const body of ['abc‮def', 'zero​width', 'nul\u0000x', 'tab\tx', 'bell\u0007']) {
+      const res = await http.post(`${holder(ev)}/posts`).set(H.h).send({ kind: 'NEED', body });
+      expect([JSON.stringify(body), res.status]).toEqual([JSON.stringify(body), 400]);
+    }
+    const ok = await http.post(`${holder(ev)}/posts`).set(H.h).send({ kind: 'NEED', body: 'line one\r\nline two\nမြန်မာ' }).expect(201);
+    expect(ok.body.body).toBe('line one\nline two\nမြန်မာ');
+    for (const reason of ['x‮y', 'a​b']) await http.post(`${holder(ev)}/posts/${ok.body.id}/report`).set(R.h).send({ reason }).expect(400);
+    await http.post(`${holder(ev)}/posts/${ok.body.id}/report`).set(R.h).send({ reason: 'spam\nagain' }).expect(200);
+    // Daily cap: counted only when a post is made
+    const key = `post:${ev.eventId}:${H.id}`;
+    expect((await prisma.communityDailyCounter.findMany({ where: { key } })).map((x) => x.count)).toEqual([1]);
+    const [row] = await prisma.communityDailyCounter.findMany({ where: { key } });
+    await prisma.communityDailyCounter.update({ where: { key_day: { key, day: row.day } }, data: { count: 20 } });
+    await http.delete(`${holder(ev)}/posts/${ok.body.id}`).set(H.h).expect(204); // deleting does not give one back
+    const res = await http.post(`${holder(ev)}/posts`).set(H.h).send({ kind: 'OFFER', body: 'one more' }).expect(429);
+    expect(res.body.reasonCode).toBe('POST_LIMIT_DAY');
+    expect((await prisma.communityDailyCounter.findMany({ where: { key } })).map((x) => x.count)).toEqual([20]); // rolled back
+    await http.post(`${holder(ev)}/posts`).set(R.h).send({ kind: 'OFFER', body: 'other person' }).expect(201);
+  });
+
+  it('the first report of a post notifies the owners and managers once (inbox, organizer audience, no SMS)', async () => {
+    const ev = await communityEvent(VO, 'ReportNotice', { needsLeads: true });
+    const H = await consumer();
+    const [R1, R2] = [await consumer(), await consumer()];
+    for (const u of [H, R1, R2]) {
+      await register(u, ev);
+      await join(u, ev).expect(200);
+    }
+    const P = await post(H, ev, 'to be reported');
+    const members = await prisma.organizationMember.findMany({ where: { organizationId: VO.id } });
+    const sms = await prisma.smsLog.count();
+    await http.post(`${holder(ev)}/posts/${P}/report`).set(R1.h).send({ reason: 'secret reason' }).expect(200);
+    await http.post(`${holder(ev)}/posts/${P}/report`).set(R2.h).send({}).expect(200);
+    await notify.idle();
+    const notes = await prisma.notification.findMany({ where: { eventId: ev.eventId, kind: 'org_post_reported' } });
+    const byRole = (role: string) => members.filter((m) => m.role === role).map((m) => m.userId).sort();
+    expect(notes.map((n) => n.userId).sort()).toEqual([...byRole('ORG_OWNER'), ...byRole('ORG_MANAGER')].sort());
+    expect(notes.every((n) => n.audience === 'organizer')).toBe(true);
+    for (const n of notes) for (const s of ['to be reported', 'secret reason', H.id, R1.id]) expect(JSON.stringify(n)).not.toContain(s);
+    expect(await prisma.smsLog.count()).toBe(sms);
+    // A second post's first report notifies again
+    const P2 = await post(H, ev, 'another');
+    await http.post(`${holder(ev)}/posts/${P2}/report`).set(R1.h).send({}).expect(200);
+    await notify.idle();
+    expect(await prisma.notification.count({ where: { eventId: ev.eventId, kind: 'org_post_reported' } })).toBe(notes.length * 2);
+  });
 });

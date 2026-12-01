@@ -476,6 +476,7 @@ model TicketType {
   waitlist      WaitlistEntry[]
   groups        TicketTypeGroup[]
 
+  @@index([eventId])
   @@map("ticket_types")
 }
 
@@ -597,6 +598,8 @@ model Ticket {
   checkins         Checkin[]
   transfers        TicketTransfer[]
 
+  @@index([holderUserId])
+  @@index([ticketTypeId, status])
   @@map("tickets")
 }
 
@@ -1445,4 +1448,14 @@ model EventPostReport {
   @@unique([postId, userId])
   @@index([userId])
   @@map("event_post_reports")
+}
+
+/// Event community daily caps (people's pages viewed, posts made): a count per key and Myanmar day. Never who was viewed.
+model CommunityDailyCounter {
+  key   String
+  day   DateTime @db.Date
+  count Int      @default(0)
+
+  @@id([key, day])
+  @@map("community_daily_counters")
 }

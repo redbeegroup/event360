@@ -32,6 +32,7 @@ import { CompanyItemDto } from './companies.dto';
 import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import type { ContactDto } from './profile.dto';
 import { isHttpUrl, ProfileService } from './profile.service';
+import { countToday, DAILY_STAFF_PERSON_VIEWS, dailyLimit } from './daily-limit';
 import { hasRealName, visiblePeopleOn, visiblePeopleWhere } from './visibility';
 
 const nz = (v: string | null | undefined) => {
@@ -295,14 +296,21 @@ export class CommunityStaffService {
     return { items: page.items.map((r) => this.staffPerson(base, r)), nextCursor: page.next ? encodeCursor(...page.next) : null };
   }
 
-  /** One person: a LISTED person with the contacts they show (as a holder sees them); a REMOVED one with none. */
-  async attendee(orgId: string, eventId: string, userId: string): Promise<StaffPersonDetailDto> {
+  /**
+   * One person: a LISTED person with the contacts they show (as a holder sees them); a REMOVED one with none.
+   * At most DAILY_STAFF_PERSON_VIEWS a day per staff member per event (429 VIEW_LIMIT); each view is audited.
+   */
+  async attendee(orgId: string, eventId: string, userId: string, staffId: string): Promise<StaffPersonDetailDto> {
     await this.staffEvent(orgId, eventId);
+    if ((await countToday(this.prisma, `staffview:${eventId}:${staffId}`)) > DAILY_STAFF_PERSON_VIEWS) {
+      throw dailyLimit('VIEW_LIMIT', `You can open up to ${DAILY_STAFF_PERSON_VIEWS} people's pages a day for this event`);
+    }
     const rows = await this.prisma.$queryRaw<(StaffRow & { contacts: unknown })[]>`
       SELECT ${CommunityStaffService.STAFF_COLUMNS}, pr.contacts FROM users u ${personJoins(eventId)}
       WHERE u.id = ${userId}::uuid AND ${this.staffWhere(eventId)}`;
     const r = rows[0];
     if (!r || !this.staffKeep(r)) throw new NotFoundException('Person not found');
+    await this.prisma.auditLog.create({ data: { actorId: staffId, action: 'community.person.view', entityType: 'event', entityId: eventId, data: { userId } } });
     return { ...this.staffPerson(`/v1/organizations/${orgId}/events/${eventId}`, r), contacts: r.state === 'LISTED' ? shownContacts(r.contacts) : [] };
   }
 
@@ -501,11 +509,15 @@ export class CommunityStaffService {
     return bytes;
   }
 
-  /** Clears the photo (the stored file is deleted) and/or the text (company, job title, short line, contacts). */
+  /**
+   * Clears the photo (the stored file is deleted), the text (company, job title, short line, contacts) and/or the
+   * account's display name (the person then has no name, so they are on no list until they set a new one). Audited.
+   */
   async clearProfile(userId: string, dto: ClearProfileDto, actorId: string): Promise<AdminProfileDto> {
-    if (!dto.photo && !dto.text) throw new BadRequestException('Choose the photo, the text or both');
+    if (!dto.photo && !dto.text && !dto.name) throw new BadRequestException('Choose the photo, the text and/or the name');
     if (!(await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } }))) throw new NotFoundException('User not found');
-    await this.prisma.auditLog.create({ data: { actorId, action: 'community.profile.clear', entityType: 'user', entityId: userId, data: { photo: !!dto.photo, text: !!dto.text } } });
+    await this.prisma.auditLog.create({ data: { actorId, action: 'community.profile.clear', entityType: 'user', entityId: userId, data: { photo: !!dto.photo, text: !!dto.text, name: !!dto.name } } });
+    if (dto.name) await this.prisma.user.update({ where: { id: userId }, data: { displayName: null } });
     if (dto.text) await this.prisma.profile.updateMany({ where: { userId }, data: { company: null, jobTitle: null, headline: null, contacts: [] } });
     if (dto.photo) await this.profiles.clearPhoto(userId);
     return this.adminProfile(userId);

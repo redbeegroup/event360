@@ -16,8 +16,12 @@ export class NoStoreInterceptor implements NestInterceptor {
   }
 }
 
-/** `perUser` per signed-in person per minute; the per-IP bucket (10×) is only a backstop, as a venue shares one address. */
-const limit = (perUser: number) => applyDecorators(PerUserLimit(perUser), Throttle({ default: { ttl: 60_000, limit: perUser * 10 } }));
+/**
+ * `perUser` per signed-in person per minute. The per-IP bucket (100×) is only a loose backstop: a venue shares one
+ * address, so for signed-in people the per-person limit is the control.
+ */
+export const IP_BACKSTOP = 100;
+export const limit = (perUser: number) => applyDecorators(PerUserLimit(perUser), Throttle({ default: { ttl: 60_000, limit: perUser * IP_BACKSTOP } }));
 const READS = 60;
 const PHOTOS = 300;
 const LISTING = 20;
@@ -27,7 +31,7 @@ const WRITES = 10;
  * Event community for ticket holders (VALID or CHECKED_IN ticket of the event). Same access rule as
  * GET /v1/me/events/:eventId/announcements: unknown event 404, no usable ticket 403; then community off 404
  * COMMUNITY_OFF, and reads after the window 410 COMMUNITY_CLOSED (deleting one's own post only needs the event).
- * Nothing here is cacheable. Rate limits are per signed-in person, with a 10× per-IP backstop.
+ * Nothing here is cacheable. Rate limits are per signed-in person, with a 100× per-IP backstop.
  */
 @ApiTags('community')
 @Controller('me/events/:eventId')

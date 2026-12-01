@@ -263,9 +263,10 @@ run('Community: my profile', () => {
     expect(await prisma.profile.findUnique({ where: { userId: u.id } })).toBeNull();
     const left = await prisma.eventAttendeeListing.findMany({ where: { userId: u.id } });
     expect(left.map((l) => [l.eventId, l.state])).toEqual([[e3, 'REMOVED']]);
-    expect(await prisma.eventPost.count({ where: { userId: u.id } })).toBe(0);
+    // a reported post stays for moderation, marked deleted by the author (review fix); nothing else of theirs is left
+    expect((await prisma.eventPost.findMany({ where: { userId: u.id } })).map((p) => [p.id, p.deletedAt !== null])).toEqual([[mine1.id, true]]);
     expect(await prisma.eventPostReport.count({ where: { userId: u.id } })).toBe(0);
-    expect(await prisma.eventPostReport.count({ where: { postId: mine1.id } })).toBe(0);
+    expect(await prisma.eventPostReport.count({ where: { postId: mine1.id } })).toBe(1);
     // other people are untouched
     expect(await prisma.eventAttendeeListing.count({ where: { userId: other.id } })).toBe(1);
     expect(await prisma.eventPost.count({ where: { id: theirs.id } })).toBe(1);

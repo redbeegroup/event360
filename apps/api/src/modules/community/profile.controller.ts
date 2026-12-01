@@ -16,7 +16,7 @@ import { PerUserLimit, PerUserThrottleGuard } from './user-throttle';
 // Limited per person (60/min, uploads 20/min); the per-IP limit is only a loose backstop, since many people share a venue's address
 @UseGuards(PerUserThrottleGuard)
 @PerUserLimit(60)
-@Throttle({ default: { ttl: 60_000, limit: 1200 } })
+@Throttle({ default: { ttl: 60_000, limit: 6000 } })
 export class ProfileController {
   constructor(private readonly profiles: ProfileService) {}
 
@@ -39,7 +39,7 @@ export class ProfileController {
     await this.profiles.delete(u.sub);
   }
 
-  @Throttle({ default: { ttl: 60_000, limit: 200 } })
+  @Throttle({ default: { ttl: 60_000, limit: 2000 } })
   @PerUserLimit(20)
   @Put('photo')
   @Header('Cache-Control', 'private, no-store')
