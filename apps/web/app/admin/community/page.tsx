@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { unstable_rethrow } from 'next/navigation';
 import { ActionForm } from '../../components/ActionForm';
 import { PageHeader } from '../../components/PageHeader';
 import { ApiError, api } from '../../lib/api';
@@ -19,8 +20,8 @@ export default async function CommunityReportsPage({ searchParams }: { searchPar
   try {
     page = await api(`/admin/community/reports${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`);
   } catch (e) {
-    if (!(e instanceof ApiError)) throw e;
-    problem = e.status === 400 ? tr.cmErrInvalid : tr.cmErrGeneric;
+    unstable_rethrow(e);
+    problem = e instanceof ApiError && e.status === 400 ? tr.cmErrInvalid : tr.cmErrGeneric;
   }
   let prof: AdminProfileDto | null = null;
   let profGone = false;
@@ -28,7 +29,7 @@ export default async function CommunityReportsPage({ searchParams }: { searchPar
     try {
       prof = await api<AdminProfileDto>(`/admin/community/profiles/${profile}`);
     } catch (e) {
-      if (!(e instanceof ApiError)) throw e;
+      unstable_rethrow(e);
       profGone = true;
     }
   }

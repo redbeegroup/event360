@@ -844,3 +844,4 @@
 "cmRestored","Restored. They are not listed again; they can join the list themselves.","ပြန်ထည့်ခွင့်ပြုပြီးပါပြီ။ စာရင်းတွင် အလိုအလျောက် မထည့်ပါ၊ ကိုယ်တိုင် ပြန်ဝင်နိုင်ပါသည်။","portal"
 "cmPersonGone","This person is not on the list now.","ဤသူသည် ယခု စာရင်းတွင် မရှိပါ။","portal"
 "cmPostRemovedDone","Post removed. Ticket holders no longer see it.","ပို့စ်ကို ဖယ်ရှားပြီးပါပြီ။ လက်မှတ်ရှိသူများ မမြင်ရတော့ပါ။","portal"
+"cmCoTooManyGroups","Company {who}: at most 20 groups.","ကုမ္ပဏီ {who}: အုပ်စု ၂၀ အထိသာ ရွေးနိုင်ပါသည်။","portal"

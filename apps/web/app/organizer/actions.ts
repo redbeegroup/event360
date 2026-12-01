@@ -311,8 +311,15 @@ export async function saveInfoCardsAction(_: FormState, fd: FormData): Promise<F
 
 // ───────────── Event community ─────────────
 
-const eventPath = (fd: FormData) => `/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`;
-const communityUrl = (fd: FormData, path: string) => `/organizations/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}/${path}`;
+/** Both ids must be UUIDs before they go into any URL; anything else is "not found". */
+const eventIds = (fd: FormData): [string, string] => {
+  const o = fd.get('orgId');
+  const e = fd.get('eventId');
+  if (!isUuid(o) || !isUuid(e)) throw new ApiError(404, null);
+  return [o, e];
+};
+const eventPath = (fd: FormData) => `/organizer/${eventIds(fd)[0]}/events/${eventIds(fd)[1]}`;
+const communityUrl = (fd: FormData, path: string) => `/organizations/${eventIds(fd)[0]}/events/${eventIds(fd)[1]}/${path}`;
 
 /**
  * One call for every community setting: the switch, the attendee-list mode, needs and leads, and whether companies are
@@ -326,10 +333,16 @@ export async function setCommunityAction(_: FormState, fd: FormData): Promise<Fo
     if (enabled === 'true' || enabled === 'false') body.enabled = enabled === 'true';
     const mode = fd.get('attendeeListMode');
     if (mode === 'OPT_IN' || mode === 'DEFAULT_LISTED') {
-      // Listing by default needs the organizer's tick, unless the event already lists by default
-      if (mode === 'DEFAULT_LISTED' && fd.get('currentMode') !== 'DEFAULT_LISTED' && fd.get('understood') !== 'on') return { error: tr.cmWarnTickNeeded };
+      // Listing by default needs the organizer's tick unless the STORED setting already is "on and listed by default".
+      // The stored setting is read here, not taken from the form: a stale tab must not skip the warning.
+      if (mode === 'DEFAULT_LISTED' && fd.get('understood') !== 'on') {
+        const stored = await api<{ community?: boolean; attendeeListMode?: string }>(`/organizations/${eventIds(fd)[0]}/events/${eventIds(fd)[1]}`);
+        if (!(stored.community && stored.attendeeListMode === 'DEFAULT_LISTED')) return { error: tr.cmWarnTickNeeded };
+      }
       body.attendeeListMode = mode;
     }
+    // Switching on always names the mode, so a mode left over from before never comes back unasked
+    if (body.enabled === true && body.attendeeListMode === undefined) body.attendeeListMode = 'OPT_IN';
     if (fd.has('needsLeadsSet')) body.needsLeads = fd.get('needsLeads') === 'on';
     if (fd.has('companiesPublicSet')) body.companiesPublic = fd.get('companiesPublic') === 'on';
     if (Object.keys(body).length === 0) return { error: tr.cmErrInvalid };
@@ -351,13 +364,15 @@ const COMPANY_MAX: Record<string, number> = { name: 120, nameMy: 120, label: 40,
 export async function saveCompaniesAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
     const tr = await t();
+    eventIds(fd);
     const rows = parseItems(fd);
     const problems: string[] = [];
     const items: Record<string, unknown>[] = [];
     for (const [i, row] of rows.entries()) {
       const file = fd.get(`file_${i}_logoKey`);
       const hasFile = file instanceof File && file.size > 0;
-      if (!COMPANY_TEXT.some((k) => text(row[k]) !== '') && !hasFile && text(row.logoKey) === '') continue; // an untouched blank row
+      // An untouched blank row is skipped; a row that already has an id never is (skipping it would delete the company)
+      if (!isUuid(text(row.id)) && !COMPANY_TEXT.some((k) => text(row[k]) !== '') && !hasFile && text(row.logoKey) === '') continue;
       const who = text(row.name) || `#${i + 1}`;
       if (text(row.name) === '') {
         problems.push(tr.cmCoNeedsName(who));
@@ -366,6 +381,7 @@ export async function saveCompaniesAction(_: FormState, fd: FormData): Promise<F
       if (COMPANY_TEXT.some((k) => text(row[k]).length > COMPANY_MAX[k])) problems.push(tr.cmCoTooLong(who));
       if (text(row.website) !== '' && !isHttpUrl(text(row.website))) problems.push(tr.cmCoWebsiteBad(who));
       const groupIds = ids(row.groupIds);
+      if (groupIds.length > 20) problems.push(tr.cmCoTooManyGroups(who));
       if (groupIds.some((g) => !isUuid(g))) problems.push(tr.cmErrInvalid);
       items.push({
         ...(isUuid(text(row.id)) ? { id: text(row.id) } : {}),
@@ -417,6 +433,25 @@ async function moderate(fd: FormData, op: 'remove' | 'restore'): Promise<FormSta
   }
   if (done) redirect(`${eventPath(fd)}?community=people&done=restored#community-view`);
   return { ok: 'saved' };
+}
+
+/**
+ * One page of the attendee list for the search box. The typed name or company travels only in this action call, never in
+ * the page's URL. `cursor` is the opaque one the API gave for the page before.
+ */
+export async function searchPeopleAction(orgId: string, eventId: string, q: string, state: string, cursor: string | null): Promise<
+  { items: import('../lib/types').StaffPersonDto[]; nextCursor: string | null } | { error: string }
+> {
+  try {
+    if (!isUuid(orgId) || !isUuid(eventId)) throw new ApiError(404, null);
+    const sp = new URLSearchParams();
+    if (q.trim()) sp.set('q', q.trim().slice(0, 60));
+    if (state === 'LISTED' || state === 'REMOVED') sp.set('state', state);
+    if (cursor) sp.set('cursor', cursor.slice(0, 400));
+    return await api(`/organizations/${orgId}/events/${eventId}/community/attendees${sp.size ? `?${sp}` : ''}`);
+  } catch (e) {
+    return { error: (await cmFail(e)).error ?? '' };
+  }
 }
 
 export async function removeAttendeeAction(_: FormState, fd: FormData): Promise<FormState> {

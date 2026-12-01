@@ -122,7 +122,7 @@ interface Sales {
   recent: { id: string; status: string; createdAt: string; totalMmk: number; quantity: number; buyer: string | null }[];
 }
 
-export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string; community?: string; q?: string; state?: string; cursor?: string; person?: string; post?: string; done?: string }> }) {
+export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string; community?: string; cursor?: string; person?: string; post?: string; done?: string }> }) {
   const { orgId, id } = await params;
   const { guest: editingGuest, ...sp } = await searchParams;
   const [tr, e, categories, attendees, attendance, codes, streaming, sales, ann, promos, seatMaps, waitlist, me] = await Promise.all([
@@ -216,6 +216,12 @@ export default async function EventEditPage({ params, searchParams }: { params: 
     id: c.id, name: c.name, nameMy: c.nameMy ?? '', logoKey: c.logoKey ?? '', _url: c.logoUrl ?? '', label: c.label ?? '', labelMy: c.labelMy ?? '',
     website: c.website ?? '', description: c.description ?? '', descriptionMy: c.descriptionMy ?? '', groupIds: (c.groupIds ?? []).join(','),
   }));
+  const modeLabels = (enabling: boolean) => ({
+    optIn: tr.cmModeOptIn, optInHint: tr.cmModeOptInHint, byDefault: tr.cmModeDefault, byDefaultHint: tr.cmModeDefaultHint,
+    warnTitle: tr.cmWarnTitle, warn: [tr.cmWarn1, tr.cmWarn2, tr.cmWarn3, tr.cmWarn4, tr.cmWarn5], tick: tr.cmWarnTick,
+    save: tr.cmSaveMode, confirmDefault: tr.cmConfirmDefault, confirmOptIn: tr.cmConfirmOptIn,
+    ...(enabling ? { turnOn: tr.cmTurnOn, confirmOn: e.status === 'PUBLISHED' ? tr.cmOnConfirm : undefined } : {}),
+  });
   const communitySection = canEditTiers ? (
     <section id="community">
       <h2>{tr.cmTitle}</h2>
@@ -223,17 +229,15 @@ export default async function EventEditPage({ params, searchParams }: { params: 
         <p className="muted">{tr.cmHint}</p>
         <p>{communityOn ? tr.cmIsOn : tr.cmIsOff}</p>
         {communityOn && <p className="muted small">{tr.cmOffNote}</p>}
-        {!closed && (
-          <ActionForm
-            action={setCommunityAction}
-            submitLabel={communityOn ? tr.cmTurnOff : tr.cmTurnOn}
-            variant="secondary"
-            confirm={!communityOn && e.status === 'PUBLISHED' ? tr.cmOnConfirm : undefined}
-            okText={okText}
-          >
+        {!closed && communityOn && (
+          <ActionForm action={setCommunityAction} submitLabel={tr.cmTurnOff} variant="secondary" okText={okText}>
             {hidden}
-            <input type="hidden" name="enabled" value={communityOn ? 'false' : 'true'} />
+            <input type="hidden" name="enabled" value="false" />
           </ActionForm>
+        )}
+        {!closed && !communityOn && (
+          // Switching on names the list mode, always starting at "only people who join"
+          <CommunityModeForm action={setCommunityAction} orgId={orgId} eventId={id} current="OPT_IN" enabling okText={okText} labels={modeLabels(true)} />
         )}
       </div>
       {communityOn && (
@@ -251,11 +255,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                   eventId={id}
                   current={listMode}
                   okText={okText}
-                  labels={{
-                    optIn: tr.cmModeOptIn, optInHint: tr.cmModeOptInHint, byDefault: tr.cmModeDefault, byDefaultHint: tr.cmModeDefaultHint,
-                    warnTitle: tr.cmWarnTitle, warn: [tr.cmWarn1, tr.cmWarn2, tr.cmWarn3, tr.cmWarn4, tr.cmWarn5], tick: tr.cmWarnTick,
-                    save: tr.cmSaveMode, confirmDefault: tr.cmConfirmDefault, confirmOptIn: tr.cmConfirmOptIn,
-                  }}
+                  labels={modeLabels(false)}
                 />
               </div>
               <h3>{tr.cmNeedsTitle}</h3>
@@ -302,7 +302,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
               <CommunityModeration
                 orgId={orgId}
                 eventId={id}
-                query={{ view: modView, q: sp.q, state: sp.state, cursor: sp.cursor, person: sp.person, post: sp.post, done: sp.done }}
+                query={{ view: modView, cursor: sp.cursor, person: sp.person, post: sp.post, done: sp.done }}
                 tr={tr}
                 canRemove
                 okText={okText}

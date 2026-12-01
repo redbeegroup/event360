@@ -1,18 +1,18 @@
 import Link from 'next/link';
+import { unstable_rethrow } from 'next/navigation';
 import { ApiError, api } from '../lib/api';
 import { isUuid } from '../lib/community';
 import { fmtDate } from '../lib/i18n';
 import type { ContactDto, ModerationPostDto, StaffPersonDto } from '../lib/types';
 import { removeAttendeeAction, removePostAction, restoreAttendeeAction } from '../organizer/actions';
 import { ActionForm } from './ActionForm';
+import { PeopleList } from './PeopleList';
 
 type Tr = Awaited<ReturnType<typeof import('../lib/i18n').t>>;
 
 export interface ModerationQuery {
   view: 'people' | 'posts';
-  q?: string;
-  state?: string;
-  cursor?: string;
+  cursor?: string; // posts only
   person?: string;
   post?: string;
   done?: string;
@@ -27,13 +27,12 @@ const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '
 export async function CommunityModeration({ orgId, eventId, query, tr, canRemove, okText }: {
   orgId: string; eventId: string; query: ModerationQuery; tr: Tr; canRemove: boolean; okText: Record<string, string>;
 }) {
+  if (!isUuid(orgId) || !isUuid(eventId)) return <div className="error">{tr.cmErrNotFound}</div>;
   const base = `/organizer/${orgId}/events/${eventId}`;
-  const state = query.state === 'LISTED' || query.state === 'REMOVED' ? query.state : '';
-  const q = (query.q ?? '').slice(0, 60);
   const href = (p: Partial<ModerationQuery>, hash: string) => {
     const sp = new URLSearchParams({ community: query.view });
-    const m = { q, state, cursor: query.cursor, ...p };
-    for (const k of ['q', 'state', 'cursor', 'person', 'post'] as const) if (m[k]) sp.set(k, m[k]!);
+    const m = { cursor: query.cursor, ...p };
+    for (const k of ['cursor', 'person', 'post'] as const) if (m[k]) sp.set(k, m[k]!);
     return `${base}?${sp.toString()}#${hash}`;
   };
   const hidden = (
@@ -43,8 +42,9 @@ export async function CommunityModeration({ orgId, eventId, query, tr, canRemove
     </>
   );
   const fail = (e: unknown) => {
+    unstable_rethrow(e); // keeps Next's redirect to /login working
     if (e instanceof ApiError) return <div className="error">{e.status === 404 ? tr.cmErrNotFound : e.status === 400 ? tr.cmErrInvalid : tr.cmErrGeneric}</div>;
-    throw e; // keeps Next's redirect to /login working
+    return <div className="error">{tr.cmErrGeneric}</div>; // the API could not be reached
   };
   const tabs = (
     <div className="row" style={{ marginBottom: 12 }}>
@@ -55,14 +55,10 @@ export async function CommunityModeration({ orgId, eventId, query, tr, canRemove
   );
 
   if (query.view === 'people') {
-    const sp = new URLSearchParams();
-    if (q) sp.set('q', q);
-    if (state) sp.set('state', state);
-    if (query.cursor) sp.set('cursor', query.cursor);
     let page: { items: StaffPersonDto[]; nextCursor: string | null } | null = null;
     let problem: React.ReactNode = null;
     try {
-      page = await api(`/organizations/${orgId}/events/${eventId}/community/attendees${sp.size ? `?${sp}` : ''}`);
+      page = await api(`/organizations/${orgId}/events/${eventId}/community/attendees`);
     } catch (e) {
       problem = fail(e);
     }
@@ -86,16 +82,6 @@ export async function CommunityModeration({ orgId, eventId, query, tr, canRemove
       <div id="community-view">
         {tabs}
         <p className="muted">{tr.cmModHint}</p>
-        <form method="get" action={`${base}#community-view`} className="row" style={{ marginBottom: 12 }}>
-          <input type="hidden" name="community" value="people" />
-          <input name="q" defaultValue={q} maxLength={60} aria-label={tr.cmSearchLabel} placeholder={tr.cmSearchLabel} style={{ maxWidth: 260 }} />
-          <select name="state" defaultValue={state} aria-label={tr.cmStateLabel} style={{ maxWidth: 180 }}>
-            <option value="">{tr.cmStateAll}</option>
-            <option value="LISTED">{tr.cmStateListed}</option>
-            <option value="REMOVED">{tr.cmStateRemoved}</option>
-          </select>
-          <button type="submit" className="secondary">{tr.search}</button>
-        </form>
         {problem}
         {query.done === 'restored' && <div className="ok">{tr.cmRestored}</div>}
         {openedGone && <p className="muted">{tr.cmPersonGone}</p>}
@@ -144,33 +130,20 @@ export async function CommunityModeration({ orgId, eventId, query, tr, canRemove
             <p style={{ margin: '8px 0 0' }}><Link href={href({ person: undefined }, 'community-view')}>{tr.cmClose}</Link></p>
           </div>
         )}
-        {page && (page.items.length === 0 ? (
-          <p className="muted">{page.nextCursor ? tr.cmEmptyPage : tr.cmNoPeople}</p>
-        ) : (
-          <div className="table-card">
-            <table>
-              <tbody>
-                {page.items.map((p) => (
-                  <tr key={p.userId} className={p.state === 'REMOVED' ? 'dim' : undefined}>
-                    <td style={{ width: 40 }}><span className="badge" aria-hidden>{initial(p.name)}</span></td>
-                    <td>
-                      <strong>{p.name || tr.cmNoName}</strong>
-                      {p.state === 'LISTED' && (p.company || p.jobTitle) && <div className="muted small">{[p.jobTitle, p.company].filter(Boolean).join(' · ')}</div>}
-                    </td>
-                    <td>
-                      {p.state === 'REMOVED' ? <span className="badge CANCELLED">{tr.cmRemovedTag}</span> : p.source === 'DEFAULT' || p.listedByDefault ? <span className="badge badge-gold">{tr.cmByDefault}</span> : <span className="badge">{tr.cmJoined}</span>}
-                    </td>
-                    <td><Link href={href({ person: p.userId }, 'community-person')}>{p.state === 'REMOVED' ? tr.cmRestore : tr.cmOpen}</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-        <div className="row">
-          {query.cursor && <Link href={href({ cursor: undefined, person: undefined }, 'community-view')}>{tr.cmFirst}</Link>}
-          {page?.nextCursor && <Link href={href({ cursor: page.nextCursor, person: undefined }, 'community-view')}>{tr.cmNext}</Link>}
-        </div>
+        {page && (
+          <PeopleList
+            key={page.items.map((x) => `${x.userId}:${x.state}`).join(',')}
+            orgId={orgId}
+            eventId={eventId}
+            base={base}
+            first={page}
+            labels={{
+              search: tr.search, searchLabel: tr.cmSearchLabel, stateLabel: tr.cmStateLabel, all: tr.cmStateAll, listed: tr.cmStateListed, removed: tr.cmStateRemoved,
+              byDefault: tr.cmByDefault, joined: tr.cmJoined, removedTag: tr.cmRemovedTag, noName: tr.cmNoName, noPeople: tr.cmNoPeople, emptyPage: tr.cmEmptyPage,
+              next: tr.cmNext, first: tr.cmFirst, open: tr.cmOpen, restore: tr.cmRestore,
+            }}
+          />
+        )}
       </div>
     );
   }

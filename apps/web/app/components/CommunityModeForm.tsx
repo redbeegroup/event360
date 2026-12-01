@@ -15,6 +15,9 @@ export interface CommunityModeLabels {
   save: string;
   confirmDefault: string;
   confirmOptIn: string;
+  /** Only when `enabling`. */
+  turnOn?: string;
+  confirmOn?: string;
 }
 
 /**
@@ -26,24 +29,28 @@ export function CommunityModeForm({
   orgId,
   eventId,
   current,
+  enabling,
   labels,
   okText,
 }: {
   action: (state: FormState, fd: FormData) => Promise<FormState>;
   orgId: string;
   eventId: string;
+  /** The stored mode while community is on; opt-in when it is being switched on (a mode left over from before is never offered as the default). */
   current: 'OPT_IN' | 'DEFAULT_LISTED';
+  /** True when this form switches community on: it sends the chosen mode with `enabled`. */
+  enabling?: boolean;
   labels: CommunityModeLabels;
   okText: Record<string, string>;
 }) {
   const [mode, setMode] = useState(current);
-  const toDefault = mode === 'DEFAULT_LISTED' && current !== 'DEFAULT_LISTED';
-  const toOptIn = mode === 'OPT_IN' && current === 'DEFAULT_LISTED';
+  const toDefault = mode === 'DEFAULT_LISTED' && (enabling || current !== 'DEFAULT_LISTED');
+  const toOptIn = !enabling && mode === 'OPT_IN' && current === 'DEFAULT_LISTED';
   return (
-    <ActionForm action={action} submitLabel={labels.save} variant="secondary" confirm={toDefault ? labels.confirmDefault : toOptIn ? labels.confirmOptIn : undefined} okText={okText}>
+    <ActionForm action={action} submitLabel={enabling ? (labels.turnOn ?? labels.save) : labels.save} variant="secondary" confirm={toDefault ? labels.confirmDefault : toOptIn ? labels.confirmOptIn : enabling ? labels.confirmOn : undefined} okText={okText}>
       <input type="hidden" name="orgId" value={orgId} />
       <input type="hidden" name="eventId" value={eventId} />
-      <input type="hidden" name="currentMode" value={current} />
+      {enabling && <input type="hidden" name="enabled" value="true" />}
       <label className="check" style={{ alignItems: 'flex-start' }}>
         <input type="radio" name="attendeeListMode" value="OPT_IN" checked={mode === 'OPT_IN'} onChange={() => setMode('OPT_IN')} />
         <span><strong>{labels.optIn}</strong><br /><span className="muted small">{labels.optInHint}</span></span>
