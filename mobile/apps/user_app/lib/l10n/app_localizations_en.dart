@@ -1170,4 +1170,12 @@ class L10nEn extends L10n {
 
   @override
   String get profileDeleted => 'Your profile was deleted.';
+
+  @override
+  String get profileNameChars =>
+      'This name has characters that cannot be used.';
+
+  @override
+  String get profileSaveRejected =>
+      'Some details were not accepted. Check them and try again.';
 }

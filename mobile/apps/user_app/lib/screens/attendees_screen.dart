@@ -41,6 +41,9 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
   String _q = '';
   bool _leaving = false;
 
+  /// I hid myself (or joined) here: my own row goes (or stays) at once, before the list is fetched again.
+  bool? _iAmListed;
+
   @override
   void dispose() {
     _debounce?.cancel();
@@ -93,7 +96,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           ],
         ]));
 
-    final items = people.value?.items ?? const <CommunityPerson>[];
+    final items = [for (final p in people.value?.items ?? const <CommunityPerson>[]) if (!(p.userId == me && _iAmListed == false)) p];
     final next = people.value?.next;
     final List<Widget> rest;
     if (people.value == null) {
@@ -104,7 +107,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
       } else {
         rest = [stateBlock(const CircularProgressIndicator())];
       }
-    } else if (items.isEmpty) {
+    } else if (items.isEmpty && next == null) {
       rest = [message(_q.isEmpty ? t.attendeesEmpty : t.attendeesNoMatch(_q))];
     } else {
       rest = [
@@ -129,6 +132,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
       appBar: AppBar(title: Text(t.communityAttendees)),
       body: RefreshIndicator(
         onRefresh: () async {
+          ref.read(privatePhotoProvider.notifier).retryFailed();
           ref.invalidate(communityStateProvider(id));
           ref.invalidate(peopleProvider((eventId: id, q: _q)));
           await ref.read(peopleProvider((eventId: id, q: _q)).future).catchError((_) => const PeopleState());
@@ -138,7 +142,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (state.value case final s?) ...[MyListingCard(eventId: id, state: s), const SizedBox(height: 12)],
+            if (state.value case final s?) ...[MyListingCard(eventId: id, state: s, onApplied: (a) => setState(() => _iAmListed = a.listingState == 'LISTED')), const SizedBox(height: 12)],
             TextField(
               key: const Key('attendeesSearch'),
               controller: _ctl,

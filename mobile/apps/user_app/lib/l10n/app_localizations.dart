@@ -2130,6 +2130,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Your profile was deleted.'**
   String get profileDeleted;
+
+  /// No description provided for @profileNameChars.
+  ///
+  /// In en, this message translates to:
+  /// **'This name has characters that cannot be used.'**
+  String get profileNameChars;
+
+  /// No description provided for @profileSaveRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Some details were not accepted. Check them and try again.'**
+  String get profileSaveRejected;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

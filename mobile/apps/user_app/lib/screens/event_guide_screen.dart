@@ -668,13 +668,14 @@ Widget? _venueSection(BuildContext context, GuideContext g) {
   });
 }
 
-/// Conference guide: emergency and team buttons, then the cards. Holders see every card; offline they come from the saved copy.
+/// Community on: my place on the attendee list and the entries to the lists. Live only; offline it says "Connect to see this".
 Widget? _communitySection(BuildContext context, GuideContext g) {
   if (g.event?.community != true || g.phase == GuidePhase.cancelled) return null;
   final w = CommunitySection(eventId: g.event!.id, community: g.community, failed: g.communityFailed || g.offline, lang: g.lang);
   return w.visible ? w : null;
 }
 
+/// Conference guide: emergency and team buttons, then the cards. Holders see every card; offline they come from the saved copy.
 Widget? _conferenceInfoSection(BuildContext context, GuideContext g) {
   if (g.infoCards.isEmpty || g.phase == GuidePhase.cancelled) return null;
   return _titled(context, key: const Key('guideConferenceInfo'), title: L10n.of(context).infoTitle, children: [InfoSection(cards: g.infoCards, lang: g.lang)]);

@@ -565,5 +565,7 @@
   "personContact": "Contact",
   "personGone": "This person is no longer on the list.",
   "listedNotice": "This event lists attendees by name to other attendees. You can hide yourself at any time.",
-  "profileDeleted": "Your profile was deleted."
+  "profileDeleted": "Your profile was deleted.",
+  "profileNameChars": "This name has characters that cannot be used.",
+  "profileSaveRejected": "Some details were not accepted. Check them and try again."
 }

@@ -963,6 +963,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
       ref.invalidate(eventProvider(widget.event.id));
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
+        ref.invalidate(communityStateProvider); // the confirmation line depends on whether the ticket listed the person
         setState(() => _done = true);
       } else {
         ref.invalidate(pendingOrdersProvider);
@@ -1141,7 +1142,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
                 Icon(Icons.check_circle, size: 56, color: scheme.primary),
                 const SizedBox(height: 12),
                 Text(t.registered, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
-                if (_told) Padding(padding: const EdgeInsets.only(top: 16), child: ListedNotice(e)),
+                Padding(padding: const EdgeInsets.only(top: 16), child: ListedConfirmation(e.id, event: e)), // only when this order really listed the person
                 const SizedBox(height: 20),
                 FilledButton(
                   style: E360Buttons.navy,

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../app/community_providers.dart';
+import '../app/community_text.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/private_photo.dart';
@@ -19,7 +20,7 @@ class PickedPhoto {
 
 /// Opens the gallery. Null when the person cancels. Tests override it.
 final profilePhotoPickerProvider = Provider<Future<PickedPhoto?> Function()>((ref) => () async {
-      final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, maxHeight: 1600, imageQuality: 88);
+      final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1024, maxHeight: 1024, imageQuality: 85);
       return f == null ? null : PickedPhoto(await f.readAsBytes());
     });
 
@@ -190,17 +191,17 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
         'showHeadline': _showHeadline,
         'showPhoto': _showPhoto && _photoUrl != null,
       });
+      refreshCommunity(ref);
       ref.invalidate(myProfileProvider);
-      ref.invalidate(peopleProvider);
-      ref.invalidate(personProvider);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t.profileSaved)));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
         if (e.status == 400) {
-          // The server is the authority on what counts as a name; its words are in English, so ours go first.
-          _nameError = isPhoneLike(_name.text) || e.message.toLowerCase().contains('name') ? t.profileNamePhone : null;
-          _saveError = _nameError == null ? e.message : null;
+          // The server is the authority; its words are English, so known refusals are shown in ours and the rest as a general message.
+          final r = saveRefusal(t, e);
+          _nameError = r.nameFieldError;
+          _saveError = r.nameFieldError == null ? r.general : null;
         } else {
           _saveError = t.profileSaveFailed;
         }
@@ -234,15 +235,13 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
       _saving = true;
       _saveError = null;
     });
+    final keptName = ref.read(myProfileProvider).value?.displayName; // the saved name, not what was typed since
     try {
       await ref.read(apiProvider).deleteProfile();
+      refreshCommunity(ref); // the guide, lists and listings stop saying "listed"
       ref.invalidate(myProfileProvider);
-      ref.invalidate(communityStateProvider);
-      ref.invalidate(peopleProvider);
-      ref.invalidate(personProvider);
-      ref.invalidate(myListingsProvider);
       if (mounted) {
-        setState(() => _fill(MyProfile(displayName: _name.text.trim()))); // an empty form; the name stays on the account
+        setState(() => _fill(MyProfile(displayName: keptName))); // an empty form; the name stays on the account
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t.profileDeleted)));
       }
     } on ApiException {
@@ -252,11 +251,21 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     }
   }
 
+  /// Events being hidden from right now (the button is busy, and a second tap does nothing) and those already hidden (gone from the list at once).
+  final _hiding = <String>{};
+  final _hidden = <String>{};
+
   Future<void> _hide(String eventId) async {
+    if (!_hiding.add(eventId)) return;
+    setState(() {});
     try {
       await setListedAndRefresh(ref, eventId, false);
+      if (mounted) setState(() => _hidden.add(eventId));
     } on ApiException {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L10n.of(context).communityTryAgain)));
+    } finally {
+      _hiding.remove(eventId);
+      if (mounted) setState(() {});
     }
   }
 
@@ -338,7 +347,9 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
       );
     }
 
-    final listings = ref.watch(myListingsProvider).value ?? const <MyListing>[];
+    final listingsAsync = ref.watch(myListingsProvider);
+    final listings = [for (final l in listingsAsync.value ?? const <MyListing>[]) if (!_hidden.contains(l.eventId)) l];
+    final listingsFailed = listingsAsync.hasError && listingsAsync.value == null;
 
     return scaffold(ListView(
       key: const Key('myProfileList'),
@@ -401,6 +412,13 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
           onPressed: _saving ? null : _save,
           child: _saving ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: E360Colors.goldInk)) : Text(t.profileSave),
         ),
+        if (listingsFailed) ...[
+          const SizedBox(height: 24),
+          Text(t.profileListedHeading, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(t.communityConnect, key: const Key('profileListingsFailed')),
+          Align(alignment: AlignmentDirectional.centerStart, child: TextButton(key: const Key('profileListingsRetry'), onPressed: () => ref.invalidate(myListingsProvider), child: Text(t.retry))),
+        ],
         if (listings.isNotEmpty) ...[
           const SizedBox(height: 24),
           Text(t.profileListedHeading, style: theme.textTheme.titleMedium),
@@ -418,7 +436,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
                     const SizedBox(height: 2),
                     Text(l.byDefault ? t.communityListedByName : t.communityListed, key: Key('profileListed-${l.eventId}'), style: theme.textTheme.bodyMedium),
                     const SizedBox(height: 8),
-                    OutlinedButton(key: Key('profileHide-${l.eventId}'), style: E360Buttons.outline, onPressed: () => _hide(l.eventId), child: Text(t.communityHideMe)),
+                    OutlinedButton(key: Key('profileHide-${l.eventId}'), style: E360Buttons.outline, onPressed: _hiding.contains(l.eventId) ? null : () => _hide(l.eventId), child: Text(t.communityHideMe)),
                   ]),
                 ),
               ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:user_app/app/community_providers.dart';
 import 'package:user_app/app/providers.dart';
 import 'package:user_app/main.dart';
+import 'package:user_app/widgets/private_photo.dart';
 import 'package:user_app/screens/checkout_screen.dart';
 import 'package:user_app/screens/event_guide_screen.dart';
 import 'package:user_app/screens/my_profile_screen.dart';
@@ -62,6 +64,9 @@ class CommunityApi extends GuideApi {
   List<Map<String, dynamic>> companies = [];
   int pageSize = 50;
 
+  /// The first this many pages come back empty although there is more (the server caps what it looks at per page).
+  int emptyPagesFirst = 0;
+
   bool communityNetwork = false;
   int? communityStatus;
   bool peopleNetwork = false;
@@ -70,6 +75,10 @@ class CommunityApi extends GuideApi {
   ApiException? saveError;
   ApiException? uploadError;
 
+  /// When set, the call waits for it (a slow server).
+  Completer<void>? listGate, communityGate, peopleGate;
+  int photoSize = 0; // when > 0 every photo has this many bytes
+  int photoFailures = 0; // the next photo requests fail this many times
   int communityCalls = 0, peopleCalls = 0, personCalls = 0, photoCalls = 0, deletes = 0;
   final listed = <bool>[];
   final saved = <Map<String, dynamic>>[];
@@ -95,6 +104,7 @@ class CommunityApi extends GuideApi {
   @override
   Future<CommunityState> community(String eventId) async {
     communityCalls++;
+    if (communityGate != null) await communityGate!.future;
     if (offline || communityNetwork) throw _off;
     if (communityStatus != null) throw ApiException(communityStatus, 'refused');
     return CommunityState.fromJson(stateJson());
@@ -103,6 +113,7 @@ class CommunityApi extends GuideApi {
   @override
   Future<CommunityState> setListed(String eventId, bool listedNow) async {
     listed.add(listedNow);
+    if (listGate != null) await listGate!.future;
     if (listError != null) throw listError!;
     if (listedNow) {
       if (((profile['displayName'] as String?) ?? '').trim().isEmpty) throw ApiException(400, 'Add your name in My profile first', reasonCode: 'NAME_REQUIRED');
@@ -119,12 +130,18 @@ class CommunityApi extends GuideApi {
   Future<CommunityPage<CommunityPerson>> communityPeople(String eventId, {String? q, String? cursor}) async {
     peopleCalls++;
     queries.add(q);
+    if (peopleGate != null) await peopleGate!.future;
     if (offline || peopleNetwork) throw _off;
     final query = (q ?? '').toLowerCase();
     final all = [
       for (final p in people)
         if (query.isEmpty || (p['name'] as String).toLowerCase().contains(query) || ((p['company'] as String?) ?? '').toLowerCase().contains(query)) p,
     ];
+    if (emptyPagesFirst > 0) {
+      final n = cursor == null ? 0 : int.parse(cursor.substring(1));
+      if (n < emptyPagesFirst) return CommunityPage(items: const [], nextCursor: 'e${n + 1}');
+      cursor = null;
+    }
     final start = cursor == null ? 0 : int.parse(cursor);
     final end = start + pageSize;
     return CommunityPage(items: all.skip(start).take(pageSize).map(CommunityPerson.fromJson).toList(), nextCursor: end < all.length ? '$end' : null);
@@ -144,7 +161,11 @@ class CommunityApi extends GuideApi {
   Future<Uint8List> privatePhoto(String path) async {
     photoCalls++;
     photoPaths.add(path);
-    return pngBytes;
+    if (photoFailures > 0) {
+      photoFailures--;
+      throw _off;
+    }
+    return photoSize > 0 ? (Uint8List(photoSize)..setAll(0, pngBytes)) : pngBytes;
   }
 
   @override
@@ -238,6 +259,24 @@ class NoticeApi extends FakeApi {
   final Map<String, dynamic> extra;
   final flags = <bool>[];
 
+  /// My listing as the server reports it after the order (the confirmation line depends on it).
+  String listing = 'LISTED';
+  String? source = 'DEFAULT';
+  int communityCalls = 0;
+
+  @override
+  Future<CommunityState> community(String eventId) async {
+    communityCalls++;
+    return CommunityState.fromJson({
+      'listing': {'state': listing, 'source': listing == 'NONE' ? null : source},
+      'canJoin': listing == 'NONE' || listing == 'HIDDEN',
+      'attendeeListMode': extra['attendeeListMode'] ?? 'OPT_IN',
+      'readable': true,
+      'postingOpen': true,
+      'counts': {'people': 1, 'needs': 0, 'offers': 0},
+    });
+  }
+
   @override
   Future<EventSummary> event(String idOrSlug) async {
     final j = idOrSlug == 'seated' ? FakeApi.seatedEventJson() : FakeApi.eventJson(idOrSlug, free: idOrSlug != 'e2');
@@ -257,7 +296,7 @@ const optInExtra = {'community': true, 'attendeeListMode': 'OPT_IN', 'needsLeads
 const offExtra = {'community': false};
 const noticeText = 'This event lists attendees by name to other attendees. You can hide yourself at any time.';
 
-Future<NoticeApi> pumpNotice(WidgetTester tester, Map<String, dynamic> extra, {String lang = 'en', bool signedIn = true, String route = '/event/e1'}) async {
+Future<NoticeApi> pumpNotice(WidgetTester tester, Map<String, dynamic> extra, {String lang = 'en', bool signedIn = true, String? route = '/event/e1', void Function(NoticeApi)? setup}) async {
   phoneScreen(tester);
   SharedPreferences.setMockInitialValues({'lang': lang});
   final sp = await SharedPreferences.getInstance();
@@ -265,6 +304,7 @@ Future<NoticeApi> pumpNotice(WidgetTester tester, Map<String, dynamic> extra, {S
   if (signedIn) await store.save('a', 'r');
   final api = NoticeApi(store, extra: extra);
   api.methods = [PaymentMethod(code: 'MOCK', label: 'Mock pay (test)')];
+  setup?.call(api);
   openedUrls.clear();
   await tester.pumpWidget(ProviderScope(
     overrides: [
@@ -275,8 +315,10 @@ Future<NoticeApi> pumpNotice(WidgetTester tester, Map<String, dynamic> extra, {S
     child: const UserApp(),
   ));
   await tester.pumpAndSettle();
-  GoRouter.of(tester.element(find.byType(Scaffold).first)).push(route);
-  await tester.pumpAndSettle();
+  if (route != null) {
+    GoRouter.of(tester.element(find.byType(Scaffold).first)).push(route);
+    await tester.pumpAndSettle();
+  }
   return api;
 }
 
@@ -675,6 +717,25 @@ void main() {
       await h.finish();
     });
 
+    testWidgets('an empty page with a cursor is followed by the next page, not taken for the end', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.emptyPagesFirst = 2), route: '/event/c1/guide/attendees');
+      expect(find.text('Aye Chan'), findsOneWidget);
+      expect(find.text('No one is on the list yet.'), findsNothing);
+      expect(api.peopleCalls, 3);
+      await h.finish();
+    });
+
+    testWidgets('after a handful of empty pages it stops and offers Show more instead of "no one"', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.emptyPagesFirst = 6), route: '/event/c1/guide/attendees');
+      expect(find.text('No one is on the list yet.'), findsNothing);
+      expect(api.peopleCalls, 4);
+      await see(tester, key('attendeesMore'));
+      await tester.tap(key('attendeesMore'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aye Chan'), findsOneWidget);
+      await h.finish();
+    });
+
     testWidgets('a long list shows more on request', (tester) async {
       final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
         a.pageSize = 2;
@@ -1066,9 +1127,25 @@ void main() {
       await tester.tap(key('sheetSubmit'));
       await tester.pumpAndSettle();
       expect(api.flags, [true]);
-      expect(find.text(noticeText), findsNWidgets(2), reason: 'and in the confirmation (the page behind and the sheet)');
-      expect(key('listedNotice'), findsNWidgets(2));
+      expect(find.text(noticeText), findsNWidgets(2), reason: 'the page behind and the confirmation, which says it because the order listed me');
+      expect(key('listedNotice'), findsOneWidget);
+      expect(key('listedConfirmed'), findsOneWidget);
     });
+
+    for (final (label, listing, source) in [('nobody listed me (no name)', 'NONE', null), ('I was hidden already', 'HIDDEN', 'JOINED'), ('I joined myself earlier', 'LISTED', 'JOINED')]) {
+      testWidgets('the confirmation does not say I am listed when $label', (tester) async {
+        final api = await pumpNotice(tester, listedExtra);
+        api.listing = listing;
+        api.source = source;
+        await tester.tap(find.byKey(const Key('getTickets')).first);
+        await tester.pumpAndSettle();
+        await tester.tap(key('sheetSubmit'));
+        await tester.pumpAndSettle();
+        expect(api.flags, [true], reason: 'the notice was on screen before buying');
+        expect(key('listedConfirmed'), findsNothing);
+        expect(find.text('You\'re registered! 🎉'), findsOneWidget);
+      });
+    }
 
     testWidgets('an opt-in event has no notice and sends false', (tester) async {
       final api = await pumpNotice(tester, optInExtra);
@@ -1111,7 +1188,22 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(key('paid'), findsOneWidget);
+      expect(key('listedConfirmed'), findsOneWidget);
       expect(find.text(noticeText), findsOneWidget);
+    });
+
+    testWidgets('a paid confirmation of an order that listed nobody says nothing', (tester) async {
+      final api = await pumpNotice(tester, listedExtra, route: '/event/e2');
+      api.listing = 'HIDDEN';
+      await tester.tap(find.byKey(const Key('getTickets')).first);
+      await tester.pumpAndSettle();
+      await tester.tap(key('sheetSubmit'));
+      await tester.pumpAndSettle();
+      api.orders['ord-1'] = {...api.orders['ord-1']!, 'status': 'PAID'};
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(key('paid'), findsOneWidget);
+      expect(find.text(noticeText), findsNothing);
     });
 
     testWidgets('checkout of an event that does not list by default has no notice', (tester) async {
@@ -1194,11 +1286,15 @@ void main() {
       final (h, api) = await pumpCommunity(tester, setup: communitySetup(), route: '/event/c1/guide/attendees');
       final c = h.container;
       expect(c.read(privatePhotoProvider), isNotEmpty);
+      final before = api.communityCalls;
       api.meId = 'u2';
+      api.people = []; // the new person's list
       await c.read(sessionProvider.notifier).signedIn(userId: 'u2');
-      await tester.pump();
-      await tester.pump();
-      expect(c.read(privatePhotoProvider).keys.where((k) => k.contains('u-aye')), isEmpty);
+      await tester.pumpAndSettle();
+      expect(c.read(privatePhotoProvider), isEmpty);
+      expect(find.text('Aye Chan'), findsNothing);
+      expect(api.communityCalls, greaterThan(before), reason: 'the guide and the list state were asked again for the new person');
+      expect(find.text('No one is on the list yet.'), findsOneWidget);
       await h.finish();
     });
 
@@ -1216,6 +1312,272 @@ void main() {
       cache.clear(); // the user left while it was on its way
       await pending;
       expect(c.read(privatePhotoProvider), isEmpty);
+    });
+  });
+
+  // ───── Review fixes ─────
+
+  group('review fixes', () {
+    testWidgets('a waitlist offer shows the notice and sends the flag only on a listed-by-default event', (tester) async {
+      for (final (extra, expected) in [(listedExtra, true), (optInExtra, false), (offExtra, false)]) {
+        final api = await pumpNotice(tester, extra, route: null, setup: (a) {
+          a.waitlist = [FakeApi.waitlistRow('w1', status: 'OFFERED', event: 'e2', type: 'tt-e2', offeredQty: 2, left: const Duration(minutes: 23, milliseconds: 900))];
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.byKey(const Key('offerBanner')));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('listedNotice')), expected ? findsOneWidget : findsNothing, reason: '$extra');
+        await tester.tap(find.byKey(const Key('offerSubmit')));
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+        expect(api.flags, [expected], reason: '$extra');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('hiding applies the answer at once, is busy meanwhile and ignores a second tap', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.listing = 'LISTED';
+        a.source = 'JOINED';
+      }), route: '/event/c1/guide');
+      await reveal(tester, key('communityHide'));
+      api.listGate = Completer<void>();
+      await tester.tap(key('communityHide'));
+      await tester.pump();
+      await tester.tap(key('communityHide'), warnIfMissed: false);
+      await tester.pump();
+      expect(api.listed, [false], reason: 'one request');
+      api.communityGate = Completer<void>(); // the refresh that follows is slow
+      api.listGate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(key('communityHide'), findsNothing, reason: 'the card already says hidden');
+      expect(key('communityJoin'), findsOneWidget);
+      api.communityGate!.complete();
+      await tester.pumpAndSettle();
+      expect(key('communityJoin'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('on the list my own row goes at once when I hide', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.listing = 'LISTED';
+        a.source = 'JOINED';
+        a.people = [person('u1', 'Me Me'), aye];
+      }), route: '/event/c1/guide/attendees');
+      expect(find.text('Me Me · You'), findsOneWidget);
+      api.peopleGate = Completer<void>();
+      await tester.tap(key('communityHide'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Me Me · You'), findsNothing);
+      expect(find.text('Aye Chan'), findsOneWidget);
+      api.peopleGate!.complete();
+      await tester.pumpAndSettle();
+      await h.finish();
+    });
+
+    testWidgets('on My profile a hidden event leaves the list at once, with a slow refresh', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.listing = 'LISTED';
+        a.source = 'JOINED';
+      }), route: '/profile/me');
+      await see(tester, key('profileHide-c1'));
+      api.communityGate = Completer<void>();
+      await tester.tap(key('profileHide-c1'));
+      await tester.pump();
+      await tester.pump();
+      expect(key('profileHide-c1'), findsNothing);
+      api.communityGate!.complete();
+      await tester.pumpAndSettle();
+      await h.finish();
+    });
+
+    testWidgets('deleting the profile refreshes the guide behind it', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.listing = 'LISTED';
+        a.source = 'JOINED';
+      }), route: '/event/c1/guide');
+      await reveal(tester, key('communityHide'));
+      await h.go('/profile/me');
+      await see(tester, key('profileDelete'));
+      await tester.tap(key('profileDelete'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('profileDeleteYes'));
+      await tester.pumpAndSettle();
+      expect(api.deletes, 1);
+      h.router.pop();
+      await tester.pumpAndSettle();
+      await reveal(tester, key('guideCommunity'));
+      expect(key('communityHide'), findsNothing, reason: '"You are listed" must not stay');
+      expect(key('communityJoin'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('deleting does not bring back a name that was typed but not saved', (tester) async {
+      final (h, _) = await pumpCommunity(tester, setup: communitySetup(), route: '/profile/me');
+      await tester.enterText(key('profileNameField'), 'Typed Name');
+      await see(tester, key('profileDelete'));
+      await tester.tap(key('profileDelete'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('profileDeleteYes'));
+      await tester.pumpAndSettle();
+      await see(tester, key('profileNameField'));
+      expect(tester.widget<TextField>(key('profileNameField')).controller!.text, 'Me Me');
+      await h.finish();
+    });
+
+    testWidgets('offline My profile says it could not load the listings, with a retry', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.communityNetwork = true), route: '/profile/me');
+      await see(tester, key('profileListingsFailed'));
+      expect(key('profileHide-c1'), findsNothing);
+      api.communityNetwork = false;
+      api.listing = 'LISTED';
+      api.source = 'JOINED';
+      await tester.tap(key('profileListingsRetry'));
+      await tester.pumpAndSettle();
+      await see(tester, key('profileHide-c1'));
+      await h.finish();
+    });
+
+    testWidgets('the listings look at events that are still to come first', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.listing = 'LISTED';
+        a.source = 'JOINED';
+        // ten past events (ended two days ago) and the upcoming c1
+        a.tickets = [
+          ticketJson('tk-c1', 'c1'),
+          for (var i = 0; i < 10; i++) ticketJson('tk-p$i', 'p$i', starts: const Duration(days: -2, hours: -4), length: const Duration(hours: 3)),
+        ];
+        for (var i = 0; i < 10; i++) {
+          a.eventData['p$i'] = communityEvent('p$i');
+        }
+      }), route: '/profile/me');
+      await see(tester, key('profileHide-c1'));
+      expect(api.communityCalls, lessThanOrEqualTo(8 + 2), reason: 'at most eight events asked');
+      await h.finish();
+    });
+
+    testWidgets('a person page photo is decoded at its drawn size', (tester) async {
+      final (h, _) = await pumpCommunity(tester, setup: communitySetup(), route: '/event/c1/guide/attendee/u-aye');
+      final img = tester.widget<Image>(key('privatePhotoImage'));
+      expect(img.image, isA<ResizeImage>());
+      expect((img.image as ResizeImage).width, 96 * 3);
+      await h.finish();
+    });
+
+    testWidgets('my photo is shown at the size drawn too', (tester) async {
+      final (h, _) = await pumpCommunity(tester, picker: () async => PickedPhoto(pngBytes), setup: communitySetup(), route: '/profile/me');
+      await see(tester, key('profilePhotoChoose'));
+      await tester.tap(key('profilePhotoChoose'));
+      await tester.pumpAndSettle();
+      expect((tester.widget<Image>(key('privatePhotoImage')).image as ResizeImage).width, 72 * 3);
+      await h.finish();
+    });
+
+    testWidgets('a server refusal of a save is shown in our words: too long, characters, and a general fallback', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(), route: '/profile/me');
+      Future<void> save() async {
+        await see(tester, key('profileSave'));
+        await tester.tap(key('profileSave'));
+        await tester.pumpAndSettle();
+      }
+
+      api.saveError = ApiException(400, 'Name must be at most 60 characters');
+      await save();
+      await see(tester, key('profileNameField'));
+      expect(find.text('At most 60 characters.'), findsOneWidget);
+      api.saveError = ApiException(400, 'displayName contains characters that are not allowed');
+      await save();
+      await see(tester, key('profileNameField'));
+      expect(find.text('This name has characters that cannot be used.'), findsOneWidget);
+      api.saveError = ApiException(400, 'headline must be shorter than or equal to 160 characters');
+      await save();
+      await see(tester, key('profileSaveError'));
+      expect(textOf(tester, 'profileSaveError'), 'Some details were not accepted. Check them and try again.');
+      expect(find.textContaining('headline must'), findsNothing, reason: 'the server English is never shown');
+      await h.finish();
+    });
+
+    testWidgets('the join sheet tells too long from phone-like by what the server said', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.profile = {...a.profile, 'displayName': ''};
+        a.saveError = ApiException(400, 'Name must be at most 60 characters');
+      }), route: '/event/c1/guide');
+      await reveal(tester, key('communityJoin'));
+      await tester.tap(key('communityJoin'));
+      await tester.pumpAndSettle();
+      await tester.enterText(key('joinNameField'), 'Ko Min');
+      await tester.tap(key('joinSubmit'));
+      await tester.pumpAndSettle();
+      expect(find.text('At most 60 characters.'), findsOneWidget);
+      expect(api.listed, isEmpty);
+      await h.finish();
+    });
+
+    test('while the session is still being checked the lists wait for it instead of failing as signed out', () async {
+      final store = MemoryTokenStore();
+      await store.save('a', 'r');
+      SharedPreferences.setMockInitialValues({});
+      final sp = await SharedPreferences.getInstance();
+      final api = CommunityApi(store)..meDelay = const Duration(milliseconds: 200);
+      final c = ProviderContainer(overrides: [prefsProvider.overrideWithValue(sp), apiProvider.overrideWithValue(api)]);
+      addTearDown(c.dispose);
+      c.listen(sessionProvider, (_, _) {});
+      expect(c.read(sessionProvider).isLoading, isTrue);
+      final errors = <Object>[];
+      c.listen(communityStateProvider('c1'), (_, n) {
+        if (n.hasError) errors.add(n.error!);
+      });
+      c.listen(peopleProvider((eventId: 'c1', q: '')), (_, _) {});
+      final state = await c.read(communityStateProvider('c1').future);
+      expect(state.listingState, 'NONE');
+      expect(errors, isEmpty, reason: 'never answered "signed out" while the session was being checked');
+      final people = await c.read(peopleProvider((eventId: 'c1', q: '')).future);
+      expect(people.items, hasLength(3));
+    });
+  });
+
+  group('the photo memory', () {
+    Future<(ProviderContainer, CommunityApi, DateTime Function())> boot() async {
+      final store = MemoryTokenStore();
+      await store.save('a', 'r');
+      SharedPreferences.setMockInitialValues({});
+      final sp = await SharedPreferences.getInstance();
+      final api = CommunityApi(store);
+      var now = base;
+      final c = ProviderContainer(overrides: [prefsProvider.overrideWithValue(sp), apiProvider.overrideWithValue(api), nowProvider.overrideWithValue(() => now)]);
+      addTearDown(c.dispose);
+      await c.read(sessionProvider.future);
+      c.listen(communityUserProvider, (_, _) {});
+      return (c, api, () => now = now.add(const Duration(seconds: 7)));
+    }
+
+    test('is bounded by bytes: the oldest go first', () async {
+      final (c, api, _) = await boot();
+      api.photoSize = 10 * 1024 * 1024;
+      final cache = c.read(privatePhotoProvider.notifier);
+      for (var i = 0; i < 4; i++) {
+        await cache.load('/v1/me/events/c1/attendees/u$i/photo?v=1');
+      }
+      final held = c.read(privatePhotoProvider);
+      expect(held.values.fold<int>(0, (n, b) => n + b.length), lessThanOrEqualTo(PrivatePhotoCache.maxBytes));
+      expect(held.keys.map((k) => k.contains('/u3/')), contains(true), reason: 'the newest stays');
+      expect(held.keys.any((k) => k.contains('/u0/')), isFalse, reason: 'the oldest went');
+    });
+
+    test('a photo that failed is tried again later, not at once', () async {
+      final (c, api, later) = await boot();
+      api.photoFailures = 1;
+      final cache = c.read(privatePhotoProvider.notifier);
+      const path = '/v1/me/events/c1/attendees/u1/photo?v=1';
+      expect(await cache.load(path), isFalse);
+      expect(await cache.load(path), isFalse);
+      expect(api.photoCalls, 1, reason: 'not asked again straight away');
+      later();
+      expect(await cache.load(path), isTrue);
+      expect(api.photoCalls, 2);
     });
   });
 

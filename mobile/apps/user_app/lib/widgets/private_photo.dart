@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +20,8 @@ class PrivatePhoto extends ConsumerStatefulWidget {
 }
 
 class _PrivatePhotoState extends ConsumerState<PrivatePhoto> {
+  Timer? _retry;
+
   @override
   void initState() {
     super.initState();
@@ -30,11 +34,24 @@ class _PrivatePhotoState extends ConsumerState<PrivatePhoto> {
     if (old.path != widget.path) _ask();
   }
 
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  /// Asks for the photo; one failure is tried once more after a short while.
   void _ask() {
+    _retry?.cancel();
     final p = widget.path;
     if (p == null) return;
-    Future.microtask(() {
-      if (mounted) ref.read(privatePhotoProvider.notifier).load(p);
+    Future.microtask(() async {
+      if (!mounted) return;
+      final ok = await ref.read(privatePhotoProvider.notifier).load(p);
+      if (ok || !mounted || widget.path != p) return;
+      _retry = Timer(PrivatePhotoCache.retryAfter + const Duration(milliseconds: 100), () {
+        if (mounted && widget.path == p) ref.read(privatePhotoProvider.notifier).load(p);
+      });
     });
   }
 
@@ -43,8 +60,16 @@ class _PrivatePhotoState extends ConsumerState<PrivatePhoto> {
     final p = widget.path;
     final bytes = ref.watch(privatePhotoProvider.select((m) => p == null ? null : m[p]));
     final theme = Theme.of(context);
+    // An evicted photo comes back when its row is on screen again.
+    if (p != null && bytes == null && _retry == null && !ref.read(privatePhotoProvider.notifier).failed(p)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(privatePhotoProvider.notifier).load(p);
+      });
+    }
     final initial = widget.name.trim().isEmpty ? '' : String.fromCharCode(widget.name.trim().runes.first);
     final fallback = Center(child: Text(initial, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onPrimaryContainer)));
+    // Decoded at the size it is drawn (by width, so a non-square photo is not squeezed), whatever the picture's own size.
+    final px = (widget.size * MediaQuery.devicePixelRatioOf(context)).ceil();
     return ExcludeSemantics(
       child: Container(
         key: const Key('privatePhoto'),
@@ -54,7 +79,7 @@ class _PrivatePhotoState extends ConsumerState<PrivatePhoto> {
         clipBehavior: Clip.antiAlias,
         child: bytes == null
             ? fallback
-            : Image.memory(bytes, key: const Key('privatePhotoImage'), fit: BoxFit.cover, width: widget.size, height: widget.size, gaplessPlayback: true, errorBuilder: (_, _, _) => fallback),
+            : Image.memory(bytes, key: const Key('privatePhotoImage'), fit: BoxFit.cover, width: widget.size, height: widget.size, cacheWidth: px, gaplessPlayback: true, errorBuilder: (_, _, _) => fallback),
       ),
     );
   }

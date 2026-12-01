@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app/community_providers.dart';
 import '../app/guide_providers.dart';
 
 /// Sits in the app shell: starts the background saver (so it runs whichever tab the buyer lands on) and refreshes "Happening today" when
@@ -34,6 +35,7 @@ class _GuideBackgroundState extends ConsumerState<GuideBackground> with WidgetsB
   @override
   Widget build(BuildContext context) {
     ref.watch(eventSaverProvider);
+    ref.watch(communityGuardProvider);
     return widget.child;
   }
 }

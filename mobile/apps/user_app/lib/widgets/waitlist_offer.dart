@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../app/waitlist_text.dart';
 import '../l10n/app_localizations.dart';
 import 'discount_lines.dart';
+import 'listed_notice.dart';
 
 /// How often `/me/waitlist` is refreshed while the buyer is in a line or holds an offer.
 const Duration kWaitlistPoll = Duration(seconds: 30);
@@ -212,12 +214,15 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
 
   Future<void> _submit() async {
     final e = widget.entry;
+    // The notice is above the button exactly when the event (freshly loaded) lists attendees by default; only then is it said to have been shown.
+    final ev = ref.read(eventProvider(e.eventId));
+    final told = !ev.isLoading && listedByDefault(ev.value);
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final o = await ref.read(apiProvider).createOrder(e.eventId, {e.ticketTypeId: _qty}, idempotencyKey: '$_idempotencyKey-$_qty', waitlistEntryId: e.id);
+      final o = await ref.read(apiProvider).createOrder(e.eventId, {e.ticketTypeId: _qty}, idempotencyKey: '$_idempotencyKey-$_qty', waitlistEntryId: e.id, listNoticeShown: told);
       ref.invalidate(eventProvider(e.eventId));
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
@@ -280,6 +285,7 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
           ),
         ],
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, key: const Key('offerError'), style: TextStyle(color: theme.colorScheme.error))),
+        if (listedByDefault(event)) Padding(padding: const EdgeInsets.only(top: 12), child: ListedNotice(event)),
         const SizedBox(height: 16),
         FilledButton(
           key: const Key('offerSubmit'),

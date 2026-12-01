@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/community_providers.dart';
+import '../app/community_text.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
@@ -98,9 +99,12 @@ class CommunityEntry extends StatelessWidget {
 /// My state on an event's attendee list: "Join the list", or "You are listed · Hide me" ("You are listed by name · Hide me" when the event
 /// listed me by default), or nothing but a note when the organizer removed me. Joining and hiding refresh everything that shows them.
 class MyListingCard extends ConsumerStatefulWidget {
-  const MyListingCard({super.key, required this.eventId, required this.state});
+  const MyListingCard({super.key, required this.eventId, required this.state, this.onApplied});
   final String eventId;
   final CommunityState state;
+
+  /// Called with the state the server answered with, as soon as a join or hide went through (before the lists are fetched again).
+  final ValueChanged<CommunityState>? onApplied;
 
   @override
   ConsumerState<MyListingCard> createState() => _MyListingCardState();
@@ -110,6 +114,25 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
   bool _busy = false;
   String? _error;
 
+  /// What the server answered to my last join or hide: shown at once, until a newer state comes in from the refresh.
+  CommunityState? _applied;
+
+  @override
+  void didUpdateWidget(MyListingCard old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.state, widget.state)) _applied = null;
+  }
+
+  void _apply(CommunityState s) {
+    setState(() => _applied = s);
+    widget.onApplied?.call(s);
+  }
+
+  Future<void> _join() async {
+    final s = await showJoinSheet(context, widget.eventId);
+    if (s != null && mounted) _apply(s);
+  }
+
   Future<void> _hide() async {
     if (_busy) return;
     final t = L10n.of(context);
@@ -118,7 +141,8 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
       _error = null;
     });
     try {
-      await setListedAndRefresh(ref, widget.eventId, false);
+      final s = await setListedAndRefresh(ref, widget.eventId, false);
+      if (mounted) _apply(s);
     } on ApiException {
       if (mounted) setState(() => _error = t.communityTryAgain);
     } finally {
@@ -130,7 +154,7 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final theme = Theme.of(context);
-    final s = widget.state;
+    final s = _applied ?? widget.state;
     Widget card(List<Widget> children) => Material(
           color: theme.colorScheme.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: theme.colorScheme.outlineVariant)),
@@ -166,7 +190,7 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
       OutlinedButton(
         key: const Key('communityJoin'),
         style: E360Buttons.outline,
-        onPressed: () => showJoinSheet(context, widget.eventId),
+        onPressed: _join,
         child: Text(t.communityJoin),
       ),
     ]);
@@ -174,8 +198,8 @@ class _MyListingCardState extends ConsumerState<MyListingCard> {
 }
 
 /// The sheet that shows exactly what other attendees will see, then joins the list. With no name on the account it asks for one first
-/// (saved to the profile). Returns true when the person joined.
-Future<bool?> showJoinSheet(BuildContext context, String eventId) => showModalBottomSheet<bool>(
+/// (saved to the profile). Returns the state the server answered with when the person joined.
+Future<CommunityState?> showJoinSheet(BuildContext context, String eventId) => showModalBottomSheet<CommunityState>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -227,15 +251,16 @@ class _JoinSheetState extends ConsumerState<JoinSheet> {
           await ref.read(apiProvider).saveProfile({'displayName': name});
         } on ApiException catch (e) {
           if (e.status == 400) {
-            if (mounted) setState(() => _nameError = t.profileNamePhone); // the server is the authority on what counts as a name
+            // The server is the authority on what counts as a name; its refusal is shown in our words.
+            if (mounted) setState(() => _nameError = saveRefusal(t, e).general);
             return;
           }
           rethrow;
         }
         ref.invalidate(myProfileProvider);
       }
-      await setListedAndRefresh(ref, widget.eventId, true);
-      if (mounted) navigator.pop(true);
+      final s = await setListedAndRefresh(ref, widget.eventId, true);
+      if (mounted) navigator.pop(s);
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -314,7 +339,7 @@ class _JoinSheetState extends ConsumerState<JoinSheet> {
             child: TextButton(
               key: const Key('joinEditProfile'),
               onPressed: () {
-                Navigator.of(context).pop(false);
+                Navigator.of(context).pop();
                 context.push('/profile/me');
               },
               child: Text(t.joinEditProfile),

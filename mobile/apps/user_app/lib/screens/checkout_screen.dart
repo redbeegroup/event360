@@ -81,6 +81,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
           ref.invalidate(myTicketsProvider);
           ref.invalidate(pendingOrdersProvider);
           ref.invalidate(eventProvider(o.eventId));
+          ref.invalidate(communityStateProvider);
         }
       }
     } on ApiException catch (e) {
@@ -148,7 +149,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
         icon: Icons.check_circle,
         color: theme.brightness == Brightness.dark ? E360DarkColors.success : E360Colors.success,
         text: t.paymentReceived,
-        note: listedByDefault(event) ? ListedNotice(event) : null,
+        note: ListedConfirmation(o.eventId, event: event), // only when this order really listed the person
         action: FilledButton(style: E360Buttons.gold, onPressed: () => context.go('/tickets'), child: Text(t.viewTickets)),
       );
     } else if (o.status == 'CANCELLED') {

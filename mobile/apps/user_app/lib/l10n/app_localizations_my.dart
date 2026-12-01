@@ -1148,4 +1148,11 @@ class L10nMy extends L10n {
 
   @override
   String get profileDeleted => 'သင့်ပရိုဖိုင်ကို ဖျက်ပြီးပါပြီ။';
+
+  @override
+  String get profileNameChars => 'ဤအမည်တွင် မသုံးနိုင်သော စာလုံးများ ပါနေသည်။';
+
+  @override
+  String get profileSaveRejected =>
+      'အချက်အလက်အချို့ကို လက်မခံပါ။ စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။';
 }

@@ -415,7 +415,16 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       if (!mounted) return;
       if (o.isPaid) {
         ref.invalidate(myTicketsProvider);
-        _snack(told ? '${t.registered}\n${t.listedNotice}' : t.registered);
+        // The line is said only if this order really listed the person by default (asked after the ticket exists).
+        var listedNow = false;
+        if (told) {
+          try {
+            final s = await ref.read(apiProvider).community(event.id);
+            listedNow = s.listingState == 'LISTED' && s.listingSource == 'DEFAULT';
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        _snack(listedNow ? '${t.registered}\n${t.listedNotice}' : t.registered);
         context.go('/tickets');
       } else {
         setState(() => _selected = []);
