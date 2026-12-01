@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import type { FormState } from '../actions';
 import { api, ApiError } from '../lib/api';
 import { cmFail, isUuid } from '../lib/community';
-import { fromLocalInput } from '../lib/i18n';
+import { fromLocalInput, t } from '../lib/i18n';
 
 const err = (e: unknown): FormState => (e instanceof ApiError ? { error: e.message, problems: e.problems } : { error: (e as Error).message });
 
@@ -374,10 +374,11 @@ export async function adminClearProfileAction(_: FormState, fd: FormData): Promi
   try {
     const userId = fd.get('userId');
     if (!isUuid(userId)) return await cmFail(new ApiError(404, null));
-    const photo = fd.get('photo') === 'true';
-    const text = fd.get('text') === 'true';
-    if (!photo && !text) return await cmFail(new ApiError(400, null));
-    await api(`/admin/community/profiles/${userId}/clear`, { method: 'POST', json: { photo, text } });
+    const photo = fd.get('photo') === 'on';
+    const text = fd.get('text') === 'on';
+    const name = fd.get('name') === 'on';
+    if (!photo && !text && !name) return { error: (await t()).cmClearNone };
+    await api(`/admin/community/profiles/${userId}/clear`, { method: 'POST', json: { photo, text, name } });
     revalidatePath('/admin/community');
     return { ok: 'saved' };
   } catch (e) {

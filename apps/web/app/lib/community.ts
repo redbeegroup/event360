@@ -17,6 +17,7 @@ export async function cmFail(e: unknown): Promise<FormState> {
   const tr = await t();
   if (e instanceof ApiError) {
     if ((e.body as { reasonCode?: string } | null)?.reasonCode === 'COMMUNITY_OFF') return { error: tr.cmErrOff };
+    if (e.status === 429) return { error: (e.body as { reasonCode?: string } | null)?.reasonCode === 'VIEW_LIMIT' ? tr.cmErrViewLimit : tr.cmErrBusy };
     if (e.status === 409) return { error: tr.cmErrLocked };
     if (e.status === 403) return { error: tr.cmErrNoAccess };
     if (e.status === 404) return { error: tr.cmErrNotFound };

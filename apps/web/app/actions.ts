@@ -46,13 +46,18 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
 export async function acceptInviteAction(_: FormState, fd: FormData): Promise<FormState> {
   const token = String(fd.get('token') ?? '');
   try {
+    const displayName = String(fd.get('displayName') ?? '').trim();
+    // Checked here first, so the person reads it in the portal's language
+    if (Array.from(displayName).length > 60) return { error: 'nameTooLong' };
+    if ((displayName.replace(/^\+/, '').replace(/[\s\-.()]/g, '').match(/^[0-9\u1040-\u1049]{6,}$/))) return { error: 'namePhone' };
     const tokens = await api<TokenPair>(`/auth/invitations/${encodeURIComponent(token)}/accept`, {
       method: 'POST',
       auth: false,
-      json: { password: String(fd.get('password') ?? ''), displayName: String(fd.get('displayName') ?? '') || undefined },
+      json: { password: String(fd.get('password') ?? ''), displayName: displayName || undefined },
     });
     await setSession(tokens);
   } catch (e) {
+    if (e instanceof ApiError && e.status === 400) return { error: 'inviteBad' };
     return { error: (e as Error).message };
   }
   await landing();

@@ -68,16 +68,13 @@ export default async function CommunityReportsPage({ searchParams }: { searchPar
             </div>
           </div>
           {prof.exists && (
-            <div className="row">
-              {prof.photoUrl && (
-                <ActionForm action={adminClearProfileAction} submitLabel={tr.cmClearPhoto} variant="danger" confirm={tr.cmClearPhotoConfirm} okText={okText}>
-                  <input type="hidden" name="userId" value={prof.userId} /><input type="hidden" name="photo" value="true" />
-                </ActionForm>
-              )}
-              <ActionForm action={adminClearProfileAction} submitLabel={tr.cmClearText} variant="danger" confirm={tr.cmClearTextConfirm} okText={okText}>
-                <input type="hidden" name="userId" value={prof.userId} /><input type="hidden" name="text" value="true" />
-              </ActionForm>
-            </div>
+            <ActionForm action={adminClearProfileAction} submitLabel={tr.cmClearSelected} variant="danger" confirm={tr.cmClearConfirm} okText={okText}>
+              <input type="hidden" name="userId" value={prof.userId} />
+              {prof.photoUrl && <label className="check"><input type="checkbox" name="photo" /> {tr.cmClearPhoto}</label>}
+              <label className="check"><input type="checkbox" name="text" /> {tr.cmClearText}</label>
+              <label className="check"><input type="checkbox" name="name" /> {tr.cmClearName}</label>
+              <p className="muted small">{tr.cmClearNameHint}</p>
+            </ActionForm>
           )}
           <p style={{ margin: '8px 0 0' }}><Link href={q({ profile: undefined })}>{tr.cmClose}</Link></p>
         </div>

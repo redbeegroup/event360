@@ -43,7 +43,10 @@ export async function CommunityModeration({ orgId, eventId, query, tr, canRemove
   );
   const fail = (e: unknown) => {
     unstable_rethrow(e); // keeps Next's redirect to /login working
-    if (e instanceof ApiError) return <div className="error">{e.status === 404 ? tr.cmErrNotFound : e.status === 400 ? tr.cmErrInvalid : tr.cmErrGeneric}</div>;
+    if (e instanceof ApiError) {
+      const viewLimit = (e.body as { reasonCode?: string } | null)?.reasonCode === 'VIEW_LIMIT';
+      return <div className="error">{e.status === 429 ? (viewLimit ? tr.cmErrViewLimit : tr.cmErrBusy) : e.status === 404 ? tr.cmErrNotFound : e.status === 400 ? tr.cmErrInvalid : tr.cmErrGeneric}</div>;
+    }
     return <div className="error">{tr.cmErrGeneric}</div>; // the API could not be reached
   };
   const tabs = (

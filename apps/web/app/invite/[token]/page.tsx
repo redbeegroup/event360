@@ -36,7 +36,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
             {info.orgRole && <> ({tr.roles[info.orgRole] ?? info.orgRole})</>}
           </p>
           <p className="muted">{info.email}</p>
-          <ActionForm action={acceptInviteAction} submitLabel={tr.acceptInvite} variant="gold">
+          <ActionForm action={acceptInviteAction} submitLabel={tr.acceptInvite} variant="gold" errorText={{ nameTooLong: tr.inviteNameTooLong, namePhone: tr.inviteNamePhone, inviteBad: tr.inviteBad }}>
             <input type="hidden" name="token" value={token} />
             {info.existingAccount ? (
               <>
@@ -50,7 +50,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
               <>
                 <div className="field">
                   <label htmlFor="displayName">{tr.displayName}</label>
-                  <input id="displayName" name="displayName" autoComplete="name" />
+                  <input id="displayName" name="displayName" autoComplete="name" maxLength={60} />
                 </div>
                 <div className="field">
                   <label htmlFor="password">{tr.newPassword}</label>
