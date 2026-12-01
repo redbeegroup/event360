@@ -47,6 +47,11 @@ void main() {
     test('phone becomes tel without separators', () {
       expect(contactUri(c('PHONE', '+95 9 123-456 (7)'))!.toString(), 'tel:+9591234567');
     });
+    test('phone typed in Myanmar digits becomes a Latin tel link', () {
+      expect(contactUri(c('PHONE', '၀၉ ၁၂၃-၄၅၆ ၇၈၉'))!.toString(), 'tel:09123456789');
+      expect(contactUri(c('PHONE', '+၉၅ ၉ ၁၂၃၄၅၆'))!.toString(), 'tel:+959123456');
+      expect(latinDigits('၀၁၂၃၄၅၆၇၈၉ a'), '0123456789 a');
+    });
     test('phone allows only digits, spaces, + - ( )', () {
       for (final v in ['09123abc', '0912;ext=1', '09.123.456', '+', '--', '09123#', 'tel:0912345', '0912*1', '09123,4', '+95+9123']) {
         expect([v, contactUri(c('PHONE', v))], [v, null]);

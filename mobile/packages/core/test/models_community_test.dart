@@ -169,6 +169,14 @@ void main() {
       expect(s.companies.single.id, 'c1');
       expect(s.canJoin, isFalse);
     });
+    test('CommunityState skips a malformed company instead of failing', () {
+      final s = CommunityState.fromJson({
+        'readable': true,
+        'companies': [companyJson(), {'id': 5}, 'junk', null, companyJson()..['id'] = 'c2'],
+      });
+      expect(s.companies.map((c) => c.id), ['c1', 'c2']);
+      expect(s.readable, isTrue);
+    });
     test('CommunityState with nothing set is closed and empty', () {
       final s = CommunityState.fromJson({});
       expect(s.listingState, 'NONE');

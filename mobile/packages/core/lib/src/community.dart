@@ -164,9 +164,20 @@ class CommunityState {
       needs: (counts['needs'] as num?)?.toInt() ?? 0,
       offers: (counts['offers'] as num?)?.toInt() ?? 0,
       myOpenPosts: (j['myOpenPosts'] as num?)?.toInt() ?? 0,
-      companies: ((j['companies'] as List?) ?? const []).map((c) => EventCompany.fromJson(c as Map<String, dynamic>)).toList(),
+      companies: _lenientCompanies(j['companies']),
     );
   }
+}
+
+/// Companies of the community state; one malformed entry is skipped rather than failing the whole state (as the event parser does).
+List<EventCompany> _lenientCompanies(Object? v) {
+  final out = <EventCompany>[];
+  for (final x in (v is List ? v : const [])) {
+    try {
+      out.add(EventCompany.fromJson(x as Map<String, dynamic>));
+    } catch (_) {}
+  }
+  return out;
 }
 
 /// A needs-and-leads post; [kind] is NEED or OFFER.
@@ -229,19 +240,23 @@ bool isPhoneLike(String s) {
   return t.runes.length >= 6 && _allDigits.hasMatch(t);
 }
 
+/// [s] with Myanmar digits (၀–၉) replaced by Latin ones; everything else unchanged.
+String latinDigits(String s) => String.fromCharCodes(s.runes.map((r) => r >= 0x1040 && r <= 0x1049 ? r - 0x1040 + 0x30 : r));
+
 final _emailShape = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 final _phoneChars = RegExp(r'^[0-9\s+()-]+$');
 
 /// The link that opens a contact: `mailto:`, `tel:` or `http(s)`; null for anything else (never `javascript:`, several
 /// recipients, credentials in a link, or text with whitespace).
 Uri? contactUri(ProfileContact c) {
-  final v = c.value.trim();
+  var v = c.value.trim();
   if (v.isEmpty) return null;
   switch (c.kind) {
     case 'EMAIL':
       if (!_emailShape.hasMatch(v) || v.contains(RegExp(r'[,;%?&<>]'))) return null;
       return Uri(scheme: 'mailto', path: v);
     case 'PHONE':
+      v = latinDigits(v);
       if (!_phoneChars.hasMatch(v)) return null;
       final n = v.replaceAll(RegExp(r'[\s()-]'), '');
       return RegExp(r'^\+?[0-9]+$').hasMatch(n) ? Uri(scheme: 'tel', path: n) : null;
