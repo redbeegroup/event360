@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/community_providers.dart';
 import '../app/guide_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
@@ -49,7 +50,7 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
       ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
       ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
     );
-    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(widget.title)), body: body);
+    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(widget.title)), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 
     switch (access.access) {
@@ -68,7 +69,7 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
     }
 
     final guide = ref.watch(guideProvider(id));
-    final data = guide.value;
+    final data = guideFor(guide.value, ref.watch(communityUserProvider)); // never what was fetched for somebody else
     if (data == null) {
       final error = guide.error;
       if (error is ApiException && error.isNotFound) {
@@ -117,3 +118,10 @@ class _LeaveToState extends State<LeaveTo> {
   @override
   Widget build(BuildContext context) => const Scaffold(body: Center(child: CircularProgressIndicator()));
 }
+
+/// A page title for the app bars of the community pages: up to two lines, and the bar grows with the text size so a long Myanmar title
+/// is not cut off at large text.
+Widget communityTitle(String text) => Text(text, maxLines: 2, overflow: TextOverflow.ellipsis);
+
+/// The height of the community pages' app bar at the current text size.
+double communityBarHeight(BuildContext context) => MediaQuery.textScalerOf(context).scale(56).clamp(56.0, 120.0);

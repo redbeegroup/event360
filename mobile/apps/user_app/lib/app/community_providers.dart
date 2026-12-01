@@ -13,6 +13,35 @@ import 'providers.dart';
 /// The id of the signed-in user (null when signed out). Community providers watch it, so a change of user drops their data.
 final communityUserProvider = Provider<String?>((ref) => ref.watch(sessionProvider.select((s) => s.value?.id)));
 
+/// Who a value was fetched for. Riverpod keeps the previous value of a provider when it is rebuilt (and across an error), so after a
+/// change of user the old user's data would still be in `.value`. Every community value is therefore tagged with the user it was fetched
+/// for, and is read only through [ownedValue] / `ref.owned`: a value that belongs to anybody else is no value.
+final _owners = Expando<String>('community value owner');
+
+/// Marks [v] as fetched for [user]. [v] must be a fresh object (never a shared const).
+T tagOwner<T extends Object>(T v, String user) {
+  _owners[v] = user;
+  return v;
+}
+
+/// [next] is the same person's data as [from] (a copy that was changed).
+T sameOwner<T extends Object>(Object from, T next) {
+  final o = _owners[from];
+  if (o != null) _owners[next] = o;
+  return next;
+}
+
+/// The owner a value was tagged with (null: none).
+String? ownerOf(Object? v) => v == null ? null : _owners[v];
+
+/// [v] when it was fetched for [user] (the signed-in person), else null.
+T? ownedValue<T extends Object>(T? v, String? user) => v != null && user != null && _owners[v] == user ? v : null;
+
+extension OwnedRead on WidgetRef {
+  /// The value of [a] if it belongs to the signed-in person; null while loading, on error, and for anybody else's.
+  T? owned<T extends Object>(AsyncValue<T> a) => ownedValue(a.value, watch(communityUserProvider));
+}
+
 /// The signed-in user, once the session is known (a cold start with the early ticket copy waits for it instead of leaving). Signed out is a 401.
 Future<String> _user(Ref ref) async {
   final me = await ref.watch(sessionProvider.future);
@@ -45,20 +74,20 @@ bool listedByDefault(EventSummary? e) => e != null && e.community && e.attendeeL
 
 /// The signed-in holder's state in an event's community (listing, counts). Live; never saved.
 final communityStateProvider = FutureProvider.autoDispose.family<CommunityState, String>((ref, eventId) async {
-  await _user(ref);
-  return ref.watch(apiProvider).community(eventId);
+  final user = await _user(ref);
+  return tagOwner(await ref.watch(apiProvider).community(eventId), user);
 });
 
 /// The signed-in person's own profile.
 final myProfileProvider = FutureProvider.autoDispose<MyProfile>((ref) async {
-  await _user(ref);
-  return ref.watch(apiProvider).myProfile();
+  final user = await _user(ref);
+  return tagOwner(await ref.watch(apiProvider).myProfile(), user);
 });
 
 /// Another attendee's page (what they chose to show, with their contact details).
 final personProvider = FutureProvider.autoDispose.family<CommunityPerson, ({String eventId, String userId})>((ref, k) async {
-  await _user(ref);
-  return ref.watch(apiProvider).communityPerson(k.eventId, k.userId);
+  final user = await _user(ref);
+  return tagOwner(await ref.watch(apiProvider).communityPerson(k.eventId, k.userId), user);
 });
 
 /// One loaded page or more of the attendee list for a search text.
@@ -103,11 +132,13 @@ class PeopleNotifier extends AsyncNotifier<PeopleState> {
     return followCursor<CommunityPerson>((c) => ref.read(apiProvider).communityPeople(key.eventId, q: q, cursor: c), have, cursor);
   }
 
+  String? _owner;
+
   @override
   Future<PeopleState> build() async {
-    await _user(ref);
+    final user = _owner = await _user(ref);
     final r = await _pages(const [], null);
-    return PeopleState(items: r.items, next: r.next);
+    return tagOwner(PeopleState(items: r.items, next: r.next), user);
   }
 
   /// Appends the next page. A failure keeps what is shown and offers the button again.
@@ -117,10 +148,10 @@ class PeopleNotifier extends AsyncNotifier<PeopleState> {
     _loadingMore = true;
     try {
       final r = await _pages(cur.items, cur.next);
-      if (!ref.mounted) return;
-      state = AsyncData(PeopleState(items: r.items, next: r.next));
+      if (!ref.mounted || ref.read(communityUserProvider) != _owner) return; // the person left meanwhile
+      state = AsyncData(sameOwner(cur, PeopleState(items: r.items, next: r.next)));
     } on ApiException {
-      if (ref.mounted) state = AsyncData(PeopleState(items: cur.items, next: cur.next, moreFailed: true));
+      if (ref.mounted && ref.read(communityUserProvider) == _owner) state = AsyncData(sameOwner(cur, PeopleState(items: cur.items, next: cur.next, moreFailed: true)));
     } finally {
       _loadingMore = false;
     }
@@ -147,21 +178,45 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
   PostsNotifier(this.key);
   final PostsKey key;
   bool _loadingMore = false;
+  String? _owner;
 
   /// Posts I am deleting right now: they are not shown, whatever a refresh brings, until the call has come back.
   final _deleting = <String>{};
 
+  /// Posts that are gone (I deleted them, or the server said so) for as long as this person is here: no page, however stale, brings them back.
+  final _gone = <String>{};
+
+  /// Posts I made and when (a counter), so a fetch that was asked for before the post cannot lose it.
+  final _made = <(int, CommunityPost)>[];
+  int _seq = 0;
+
   Future<({List<CommunityPost> items, String? next})> _pages(List<CommunityPost> have, String? cursor) =>
       followCursor<CommunityPost>((c) => ref.read(apiProvider).communityPosts(key.eventId, key.kind, cursor: c), have, cursor);
 
-  List<CommunityPost> _live(List<CommunityPost> items) => [for (final p in items) if (!_deleting.contains(p.id)) p];
+  List<CommunityPost> _live(List<CommunityPost> items) => [for (final p in items) if (!_deleting.contains(p.id) && !_gone.contains(p.id)) p];
+
+  PostsState _next(PostsState from, List<CommunityPost> items, {String? next, bool moreFailed = false}) =>
+      sameOwner(from, PostsState(items: items, next: next, moreFailed: moreFailed));
 
   @override
   Future<PostsState> build() async {
-    await _user(ref);
+    final user = await _user(ref);
+    if (_owner != user) {
+      _owner = user; // someone else: nothing of the last person is kept
+      _gone.clear();
+      _made.clear();
+      _deleting.clear();
+    }
+    final from = _seq;
     final r = await _pages(const [], null);
-    return PostsState(items: _live(r.items), next: r.next);
+    // Posts made while this was being asked for may be missing from the answer; the ones made before it was asked for are in it.
+    final later = [for (final m in _made) if (m.$1 > from) m.$2];
+    _made.removeWhere((m) => m.$1 <= from);
+    final items = [...later.where((p) => !r.items.any((x) => x.id == p.id)), ...r.items];
+    return tagOwner(PostsState(items: _live(items), next: r.next), user);
   }
+
+  bool get _mine => ref.mounted && ref.read(communityUserProvider) == _owner;
 
   /// Appends the next page. A failure keeps what is shown and offers the button again.
   Future<void> loadMore() async {
@@ -170,42 +225,51 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
     _loadingMore = true;
     try {
       final r = await _pages(cur.items, cur.next);
-      if (!ref.mounted) return;
-      state = AsyncData(PostsState(items: _live(r.items), next: r.next));
+      if (!_mine) return;
+      state = AsyncData(_next(cur, _live(r.items), next: r.next));
     } on ApiException {
-      if (ref.mounted) state = AsyncData(PostsState(items: cur.items, next: cur.next, moreFailed: true));
+      if (_mine) state = AsyncData(_next(cur, cur.items, next: cur.next, moreFailed: true));
     } finally {
       _loadingMore = false;
     }
   }
 
-  /// A post I just made, at the top (unless it is there already).
-  void addFirst(CommunityPost p) {
+  /// A post I just made, at the top. False when the list is not loaded yet (the caller asks for it again, which will include the post).
+  bool addFirst(CommunityPost p) {
+    if (!_mine) return false;
+    _made.add((++_seq, p));
     final cur = state.value;
-    if (cur == null || cur.items.any((x) => x.id == p.id)) return;
-    state = AsyncData(PostsState(items: [p, ...cur.items], next: cur.next));
+    if (cur == null) return false;
+    if (!cur.items.any((x) => x.id == p.id)) state = AsyncData(_next(cur, [p, ...cur.items], next: cur.next));
+    return true;
   }
 
-  /// Deletes my post: it is gone from the list at once, and put back where it was if the call fails. Returns false when it failed
-  /// (or is already being deleted). A post that is already gone on the server (404) stays gone.
-  Future<bool> delete(String id) async {
+  /// Deletes my post: it is gone from the list at once, and put back where it was if the call fails. Returns true when it is gone, false
+  /// when it failed, and null when there was nothing to do (not in the list, or already being deleted). A post that is already gone on
+  /// the server (404) stays gone.
+  Future<bool?> delete(String id) async {
     final cur = state.value;
-    if (cur == null || _deleting.contains(id)) return false;
+    if (cur == null || _deleting.contains(id)) return null;
     final at = cur.items.indexWhere((p) => p.id == id);
-    if (at < 0) return false;
+    if (at < 0) return null;
     final post = cur.items[at];
     _deleting.add(id);
-    state = AsyncData(PostsState(items: [...cur.items]..removeAt(at), next: cur.next, moreFailed: cur.moreFailed));
+    state = AsyncData(_next(cur, [...cur.items]..removeAt(at), next: cur.next, moreFailed: cur.moreFailed));
     try {
       await ref.read(apiProvider).deletePost(key.eventId, id);
+      _made.removeWhere((m) => m.$2.id == id);
+      _gone.add(id);
       return true;
     } on ApiException catch (e) {
-      if (e.isNotFound) return true;
-      if (ref.mounted) {
+      if (e.isNotFound) {
+        _gone.add(id);
+        return true;
+      }
+      if (_mine) {
         final now = state.value;
         if (now != null && !now.items.any((p) => p.id == id)) {
           final i = at.clamp(0, now.items.length);
-          state = AsyncData(PostsState(items: [...now.items]..insert(i, post), next: now.next, moreFailed: now.moreFailed));
+          state = AsyncData(_next(now, [...now.items]..insert(i, post), next: now.next, moreFailed: now.moreFailed));
         }
       }
       return false;
@@ -217,15 +281,16 @@ class PostsNotifier extends AsyncNotifier<PostsState> {
   /// Marks a post as reported by me.
   void markReported(String id) {
     final cur = state.value;
-    if (cur == null) return;
-    state = AsyncData(PostsState(items: [for (final p in cur.items) p.id == id ? _reported(p) : p], next: cur.next, moreFailed: cur.moreFailed));
+    if (cur == null || !_mine) return;
+    state = AsyncData(_next(cur, [for (final p in cur.items) p.id == id ? _reported(p) : p], next: cur.next, moreFailed: cur.moreFailed));
   }
 
   /// Takes a post out of the list (it is gone on the server).
   void remove(String id) {
+    _gone.add(id);
     final cur = state.value;
-    if (cur == null) return;
-    state = AsyncData(PostsState(items: [for (final p in cur.items) if (p.id != id) p], next: cur.next, moreFailed: cur.moreFailed));
+    if (cur == null || !_mine) return;
+    state = AsyncData(_next(cur, [for (final p in cur.items) if (p.id != id) p], next: cur.next, moreFailed: cur.moreFailed));
   }
 }
 
@@ -247,6 +312,12 @@ class PrivatePhotoCache extends Notifier<Map<String, Uint8List>> {
   final _failed = <String, DateTime>{};
   int _epoch = 0;
 
+  /// Whose photos are in [state]. Photos of anybody else are never read ([bytesFor]), even in the moment before they are cleared.
+  String? owner;
+
+  /// The photo at [path] for the signed-in person (null: not loaded, or loaded for somebody else).
+  Uint8List? bytesFor(String path) => owner != null && owner == ref.read(communityUserProvider) ? state[path] : null;
+
   @override
   Map<String, Uint8List> build() {
     ref.listen<String?>(communityUserProvider, (prev, next) {
@@ -257,6 +328,7 @@ class PrivatePhotoCache extends Notifier<Map<String, Uint8List>> {
 
   /// Forgets every photo (and what was loading), now.
   void clear() {
+    owner = null;
     _epoch++;
     _loading.clear();
     _failed.clear();
@@ -268,11 +340,14 @@ class PrivatePhotoCache extends Notifier<Map<String, Uint8List>> {
   /// Loads [path] unless it is loaded or loading; a failed one is tried again after [retryAfter]. True when it is (now) in memory.
   /// A result for a user who has left meanwhile is thrown away.
   Future<bool> load(String path) async {
+    final user = ref.read(communityUserProvider);
+    if (user == null) return false;
+    if (owner != user) clear(); // somebody else's photos are not kept next to these
+    owner = user;
     if (state.containsKey(path)) return true;
     if (_loading.contains(path)) return false;
     final at = _failed[path];
     if (at != null && ref.read(nowProvider)().difference(at) < retryAfter) return false;
-    if (ref.read(communityUserProvider) == null) return false;
     final epoch = _epoch;
     _loading.add(path);
     try {
@@ -333,7 +408,8 @@ class MyListing {
 }
 
 final myListingsProvider = FutureProvider.autoDispose<List<MyListing>>((ref) async {
-  if (ref.watch(communityUserProvider) == null) return const [];
+  final user = ref.watch(communityUserProvider);
+  if (user == null) return <MyListing>[];
   final tickets = await ref.watch(myTicketsProvider.future);
   final now = ref.read(nowProvider)();
   final seen = <String>{};
@@ -362,5 +438,5 @@ final myListingsProvider = FutureProvider.autoDispose<List<MyListing>>((ref) asy
 
   final found = await Future.wait([for (final t in [...upcoming, ...past].take(8)) one(t)]);
   if (network != null) throw network!; // offline: say so, do not show an empty section
-  return [for (final l in found) ?l];
+  return tagOwner(<MyListing>[for (final l in found) ?l], user);
 });

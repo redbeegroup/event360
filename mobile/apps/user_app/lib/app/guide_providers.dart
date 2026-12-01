@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'community_providers.dart';
 import 'providers.dart';
 
 export 'providers.dart' show eventCacheProvider, PrefsKeyValueStore;
@@ -167,10 +168,20 @@ final guideProvider = FutureProvider.autoDispose.family<GuideData, String>(
         await cache.write(event.id, raw, announcements, infoCards: infoCards, companies: companies);
       } catch (_) {} // a full or failing disk must not hide the live guide
     }
-    return GuideData(event: event, announcements: announcements, infoCards: infoCards, community: community, communityFailed: communityFailed, companies: companies);
+    final data = GuideData(event: event, announcements: announcements, infoCards: infoCards, community: community, communityFailed: communityFailed, companies: companies);
+    return startedFor == null || startedFor.isEmpty ? data : tagOwner(data, startedFor);
   },
   retry: (_, __) => null,
 );
+
+/// The guide data for the signed-in person: null when it was fetched for somebody else (a change of user keeps the old value while the new
+/// one loads, or when that fails), so another person's community state and holders-only companies are never shown. Data with no owner (the
+/// saved copy, or before the session is known) is the device's own and is kept.
+GuideData? guideFor(GuideData? d, String? user) {
+  if (d == null) return null;
+  final o = ownerOf(d);
+  return o != null && user != null && o != user ? null : d;
+}
 
 /// What the viewer may do on `/event/:id/guide`.
 enum GuideAccess { loading, error, signedOut, noTicket, allowed }

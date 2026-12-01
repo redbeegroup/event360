@@ -307,13 +307,14 @@ class _JoinSheetState extends ConsumerState<JoinSheet> {
     final t = L10n.of(context);
     final theme = Theme.of(context);
     final profile = ref.watch(myProfileProvider);
+    final mine = ref.owned(profile);
     Widget body;
-    if (profile.value == null) {
+    if (mine == null) {
       body = profile.hasError
           ? MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(myProfileProvider))
           : const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
     } else {
-      final p = profile.value!;
+      final p = mine;
       final needName = _askName || (p.displayName ?? '').trim().isEmpty;
       final shown = <Widget>[];
       if (!needName) {

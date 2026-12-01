@@ -60,10 +60,13 @@ class _NeedsBodyState extends ConsumerState<_NeedsBody> with SingleTickerProvide
     });
   }
 
-  CommunityState? _state(AsyncValue<CommunityState> s) => _applied != null && identical(_appliedFor, s.value) ? _applied : s.value;
+  CommunityState? _state(AsyncValue<CommunityState> a) {
+    final v = ref.owned(a);
+    return _applied != null && identical(_appliedFor, v) ? _applied : v;
+  }
 
   Future<void> _join() async {
-    final fresh = ref.read(communityStateProvider(widget.eventId)).value;
+    final fresh = ownedValue(ref.read(communityStateProvider(widget.eventId)).value, ref.read(communityUserProvider));
     final s = await showJoinSheet(context, widget.eventId);
     if (s != null && mounted) {
       setState(() {
@@ -82,7 +85,7 @@ class _NeedsBodyState extends ConsumerState<_NeedsBody> with SingleTickerProvide
     final made = await showPostSheet(context, eventId: widget.eventId, kind: _kinds[_tabs.index]);
     if (made == null || !mounted) return;
     final key = (eventId: widget.eventId, kind: made.kind);
-    if (ref.exists(postsProvider(key))) ref.read(postsProvider(key).notifier).addFirst(made);
+    if (ref.exists(postsProvider(key)) && !ref.read(postsProvider(key).notifier).addFirst(made)) ref.invalidate(postsProvider(key)); // not loaded yet: ask again, the answer has the post
     final at = _kinds.indexOf(made.kind);
     if (at >= 0 && at != _tabs.index) _tabs.animateTo(at);
     refreshCommunityCounts(ref);
@@ -95,7 +98,7 @@ class _NeedsBodyState extends ConsumerState<_NeedsBody> with SingleTickerProvide
     final id = widget.eventId;
     final stateAsync = ref.watch(communityStateProvider(id));
     final s = _state(stateAsync);
-    final stateError = stateAsync.hasError && stateAsync.value == null ? stateAsync.error : null;
+    final stateError = stateAsync.hasError && ref.owned(stateAsync) == null ? stateAsync.error : null;
     if (stateError is ApiException && (stateError.isForbidden || stateError.isUnauthorized || stateError.isNotFound)) _leave('/event/$id/guide');
     if (s != null && !s.needsLeads) _leave('/event/$id/guide'); // switched off meanwhile
 
@@ -126,7 +129,8 @@ class _NeedsBodyState extends ConsumerState<_NeedsBody> with SingleTickerProvide
     final tabHeight = MediaQuery.textScalerOf(context).scale(46).clamp(46.0, 110.0);
     return Scaffold(
       appBar: AppBar(
-        title: Text(t.communityNeeds),
+        toolbarHeight: communityBarHeight(context),
+        title: communityTitle(t.communityNeeds),
         bottom: TabBar(
           controller: _tabs,
           tabs: [
@@ -201,7 +205,7 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
     final messenger = ScaffoldMessenger.of(context);
     final failed = L10n.of(context).postDeleteFailed;
     final ok = await ref.read(postsProvider(_key).notifier).delete(p.id);
-    if (!mounted) return;
+    if (ok == null || !mounted) return; // nothing to do (already on its way), or this page is gone
     if (ok) {
       refreshCommunityCounts(ref);
     } else {
@@ -218,14 +222,17 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
     String say;
     try {
       await ref.read(apiProvider).reportPost(widget.eventId, p.id, reason: choice.reason);
-      notifier.markReported(p.id);
+      if (mounted) notifier.markReported(p.id);
       say = t.postReportDone;
     } on ApiException catch (e) {
       if (e.reasonCode == 'ALREADY_REPORTED') {
-        notifier.markReported(p.id);
+        if (mounted) notifier.markReported(p.id);
         say = t.postAlreadyReported;
+      } else if (e.reasonCode == 'NEEDS_LEADS_OFF') {
+        if (mounted) ref.invalidate(communityStateProvider(widget.eventId)); // the page learns it has to leave
+        say = t.needsOff;
       } else if (e.isNotFound) {
-        notifier.remove(p.id);
+        if (mounted) notifier.remove(p.id);
         say = t.postGone;
       } else {
         say = t.communityTryAgain;
@@ -241,7 +248,8 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
     final theme = Theme.of(context);
     final id = widget.eventId;
     final posts = ref.watch(postsProvider(_key));
-    final err = posts.hasError && posts.value == null ? posts.error : null;
+    final value = ref.owned(posts); // never what a previous person's fetch left behind
+    final err = posts.hasError && value == null ? posts.error : null;
     if (err is ApiException && (err.isForbidden || err.isNotFound || err.isUnauthorized)) widget.onLeave(); // no ticket any more, or needs and leads went off
 
     Widget stateBlock(Widget child) => Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: Center(child: child));
@@ -253,7 +261,6 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
           ],
         ]));
 
-    final value = posts.value;
     final List<Widget> rest;
     if (value == null) {
       if (err is ApiException && err.isGone) {
@@ -296,7 +303,7 @@ class _PostsTabState extends ConsumerState<_PostsTab> with AutomaticKeepAliveCli
         ref.read(privatePhotoProvider.notifier).retryFailed();
         ref.invalidate(communityStateProvider(id));
         ref.invalidate(postsProvider(_key));
-        await ref.read(postsProvider(_key).future).catchError((_) => const PostsState());
+        await ref.read(postsProvider(_key).future).catchError((_) => PostsState());
       },
       child: ListView(
         key: Key('needsList-${widget.kind}'),

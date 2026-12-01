@@ -67,6 +67,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
   final _contacts = <_ContactForm>[];
   bool _showCompany = false, _showJobTitle = false, _showHeadline = false, _showPhoto = false;
   String? _photoUrl;
+  String? _filledFor;
   bool _filled = false;
   bool _saving = false;
   bool _photoBusy = false;
@@ -235,7 +236,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
       _saving = true;
       _saveError = null;
     });
-    final keptName = ref.read(myProfileProvider).value?.displayName; // the saved name, not what was typed since
+    final keptName = ownedValue(ref.read(myProfileProvider).value, ref.read(communityUserProvider))?.displayName; // the saved name, not what was typed since
     try {
       await ref.read(apiProvider).deleteProfile();
       refreshCommunity(ref); // the guide, lists and listings stop saying "listed"
@@ -277,13 +278,16 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     final profile = ref.watch(myProfileProvider);
     Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(t.myProfile)), body: body);
 
-    final p = profile.value;
+    final p = ref.owned(profile);
     if (p == null) {
       return scaffold(profile.hasError
           ? MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(myProfileProvider))
           : const Center(child: CircularProgressIndicator()));
     }
-    if (!_filled) _fill(p);
+    if (!_filled || _filledFor != ownerOf(p)) {
+      _filledFor = ownerOf(p);
+      _fill(p);
+    }
 
     Widget tick(Key key, bool value, ValueChanged<bool> onChanged) => CheckboxListTile(
           key: key,
@@ -348,8 +352,9 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     }
 
     final listingsAsync = ref.watch(myListingsProvider);
-    final listings = [for (final l in listingsAsync.value ?? const <MyListing>[]) if (!_hidden.contains(l.eventId)) l];
-    final listingsFailed = listingsAsync.hasError && listingsAsync.value == null;
+    final listingsValue = ref.owned(listingsAsync);
+    final listings = [for (final l in listingsValue ?? const <MyListing>[]) if (!_hidden.contains(l.eventId)) l];
+    final listingsFailed = listingsAsync.hasError && listingsValue == null;
 
     return scaffold(ListView(
       key: const Key('myProfileList'),

@@ -58,7 +58,9 @@ class _PrivatePhotoState extends ConsumerState<PrivatePhoto> {
   @override
   Widget build(BuildContext context) {
     final p = widget.path;
-    final bytes = ref.watch(privatePhotoProvider.select((m) => p == null ? null : m[p]));
+    final user = ref.watch(communityUserProvider);
+    final cached = ref.watch(privatePhotoProvider.select((m) => p == null ? null : m[p]));
+    final bytes = ref.read(privatePhotoProvider.notifier).owner == user ? cached : null; // never somebody else's
     final theme = Theme.of(context);
     // An evicted photo comes back when its row is on screen again.
     if (p != null && bytes == null && _retry == null && !ref.read(privatePhotoProvider.notifier).failed(p)) {

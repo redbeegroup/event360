@@ -48,7 +48,7 @@ class ListedConfirmation extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!listedByDefault(event)) return const SizedBox.shrink();
-    final s = ref.watch(communityStateProvider(eventId)).value;
+    final s = ref.owned(ref.watch(communityStateProvider(eventId)));
     if (s == null || s.listingState != 'LISTED' || s.listingSource != 'DEFAULT') return const SizedBox.shrink();
     return const ListedNoticeBox(key: Key('listedConfirmed'));
   }

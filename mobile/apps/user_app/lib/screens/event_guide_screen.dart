@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/guide_providers.dart';
 import '../app/providers.dart';
@@ -230,7 +231,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
     }
 
     final guide = ref.watch(guideProvider(id));
-    final data = guide.value;
+    final data = guideFor(guide.value, ref.watch(communityUserProvider)); // never what was fetched for somebody else
     if (data == null) {
       final error = guide.error;
       if (error is ApiException && error.isNotFound) {

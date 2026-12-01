@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:event360_core/event360_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:user_app/app/guide_providers.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:user_app/app/community_providers.dart';
 import 'package:user_app/app/providers.dart';
@@ -69,6 +72,46 @@ class PostsApi extends CommunityApi {
   final reports = <(String, String?)>[];
   int _n = 0;
 
+  /// Everything the community asks for waits for this when set, and fails with a network error once [failAll] is set.
+  Completer<void>? hold;
+  bool failAll = false;
+
+  /// The list a posts request will answer with is taken when it is asked, before it waits for [postsGate] (a slow server).
+  Future<void> _wait() async {
+    if (hold != null) await hold!.future;
+    if (failAll) throw ApiException(null, 'Network error');
+  }
+
+  @override
+  Future<CommunityState> community(String eventId) async {
+    await _wait();
+    return super.community(eventId);
+  }
+
+  @override
+  Future<CommunityPage<CommunityPerson>> communityPeople(String eventId, {String? q, String? cursor}) async {
+    await _wait();
+    return super.communityPeople(eventId, q: q, cursor: cursor);
+  }
+
+  @override
+  Future<CommunityPerson> communityPerson(String eventId, String userId) async {
+    await _wait();
+    return super.communityPerson(eventId, userId);
+  }
+
+  @override
+  Future<MyProfile> myProfile() async {
+    await _wait();
+    return super.myProfile();
+  }
+
+  @override
+  Future<Uint8List> privatePhoto(String path) async {
+    await _wait();
+    return super.privatePhoto(path);
+  }
+
   List<Map<String, dynamic>> get visible => [for (final p in posts) if (!hiddenAuthors.contains((p['author'] as Map)['userId'])) p];
 
   @override
@@ -89,12 +132,14 @@ class PostsApi extends CommunityApi {
   Future<CommunityPage<CommunityPost>> communityPosts(String eventId, String kind, {String? cursor}) async {
     postsCalls++;
     postKinds.add(kind);
+    await _wait();
+    final snapshot = [for (final p in visible) if (p['kind'] == kind) p]; // as the server had it when asked
     if (postsGate != null) await postsGate!.future;
     if (offline || postsNetwork) throw ApiException(null, 'Network error');
     if (postsError != null) throw postsError!;
     if (!readable) throw ApiException(410, 'The community has closed', reasonCode: 'COMMUNITY_CLOSED');
     if (!needsLeads) throw ApiException(404, 'Needs and leads is off', reasonCode: 'NEEDS_LEADS_OFF');
-    final all = [for (final p in visible) if (p['kind'] == kind) p];
+    final all = snapshot;
     var from = 0;
     if (emptyPostPagesFirst > 0) {
       final n = cursor == null ? 0 : int.parse(cursor.substring(1));
@@ -1098,6 +1143,225 @@ void main() {
         expect(c.read(postsProvider(k)).value?.items ?? const [], isEmpty, reason: 'what arrived for the person who left is dropped');
         await h.finish();
       });
+    });
+  });
+
+  // ───── Another person's data is never read ─────
+
+  group("another person's data", () {
+    // The previous value of a provider survives a rebuild and an error (Riverpod keeps it), so what belongs to another person must be
+    // recognised by its owner: read straight from the providers, with the new person's fetch held open, failing, and after sign-out.
+    final k = (eventId: 'c1', kind: 'NEED');
+    final pk = (eventId: 'c1', q: '');
+    final personKey = (eventId: 'c1', userId: 'u-aye');
+
+    final providers = <String, ({Future<Object?> Function(ProviderContainer) warm, Object? Function(ProviderContainer) read})>{
+      'posts': (warm: (c) => c.read(postsProvider(k).future), read: (c) => c.read(postsProvider(k)).value),
+      'people': (warm: (c) => c.read(peopleProvider(pk).future), read: (c) => c.read(peopleProvider(pk)).value),
+      'person page': (warm: (c) => c.read(personProvider(personKey).future), read: (c) => c.read(personProvider(personKey)).value),
+      'community state': (warm: (c) => c.read(communityStateProvider('c1').future), read: (c) => c.read(communityStateProvider('c1')).value),
+      'my profile': (warm: (c) => c.read(myProfileProvider.future), read: (c) => c.read(myProfileProvider).value),
+      'where I am listed': (warm: (c) => c.read(myListingsProvider.future), read: (c) => c.read(myListingsProvider).value),
+    };
+
+    Future<(Harness, PostsApi, ProviderContainer)> warmed(WidgetTester tester, String name) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(more: (a) => a.persons['u-aye'] = {...aye, 'contacts': <Map<String, dynamic>>[]}), route: '/event/c1/guide');
+      final c = h.container;
+      final p = providers[name]!;
+      final subs = [
+        c.listen(postsProvider(k), (_, __) {}),
+        c.listen(peopleProvider(pk), (_, __) {}),
+        c.listen(personProvider(personKey), (_, __) {}),
+        c.listen(communityStateProvider('c1'), (_, __) {}),
+        c.listen(myProfileProvider, (_, __) {}),
+        c.listen(myListingsProvider, (_, __) {}),
+      ];
+      addTearDown(() {
+        for (final s in subs) {
+          s.close();
+        }
+      });
+      await p.warm(c);
+      expect(ownedValue(p.read(c), c.read(communityUserProvider)), isNotNull, reason: 'the first person sees their own data');
+      return (h, api, c);
+    }
+
+    for (final name in providers.keys) {
+      testWidgets('$name: with the next person\'s fetch held open the old person\'s value is not read', (tester) async {
+        final (h, api, c) = await warmed(tester, name);
+        api.hold = Completer();
+        api.meId = 'u2';
+        await c.read(sessionProvider.notifier).signedIn(userId: 'u2');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(c.read(communityUserProvider), 'u2');
+        expect(ownedValue(providers[name]!.read(c), c.read(communityUserProvider)), isNull);
+        api.hold!.complete();
+        await h.finish();
+      });
+
+      testWidgets('$name: when the next person\'s fetch fails the old person\'s value is not read either', (tester) async {
+        final (h, api, c) = await warmed(tester, name);
+        api.failAll = true;
+        api.meId = 'u2';
+        await c.read(sessionProvider.notifier).signedIn(userId: 'u2');
+        await tester.pumpAndSettle();
+        expect(ownedValue(providers[name]!.read(c), c.read(communityUserProvider)), isNull);
+        await h.finish();
+      });
+
+      testWidgets('$name: after sign-out nothing is read', (tester) async {
+        final (h, _, c) = await warmed(tester, name);
+        await c.read(sessionProvider.notifier).signOut();
+        await tester.pumpAndSettle();
+        expect(ownedValue(providers[name]!.read(c), c.read(communityUserProvider)), isNull);
+        await h.finish();
+      });
+    }
+
+    testWidgets("the guide's community state and companies are not read for another person", (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(holderCompanies: [lotus]), route: '/event/c1/guide');
+      final c = h.container;
+      final sub = c.listen(guideProvider('c1'), (_, __) {});
+      addTearDown(sub.close);
+      final mine = guideFor(c.read(guideProvider('c1')).value, c.read(communityUserProvider));
+      expect(mine?.community, isNotNull);
+      expect(mine?.companies, isNotEmpty);
+      api.eventGate = Completer();
+      api.meId = 'u2';
+      await c.read(sessionProvider.notifier).signedIn(userId: 'u2');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(c.read(communityUserProvider), 'u2');
+      expect(guideFor(c.read(guideProvider('c1')).value, c.read(communityUserProvider)), isNull);
+      api.eventGate!.complete();
+      await h.finish();
+    });
+
+    testWidgets("photos of the previous person are not read for the next", (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(), route: needsRoute);
+      final c = h.container;
+      const path = '/v1/me/events/c1/attendees/u-aye/photo?v=1';
+      await c.read(privatePhotoProvider.notifier).load(path);
+      expect(c.read(privatePhotoProvider.notifier).bytesFor(path), isNotNull);
+      api.hold = Completer();
+      api.meId = 'u2';
+      await c.read(sessionProvider.notifier).signedIn(userId: 'u2');
+      await tester.pump();
+      expect(c.read(privatePhotoProvider.notifier).bytesFor(path), isNull);
+      api.hold!.complete();
+      await h.finish();
+    });
+  });
+
+  // ───── Review fixes ─────
+
+  group('review fixes', () {
+    testWidgets('leaving the screen while a report is on its way does not throw', (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(more: (a) => a.reportGate = Completer()), route: needsRoute);
+      await tester.tap(key('postReport-p1'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('reportSend'));
+      await tester.pump();
+      await tester.pageBack(); // away from the page; its lists are dropped
+      await tester.pumpAndSettle();
+      api.reportGate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await h.finish();
+    });
+
+    testWidgets('a post I deleted does not come back from a refresh that was asked for before the delete', (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(), route: needsRoute);
+      api.postsGate = Completer();
+      h.container.invalidate(postsProvider((eventId: 'c1', kind: 'NEED'))); // asked now: the server still has p3
+      await tester.pump();
+      await tester.tap(key('postDelete-p3'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(api.posts.where((p) => p['id'] == 'p3'), isEmpty);
+      api.postsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['p2', 'p1']);
+      await h.finish();
+    });
+
+    testWidgets('"Show more" does not bring back a post I deleted', (tester) async {
+      final many = [for (var i = 0; i < 4; i++) post('n$i', 'NEED', 'Need number $i', me, minutesAgo: i + 1, mine: true)];
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(posts: many, more: (a) => a.postPageSize = 2), route: needsRoute);
+      await tester.tap(key('postDelete-n0'));
+      await tester.pumpAndSettle();
+      await seeNeeds(tester, key('needsMore-NEED'));
+      await tester.tap(key('needsMore-NEED'));
+      await tester.pumpAndSettle();
+      expect(shown(tester), isNot(contains('n0')));
+      expect(api.posts.length, 3);
+      await h.finish();
+    });
+
+    testWidgets('a double tap on Delete deletes once and says nothing', (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(more: (a) => a.deleteGate = Completer()), route: needsRoute);
+      await tester.tap(key('postDelete-p3'));
+      await tester.tap(key('postDelete-p3'), warnIfMissed: false);
+      await tester.pump();
+      api.deleteGate!.complete();
+      await tester.pumpAndSettle();
+      expect(api.deleteCalls, 1);
+      expect(find.text('The post could not be deleted. It is back in the list.'), findsNothing);
+      expect(shown(tester), ['p2', 'p1']);
+      await h.finish();
+    });
+
+    testWidgets('a report refused because needs and leads went off says so, keeps the post and asks the state again', (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(more: (a) => a.reportError = ApiException(404, serverEnglish, reasonCode: 'NEEDS_LEADS_OFF')), route: needsRoute);
+      final before = api.communityCalls;
+      await tester.tap(key('postReport-p1'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('reportSend'));
+      await tester.pumpAndSettle();
+      expect(find.text('Needs and leads is not available for this event.'), findsOneWidget);
+      expect(find.text('That post is gone.'), findsNothing);
+      expect(shown(tester), contains('p1'));
+      expect(api.communityCalls, greaterThan(before));
+      await h.finish();
+    });
+
+    for (final lang in ['en', 'my']) {
+      testWidgets('long page titles take two lines and the bar grows with the text, $lang', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (h, _) = await pumpPosts(tester, lang: lang, setup: postsSetup(holderCompanies: [lotus]));
+        tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+        for (final route in [needsRoute, companiesRoute, '/event/c1/guide/attendees']) {
+          await h.go(route);
+          final title = find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first;
+          expect(tester.widget<Text>(title).maxLines, 2, reason: route);
+          expect(tester.widget<Text>(title).overflow, TextOverflow.ellipsis, reason: route);
+        }
+        await h.finish();
+      });
+    }
+
+    testWidgets('a post made while the other tab is still being fetched shows in that tab', (tester) async {
+      final (h, api) = await pumpPosts(tester, setup: postsSetup(), route: needsRoute);
+      api.postsGate = Completer();
+      await tester.tap(key('needsTab-OFFER')); // fetching (a spinner that never settles); the server's answer is taken now, before the post
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(key('needsTab-NEED'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(key('needsPost'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(key('postKind-OFFER'));
+      await tester.pump();
+      await typePost(tester, 'A late offer');
+      await tester.tap(key('postSubmit'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      api.postsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: key('needsList-OFFER'), matching: find.text('A late offer')), findsOneWidget);
+      await h.finish();
     });
   });
 

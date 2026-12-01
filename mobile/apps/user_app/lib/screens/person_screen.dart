@@ -65,9 +65,9 @@ class _PersonBodyState extends ConsumerState<_PersonBody> {
     final theme = Theme.of(context);
     final key = (eventId: widget.eventId, userId: widget.userId);
     final person = ref.watch(personProvider(key));
-    Widget scaffold(Widget body, {String? title}) => Scaffold(appBar: AppBar(title: Text(title ?? t.communityAttendees)), body: body);
+    Widget scaffold(Widget body, {String? title}) => Scaffold(appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(title ?? t.communityAttendees)), body: body);
 
-    final p = person.value;
+    final p = ref.owned(person);
     if (p == null) {
       final e = person.error;
       if (e is ApiException) {

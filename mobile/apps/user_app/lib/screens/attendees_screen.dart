@@ -81,8 +81,10 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
     final me = ref.watch(sessionProvider).value?.id;
     final state = ref.watch(communityStateProvider(id));
     final people = ref.watch(peopleProvider((eventId: id, q: _q)));
+    final peopleValue = ref.owned(people); // nobody else's list, whatever the provider still holds
+    final stateValue = ref.owned(state);
 
-    final err = people.hasError && people.value == null ? people.error : null;
+    final err = people.hasError && peopleValue == null ? people.error : null;
     if (err is ApiException && (err.isForbidden || err.isNotFound || err.isUnauthorized)) {
       _leave('/event/$id/guide'); // no ticket any more, or community went off: back to the guide, which sorts out where to go
     }
@@ -96,10 +98,10 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           ],
         ]));
 
-    final items = [for (final p in people.value?.items ?? const <CommunityPerson>[]) if (!(p.userId == me && _iAmListed == false)) p];
-    final next = people.value?.next;
+    final items = [for (final p in peopleValue?.items ?? const <CommunityPerson>[]) if (!(p.userId == me && _iAmListed == false)) p];
+    final next = peopleValue?.next;
     final List<Widget> rest;
-    if (people.value == null) {
+    if (peopleValue == null) {
       if (err is ApiException && err.isGone) {
         rest = [message(t.communityClosed)];
       } else if (people.hasError) {
@@ -116,7 +118,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (people.value!.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t.communityTryAgain, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
+              if (peopleValue.moreFailed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t.communityTryAgain, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error))),
               OutlinedButton(
                 key: const Key('attendeesMore'),
                 style: E360Buttons.outline,
@@ -129,7 +131,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(t.communityAttendees)),
+      appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityAttendees)),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.read(privatePhotoProvider.notifier).retryFailed();
@@ -142,7 +144,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (state.value case final s?) ...[MyListingCard(eventId: id, state: s, onApplied: (a) => setState(() => _iAmListed = a.listingState == 'LISTED')), const SizedBox(height: 12)],
+            if (stateValue case final s?) ...[MyListingCard(eventId: id, state: s, onApplied: (a) => setState(() => _iAmListed = a.listingState == 'LISTED')), const SizedBox(height: 12)],
             TextField(
               key: const Key('attendeesSearch'),
               controller: _ctl,
