@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/select_chip.dart';
 import '../widgets/group_chips.dart';
 import '../widgets/guide_gate.dart';
 import 'session_screen.dart';
@@ -52,29 +53,12 @@ class _ProgrammeState extends ConsumerState<_Programme> {
     final initial = days.indexWhere((d) => d.day == today);
 
     // The selected fill is the primary colour: the label and the tick must read on it (as the organizer app's filter chips do).
-    final chipTheme = Theme.of(context);
-    TextStyle? chipLabel(bool selected) =>
-        selected ? chipTheme.chipTheme.labelStyle?.copyWith(color: chipTheme.colorScheme.onPrimary) ?? TextStyle(color: chipTheme.colorScheme.onPrimary) : null;
 
     Widget switcher() => Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
-            ChoiceChip(
-              key: const Key('programmeMine'),
-              label: Text(t.myProgramme),
-              selected: _mine,
-              labelStyle: chipLabel(_mine),
-              checkmarkColor: chipTheme.colorScheme.onPrimary,
-              onSelected: (_) => setState(() => _mine = true),
-            ),
-            ChoiceChip(
-              key: const Key('programmeAll'),
-              label: Text(t.allSessions),
-              selected: !_mine,
-              labelStyle: chipLabel(!_mine),
-              checkmarkColor: chipTheme.colorScheme.onPrimary,
-              onSelected: (_) => setState(() => _mine = false),
-            ),
+            selectChip(context, key: const Key('programmeMine'), label: Text(t.myProgramme), selected: _mine, onSelected: () => setState(() => _mine = true)),
+            selectChip(context, key: const Key('programmeAll'), label: Text(t.allSessions), selected: !_mine, onSelected: () => setState(() => _mine = false)),
           ]),
         );
 

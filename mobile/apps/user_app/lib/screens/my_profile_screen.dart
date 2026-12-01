@@ -8,8 +8,10 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app/community_providers.dart';
 import '../app/community_text.dart';
+import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/post_sheet.dart' show RuneLimit;
 import '../widgets/private_photo.dart';
 
 /// A photo the person chose, in memory only until it is uploaded.
@@ -361,11 +363,11 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         Text(t.profileIntro, key: const Key('profileIntro'), style: theme.textTheme.bodyMedium),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         field(const Key('profileNameField'), _name, t.profileName, maxLength: 60, error: _nameError, help: t.profileNameHelp),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text(t.profilePhoto, style: theme.textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Row(children: [
           PrivatePhoto(_photoUrl, name: _name.text, size: 72),
           const SizedBox(width: 16),
@@ -383,16 +385,31 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
         ]),
         if (_photoError != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_photoError!, key: const Key('profilePhotoError'), style: TextStyle(color: theme.colorScheme.error))),
         if (_photoUrl != null) tick(const Key('showPhoto'), _showPhoto, (v) => _showPhoto = v),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         field(const Key('profileCompanyField'), _company, t.profileCompany, maxLength: 80),
         tick(const Key('showCompany'), _showCompany, (v) => _showCompany = v),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         field(const Key('profileJobTitleField'), _jobTitle, t.profileJobTitle, maxLength: 80),
         tick(const Key('showJobTitle'), _showJobTitle, (v) => _showJobTitle = v),
-        const SizedBox(height: 8),
-        field(const Key('profileHeadlineField'), _headline, t.profileHeadline, maxLength: 160),
+        const SizedBox(height: 4),
+        TextField(
+          key: const Key('profileHeadlineField'),
+          controller: _headline,
+          minLines: 2,
+          maxLines: 4,
+          keyboardType: TextInputType.multiline,
+          textCapitalization: TextCapitalization.sentences,
+          inputFormatters: const [RuneLimit(160)], // the server counts code points
+          decoration: InputDecoration(
+            labelText: t.profileHeadline,
+            alignLabelWithHint: true,
+            // The counter sits in the field (no row of its own) so the form does not grow by more than the second line.
+            suffix: Text(t.postCounter(formatCount(_headline.text.runes.length, lang), formatCount(160, lang)), key: const Key('profileHeadlineCounter'), style: theme.textTheme.bodySmall),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
         tick(const Key('showHeadline'), _showHeadline, (v) => _showHeadline = v),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text(t.profileContacts, style: theme.textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(t.profileContactsHint, style: theme.textTheme.bodySmall),

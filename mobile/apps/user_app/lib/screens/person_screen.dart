@@ -97,7 +97,7 @@ class _PersonBodyState extends ConsumerState<_PersonBody> {
         Text(label, style: theme.textTheme.bodySmall),
         selectable ? SelectableText(c.value, key: Key('contactValue-$i'), style: theme.textTheme.titleMedium) : Text(c.value, style: theme.textTheme.titleMedium),
       ]);
-      final row = Row(children: [Expanded(child: text), if (uri != null && !selectable) Icon(icon, color: theme.colorScheme.primary)]);
+      final row = Row(children: [Icon(icon, color: uri != null && !selectable ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant), const SizedBox(width: 12), Expanded(child: text)]);
       return Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Material(

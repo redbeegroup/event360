@@ -257,6 +257,12 @@ List<String> shown(WidgetTester tester) {
 
 const serverEnglish = 'SERVER ENGLISH TEXT';
 
+/// Scrolls the page's list until [f] is on screen.
+Future<void> see2(WidgetTester tester, Finder f) async {
+  await tester.scrollUntilVisible(f, 200, scrollable: find.byType(Scrollable).first);
+  await tester.pumpAndSettle();
+}
+
 /// Scrolls the Looking for list until [f] is on screen (the first Scrollable of a tabbed page is the pager itself).
 Future<void> seeNeeds(WidgetTester tester, Finder f) async {
   await tester.scrollUntilVisible(f, 200, scrollable: find.descendant(of: key('needsList-NEED'), matching: find.byType(Scrollable)).first);
@@ -1361,6 +1367,61 @@ void main() {
       api.postsGate!.complete();
       await tester.pumpAndSettle();
       expect(find.descendant(of: key('needsList-OFFER'), matching: find.text('A late offer')), findsOneWidget);
+      await h.finish();
+    });
+  });
+
+  // ───── Run-through fixes ─────
+
+  group('run-through fixes', () {
+    for (final lang in ['en', 'my']) {
+      testWidgets('the report reason has its own wrapping label (not a floating one that is cut off) at 2x, $lang', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (h, _) = await pumpPosts(tester, lang: lang, setup: postsSetup(), route: needsRoute);
+        tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+        await seeNeeds(tester, key('postReport-p1'));
+        await tester.tap(key('postReport-p1'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(key('reportReason')).decoration!.labelText, isNull);
+        final label = find.descendant(of: key('reportDialog'), matching: find.byWidgetPredicate((w) => w is Text && w.data == (lang == 'en' ? 'Reason (optional)' : 'အကြောင်းရင်း (မဖြည့်လည်းရ)')));
+        expect(label, findsOneWidget);
+        expect(tester.widget<Text>(label).maxLines, isNull);
+        expect(tester.getSize(label).width, lessThanOrEqualTo(tester.getSize(key('reportReason')).width + 1));
+        await h.finish();
+      });
+
+      testWidgets('my profile: the short line is several lines with a counter that stops at 160, $lang', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (h, api) = await pumpPosts(tester, lang: lang, setup: postsSetup(more: (a) => a.profile = {...a.profile, 'headline': 'I help growers and buyers meet before the harvest season starts every year', 'showHeadline': true}));
+        tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+        await h.go('/profile/me');
+        await see2(tester, key('profileHeadlineField'));
+        final field = tester.widget<TextField>(key('profileHeadlineField'));
+        expect(field.minLines, 2);
+        expect(field.maxLines, greaterThanOrEqualTo(3));
+        expect(find.descendant(of: key('profileHeadlineField'), matching: find.byType(EditableText)), findsOneWidget);
+        await tester.enterText(key('profileHeadlineField'), 'မြန်မာ' * 40); // 240 code points
+        await tester.pump();
+        expect(tester.widget<Text>(key('profileHeadlineCounter')).data, lang == 'en' ? '160/160' : '၁၆၀/၁၆၀');
+        // it shows more than one line: taller than a single-line field
+        expect(tester.getSize(find.descendant(of: key('profileHeadlineField'), matching: find.byType(EditableText))).height, greaterThan(60), reason: 'two lines of 2x text, not one');
+        expect(api.saved, isEmpty);
+        await h.finish();
+      });
+    }
+
+    testWidgets('the person page gives every contact kind an icon', (tester) async {
+      final (h, _) = await pumpPosts(tester, setup: postsSetup(more: (a) {
+        a.persons['u-aye'] = {...aye, 'contacts': [contact('EMAIL', 'aye@example.com'), contact('PHONE', '+95 9 7900 12345'), contact('LINK', 'https://example.com/aye'), contact('PHONE', 'not a number')]};
+      }), route: '/event/c1/guide/attendee/u-aye');
+      for (final i in [0, 1, 2, 3]) {
+        expect(find.descendant(of: key('personPage'), matching: find.byIcon(const [Icons.mail_outline, Icons.call_outlined, Icons.open_in_new, Icons.call_outlined][i])), findsWidgets);
+      }
+      expect(find.byIcon(Icons.call_outlined), findsNWidgets(2));
+      expect(find.byIcon(Icons.mail_outline), findsOneWidget);
+      expect(find.byIcon(Icons.open_in_new), findsOneWidget);
       await h.finish();
     });
   });

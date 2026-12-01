@@ -10,6 +10,7 @@ import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import 'community_section.dart';
+import 'select_chip.dart';
 
 /// Cuts what is typed to [max] code points (the server counts code points, not the grapheme clusters a text field counts by default,
 /// which for Myanmar are fewer).
@@ -114,8 +115,8 @@ class _PostSheetState extends ConsumerState<PostSheet> {
         Text(t.postSheetTitle, style: theme.textTheme.titleLarge),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 4, children: [
-          ChoiceChip(key: const Key('postKind-NEED'), label: Text(t.needsLooking), selected: _kind == 'NEED', onSelected: (_) => setState(() => _kind = 'NEED')),
-          ChoiceChip(key: const Key('postKind-OFFER'), label: Text(t.needsOffering), selected: _kind == 'OFFER', onSelected: (_) => setState(() => _kind = 'OFFER')),
+          selectChip(context, key: const Key('postKind-NEED'), label: Text(t.needsLooking), selected: _kind == 'NEED', onSelected: () => setState(() => _kind = 'NEED')),
+          selectChip(context, key: const Key('postKind-OFFER'), label: Text(t.needsOffering), selected: _kind == 'OFFER', onSelected: () => setState(() => _kind = 'OFFER')),
         ]),
         const SizedBox(height: 12),
         TextField(
@@ -190,13 +191,14 @@ class _ReportDialogState extends State<_ReportDialog> {
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(t.postReportBody),
         const SizedBox(height: 12),
+        Text(t.postReportReason, style: Theme.of(context).textTheme.bodySmall), // a line of its own: a floating label would be cut off in a long language
+        const SizedBox(height: 4),
         TextField(
           key: const Key('reportReason'),
           controller: _reason,
           minLines: 1,
           maxLines: 3,
           inputFormatters: const [RuneLimit(200)],
-          decoration: InputDecoration(labelText: t.postReportReason),
         ),
       ]),
       actions: [

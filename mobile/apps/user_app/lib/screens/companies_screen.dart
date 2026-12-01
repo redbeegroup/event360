@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/community_gate.dart';
+import '../widgets/select_chip.dart';
 
 /// The companies a visitor of the public event page may see: only when the organizer made them public. Holders-only companies come from the
 /// guide (the holder's community answer) and never through here.
@@ -93,8 +94,8 @@ class _CompaniesPageState extends ConsumerState<_CompaniesPage> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Wrap(spacing: 8, runSpacing: 4, children: [
-                ChoiceChip(key: const Key('companyFilter-all'), label: Text(t.companiesAll), selected: filter == null, onSelected: (_) => setState(() => _filter = null)),
-                for (final l in labels) ChoiceChip(key: Key('companyFilter-$l'), label: Text(l), selected: filter == l, onSelected: (_) => setState(() => _filter = l)),
+                selectChip(context, key: const Key('companyFilter-all'), label: Text(t.companiesAll), selected: filter == null, onSelected: () => setState(() => _filter = null)),
+                for (final l in labels) selectChip(context, key: Key('companyFilter-$l'), label: Text(l), selected: filter == l, onSelected: () => setState(() => _filter = l)),
               ]),
             ),
           for (final c in shown)
