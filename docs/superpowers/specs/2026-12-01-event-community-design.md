@@ -1,6 +1,6 @@
 # Event community — design (round 3 of 3)
 
-Date: 2026-12-01. Status: awaiting approval.
+Date: 2026-12-01. Status: approved.
 
 Rounds 1 (event guide) and 2 (conference guide) are live. This round adds the community side of an event: who's
 attending, a company directory, and needs and leads.
