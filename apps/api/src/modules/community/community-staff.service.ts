@@ -134,7 +134,7 @@ export class CommunityStaffService {
 
   /**
    * The switch and the three settings, in one transaction on the locked event row; only the fields sent are
-   * written. Re-review (published, unverified): switching on, changing the list mode, flipping companiesPublic
+   * written (switching on without a mode also writes OPT_IN). Re-review (published, unverified): switching on, changing the list mode, flipping companiesPublic
    * while there are companies; never switching off or needs and leads.
    * attendeeListDefaultSince: now when the event becomes "on + listed by default" without waiting for review; null
    * while that waits for review (onPublish sets it at publication) and whenever it stops being so. Listed by default
@@ -144,9 +144,13 @@ export class CommunityStaffService {
   async setSettings(orgId: string, id: string, dto: CommunitySettingsDto, orgVerified: boolean) {
     const { event, review } = await this.prisma.$transaction(async (tx) => {
       const { event: e, published } = await this.lockEditable(tx, orgId, id, orgVerified);
+      // Switching on comes back as opt-in unless the request says otherwise: a stored "listed by default" from
+      // before the switch-off is never revived without the organizer choosing it (and seeing its warning) again
+      const switchingOn = dto.enabled === true && !e.community;
+      const mode = dto.attendeeListMode ?? (switchingOn ? 'OPT_IN' : e.attendeeListMode);
       const next = {
         community: dto.enabled ?? e.community,
-        attendeeListMode: dto.attendeeListMode ?? e.attendeeListMode,
+        attendeeListMode: mode,
         companiesPublic: dto.companiesPublic ?? e.companiesPublic,
       };
       let review = false;
@@ -160,7 +164,7 @@ export class CommunityStaffService {
       const since = !isDefault ? null : wasDefault ? e.attendeeListDefaultSince : status === 'SUBMITTED' ? null : new Date();
       const data: Prisma.EventUpdateInput = {
         ...(dto.enabled !== undefined ? { community: dto.enabled } : {}),
-        ...(dto.attendeeListMode !== undefined ? { attendeeListMode: dto.attendeeListMode } : {}),
+        ...(mode !== e.attendeeListMode ? { attendeeListMode: mode } : {}),
         ...(dto.needsLeads !== undefined ? { needsLeads: dto.needsLeads } : {}),
         ...(dto.companiesPublic !== undefined ? { companiesPublic: dto.companiesPublic } : {}),
         ...(since?.getTime() !== e.attendeeListDefaultSince?.getTime() ? { attendeeListDefaultSince: since } : {}),

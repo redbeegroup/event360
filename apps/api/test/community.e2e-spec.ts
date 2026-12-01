@@ -154,9 +154,13 @@ run('Community: holder side', () => {
     const ev = await publishedEvent('Off', null);
     await prisma.event.update({ where: { id: ev.eventId }, data: { attendeeListMode: 'DEFAULT_LISTED', attendeeListDefaultSince: new Date(Date.now() - 60e3), companiesPublic: true, needsLeads: true } });
     await prisma.eventCompany.create({ data: { eventId: ev.eventId, name: 'Hidden Co' } });
-    for (const body of [(await http.get(`/v1/events/${ev.eventId}`).expect(200)).body, (await http.get(`/v1/organizations/${orgId}/events/${ev.eventId}`).set(O).expect(200)).body]) {
+    const pub = (await http.get(`/v1/events/${ev.eventId}`).expect(200)).body;
+    for (const body of [pub, (await http.get(`/v1/organizations/${orgId}/events/${ev.eventId}`).set(O).expect(200)).body]) {
       expect(body.community).toBe(false);
-      for (const k of ['attendeeListMode', 'needsLeads', 'companiesPublic', 'companies', 'attendeeListDefaultSince']) expect(body).not.toHaveProperty(k);
+      // the staff view carries the stored settings while off (never the public one); nothing else
+      const stored = body === pub ? [] : ['attendeeListMode', 'needsLeads', 'companiesPublic'];
+      for (const k of ['attendeeListMode', 'needsLeads', 'companiesPublic', 'companies', 'attendeeListDefaultSince']) expect([k, k in body]).toEqual([k, stored.includes(k)]);
+      if (body !== pub) expect(body).toMatchObject({ attendeeListMode: 'DEFAULT_LISTED', needsLeads: true, companiesPublic: true });
       expect(Object.keys(body).indexOf('community')).toBe(Object.keys(body).indexOf('conferenceGuide') + 1);
     }
     const H = await consumer();

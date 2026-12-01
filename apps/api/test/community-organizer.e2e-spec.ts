@@ -216,7 +216,12 @@ run('Community: organizer and admin side', () => {
     await settings(ev, { enabled: 'yes' }).expect(400);
     r = await settings(ev, { enabled: false }).expect(200);
     expect(r.body.community).toBe(false);
-    for (const k of ['attendeeListMode', 'needsLeads', 'companiesPublic', 'companies', 'attendeeListDefaultSince']) expect(r.body).not.toHaveProperty(k);
+    // the staff detail keeps showing the stored settings while off; the public one adds only community: false
+    expect(r.body).toMatchObject({ attendeeListMode: 'OPT_IN', needsLeads: true, companiesPublic: true });
+    for (const k of ['companies', 'attendeeListDefaultSince']) expect(r.body).not.toHaveProperty(k);
+    const pub = (await http.get(`/v1/events/${ev.eventId}`).expect(200)).body;
+    expect(pub.community).toBe(false);
+    for (const k of ['attendeeListMode', 'needsLeads', 'companiesPublic', 'companies', 'attendeeListDefaultSince']) expect(pub).not.toHaveProperty(k);
     // Not editable once cancelled (as the other editors)
     await prisma.event.update({ where: { id: ev.eventId }, data: { status: 'CANCELLED' } });
     await settings(ev, { enabled: true }).expect(409);
@@ -235,7 +240,7 @@ run('Community: organizer and admin side', () => {
     await settings(ev, { enabled: false }).expect(200);
     expect(await since(ev)).toBeNull();
     await new Promise((res) => setTimeout(res, 20));
-    await settings(ev, { enabled: true }).expect(200);
+    await settings(ev, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
     const s2 = await since(ev);
     expect(s2!.getTime()).toBeGreaterThan(s1!.getTime());
     await settings(ev, { attendeeListMode: 'OPT_IN' }).expect(200);
@@ -889,7 +894,8 @@ run('Community: organizer and admin side', () => {
       // Off and on at the same time: whichever wins, since agrees with the final state
       await settings(ev, { attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
       for (let i = 0; i < 4; i++) {
-        const rs = await Promise.all([settings(ev, { enabled: false }), settings(ev, { enabled: true }), settings(ev, { enabled: false }), settings(ev, { enabled: true })]);
+        const on = { enabled: true, attendeeListMode: 'DEFAULT_LISTED' };
+        const rs = await Promise.all([settings(ev, { enabled: false }), settings(ev, on), settings(ev, { enabled: false }), settings(ev, on)]);
         expect(rs.map((x) => x.status)).toEqual([200, 200, 200, 200]);
         const f = await prisma.event.findUniqueOrThrow({ where: { id: ev.eventId } });
         expect([f.community && f.attendeeListMode === 'DEFAULT_LISTED', f.attendeeListDefaultSince !== null]).toEqual([f.community, f.community]);
@@ -954,5 +960,45 @@ run('Community: organizer and admin side', () => {
     // ... and they do catch the common cases
     const [r] = await prisma.$queryRaw<{ a: boolean; b: boolean; c: boolean }[]>`SELECT ${'09 123 456 789'} ~ ${OBVIOUS_PHONE_SQL} AS a, ${'၀၉ ၁၂၃ ၄၅၆ ၇၈၉'} ~ ${OBVIOUS_PHONE_SQL} AS b, ${'မောင်မောင်'} ~ ${SURE_NAME_SQL} AS c`;
     expect(r).toEqual({ a: true, b: true, c: true });
+  });
+  it('switching on again without a mode comes back opt-in: default rows hidden, since null, new buyers not listed; an explicit mode is kept', async () => {
+    const ev = await publishedEvent(VO, 'BackOn');
+    await settings(ev, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+    const D = await consumer();
+    const J = await consumer();
+    await register(D, ev);
+    await register(J, ev);
+    await join(J, ev).expect(200);
+    expect(await listingRow(D, ev)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+    let r = await settings(ev, { enabled: false }).expect(200);
+    expect(r.body).toMatchObject({ community: false, attendeeListMode: 'DEFAULT_LISTED' }); // the stored mode is shown to staff
+    expect(await listingRow(D, ev)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' }); // off keeps rows
+    r = await settings(ev, { enabled: true }).expect(200);
+    expect(r.body).toMatchObject({ community: true, attendeeListMode: 'OPT_IN', attendeeListDefaultSince: null });
+    expect(await since(ev)).toBeNull();
+    expect(await listingRow(D, ev)).toMatchObject({ state: 'HIDDEN' });
+    expect(await listingRow(J, ev)).toMatchObject({ state: 'LISTED', source: 'JOINED' });
+    const N = await consumer();
+    await register(N, ev); // with the notice flag, but the event is opt-in now
+    expect(await listingRow(N, ev)).toBeNull();
+    // Off, then on with listed by default said explicitly: kept, since set now (no review for a verified organizer)
+    await settings(ev, { enabled: false }).expect(200);
+    const t = Date.now();
+    r = await settings(ev, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+    expect(r.body.attendeeListMode).toBe('DEFAULT_LISTED');
+    expect((await since(ev))!.getTime()).toBeGreaterThanOrEqual(t - 1000);
+    const M = await consumer();
+    await register(M, ev);
+    expect(await listingRow(M, ev)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+    // Changing the mode while off is kept when switching on with that same request's mode only
+    await settings(ev, { enabled: false }).expect(200);
+    await settings(ev, { attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+    r = await settings(ev, { enabled: true, needsLeads: true }).expect(200);
+    expect(r.body.attendeeListMode).toBe('OPT_IN');
+    // Unverified, published: on again explicitly as listed by default goes to review, since null until approved
+    const un = await communityEvent(UO, 'BackOnReview', { attendeeListMode: 'DEFAULT_LISTED', attendeeListDefaultSince: new Date() });
+    await settings(un, { enabled: false }).expect(200);
+    r = await settings(un, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+    expect([r.body.reReviewRequired, await status(un), await since(un)]).toEqual([true, 'SUBMITTED', null]);
   });
 });

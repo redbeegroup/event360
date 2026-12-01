@@ -209,7 +209,10 @@ export class EventsService implements OnModuleDestroy {
             ...(e.companiesPublic || staff ? { companies: full?.companies.map((c) => toCompanyDto(c, (k) => this.media.url(k))) ?? [] } : {}),
             ...(staff ? { attendeeListDefaultSince: e.attendeeListDefaultSince } : {}),
           }
-        : {}),
+        : // Staff see the stored settings while off too, so an editor can show what switching on would mean
+          staff
+          ? { attendeeListMode: e.attendeeListMode, needsLeads: e.needsLeads, companiesPublic: e.companiesPublic }
+          : {}),
     };
   }
 
