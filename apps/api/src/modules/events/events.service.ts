@@ -819,7 +819,13 @@ export class EventsService implements OnModuleDestroy {
     if (e.status !== 'SUBMITTED') throw new ConflictException(`Only SUBMITTED events can be approved (is ${e.status})`);
     const updated = await this.prisma.event.update({
       where: { id },
-      data: { status: 'PUBLISHED', publishedAt: e.publishedAt ?? new Date(), rejectionReason: null },
+      data: {
+        status: 'PUBLISHED',
+        publishedAt: e.publishedAt ?? new Date(),
+        rejectionReason: null,
+        // Listed by default starts counting when the setting takes effect: here, when it waited for review
+        ...(e.community && e.attendeeListMode === 'DEFAULT_LISTED' && !e.attendeeListDefaultSince ? { attendeeListDefaultSince: new Date() } : {}),
+      },
       include: staffInclude,
     });
     void this.notify.eventReviewed(e, true);

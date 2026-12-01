@@ -25,7 +25,7 @@ type Ev = { id: string; status: string; endsAt: Date; community: boolean; needsL
 type Access = Ev & { readable: boolean; postingOpen: boolean };
 
 /** One person's row as read together with the visibility condition (so a hide or refund cannot slip in between). */
-type PersonRow = {
+export type PersonRow = {
   user_id: string;
   display_name: string | null;
   source: 'JOINED' | 'DEFAULT';
@@ -39,15 +39,15 @@ type PersonRow = {
   show_photo: boolean | null;
 };
 /** Columns of PersonRow; the query must join `event_attendee_listings l` (this event) and `LEFT JOIN profiles pr`. */
-const PERSON_COLUMNS = Prisma.sql`u.id AS user_id, u.display_name, l.source::text AS source, pr.company, pr.job_title, pr.headline, pr.photo_key,
+export const PERSON_COLUMNS = Prisma.sql`u.id AS user_id, u.display_name, l.source::text AS source, pr.company, pr.job_title, pr.headline, pr.photo_key,
   pr.show_company, pr.show_job_title, pr.show_headline, pr.show_photo`;
-const personJoins = (eventId: string) => Prisma.sql`
+export const personJoins = (eventId: string) => Prisma.sql`
   JOIN event_attendee_listings l ON l.event_id = ${eventId}::uuid AND l.user_id = u.id
   LEFT JOIN profiles pr ON pr.user_id = u.id`;
 
-const encodeCursor = (a: string, b: string) => Buffer.from(JSON.stringify([a, b])).toString('base64url');
+export const encodeCursor = (a: string, b: string) => Buffer.from(JSON.stringify([a, b])).toString('base64url');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function decodeCursor(c: string | undefined): [string, string] | null {
+export function decodeCursor(c: string | undefined): [string, string] | null {
   if (!c) return null;
   try {
     const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8'));
@@ -57,26 +57,27 @@ function decodeCursor(c: string | undefined): [string, string] | null {
   }
   throw new BadRequestException('Invalid cursor');
 }
-const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+export const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 /** Photo version for cache busting: derived from the photo itself only, so it says nothing about other edits. */
-const photoVersion = (key: string) => createHash('sha256').update(key).digest('base64url').slice(0, 12);
+export const photoVersion = (key: string) => createHash('sha256').update(key).digest('base64url').slice(0, 12);
 
 /**
- * Reads rows in key order until `size + 1` rows with a real name are found (or the rows run out). SQL cannot tell a
+ * Reads rows in key order until `size + 1` rows with a real name (or that `keep` accepts) are found (or the rows run out). SQL cannot tell a
  * phone-like name, so those rows are dropped here; the page stays full and the cursor stays exact (it is the key
  * of the last row served).
  */
-async function realNamePage<T extends { display_name: string | null }>(
+export async function realNamePage<T extends { display_name: string | null }>(
   size: number,
   start: [string, string] | null,
   fetch: (after: [string, string] | null, limit: number) => Promise<T[]>,
   key: (r: T) => [string, string],
+  keep: (r: T) => boolean = (r) => hasRealName(r.display_name),
 ): Promise<{ items: T[]; next: [string, string] | null }> {
   const out: T[] = [];
   let after = start;
   for (;;) {
     const batch = await fetch(after, size + 1);
-    for (const r of batch) if (hasRealName(r.display_name) && out.length <= size) out.push(r);
+    for (const r of batch) if (keep(r) && out.length <= size) out.push(r);
     if (out.length > size || batch.length < size + 1) break;
     after = key(batch[batch.length - 1]);
   }

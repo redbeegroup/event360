@@ -301,5 +301,6 @@ export class PublicOrganizersController {
   imports: [TicketsModule],
   controllers: [PublicEventsController, OrganizerEventsController, AdminEventsController, OrgProfileController, PublicOrganizersController],
   providers: [EventsService, ConferenceGuideService],
+  exports: [EventsService],
 })
 export class EventsModule {}

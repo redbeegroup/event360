@@ -10,11 +10,16 @@ import { ProfilePhotoStore, StoredPhoto } from './photo-store';
 const PHONE_RE = /^\+?[0-9 ()-]{3,30}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function isHttpUrl(v: string): boolean {
-  if (/\s/.test(v)) return false;
+/**
+ * An http(s) link a person or organizer typed: no whitespace anywhere, and no userinfo (`https://user:pw@host`,
+ * `https://good.com@evil.com`), which hides the real host from the reader. An `@` in the path stays fine
+ * (`https://medium.com/@name`).
+ */
+export function isHttpUrl(v: string): boolean {
+  if (/[\s\u0085\u180e\u200b]/.test(v)) return false;
   try {
     const u = new URL(v);
-    return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.hostname;
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.hostname && !u.username && !u.password;
   } catch {
     return false;
   }

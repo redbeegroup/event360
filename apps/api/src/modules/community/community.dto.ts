@@ -69,3 +69,73 @@ export interface CommunityDto {
   myOpenPosts: number;
   companies: CompanyDto[];
 }
+
+// ───────────── Organizer and admin side ─────────────
+
+export const ATTENDEE_LIST_MODES = ['OPT_IN', 'DEFAULT_LISTED'] as const;
+
+/** PUT /v1/organizations/:orgId/events/:id/community: a missing field keeps its value. */
+export class CommunitySettingsDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional({ enum: ATTENDEE_LIST_MODES }) @IsOptional() @IsIn(ATTENDEE_LIST_MODES) attendeeListMode?: (typeof ATTENDEE_LIST_MODES)[number];
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() needsLeads?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() companiesPublic?: boolean;
+}
+
+export const STAFF_STATES = ['LISTED', 'REMOVED'] as const;
+
+export class StaffAttendeesQuery extends AttendeesQuery {
+  @ApiPropertyOptional({ enum: STAFF_STATES }) @IsOptional() @IsIn(STAFF_STATES) state?: (typeof STAFF_STATES)[number];
+}
+
+export class CursorQuery {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(400) cursor?: string;
+}
+
+export class ClearProfileDto {
+  @ApiPropertyOptional({ description: 'Delete the photo (and its stored file)' }) @IsOptional() @IsBoolean() photo?: boolean;
+  @ApiPropertyOptional({ description: 'Clear company, job title, short line and contact details' }) @IsOptional() @IsBoolean() text?: boolean;
+}
+
+export type ListingStateName = 'LISTED' | 'HIDDEN' | 'REMOVED';
+
+/**
+ * A person in the organizer's attendee view: what a holder sees (only fields the person shows; never contacts or
+ * the account phone), plus the listing state and how they got there. Hidden people are never in it.
+ */
+export interface StaffPersonDto extends PersonDto {
+  state: 'LISTED' | 'REMOVED';
+  source: 'JOINED' | 'DEFAULT';
+  visible: boolean;
+}
+
+export interface StaffPersonDetailDto extends StaffPersonDto {
+  contacts: { kind: string; value: string; label: string | null }[];
+}
+
+export interface ModerationPostDto {
+  id: string;
+  kind: PostKindName;
+  body: string;
+  createdAt: Date;
+  author: PersonDto & { state: ListingStateName | 'NONE' };
+  removedAt: Date | null;
+  deletedByAuthor: boolean;
+  reports: { count: number; reasons: string[] };
+}
+
+export interface AdminReportDto extends ModerationPostDto {
+  event: { id: string; title: string; organizationId: string };
+}
+
+/** What an admin sees of a profile: the fields the person shows (as other people see them); never the phone. */
+export interface AdminProfileDto {
+  userId: string;
+  name: string;
+  company: string | null;
+  jobTitle: string | null;
+  headline: string | null;
+  photoUrl: string | null;
+  contacts: { kind: string; value: string; label: string | null }[];
+  exists: boolean;
+}

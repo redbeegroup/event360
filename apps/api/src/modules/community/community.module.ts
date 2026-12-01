@@ -1,14 +1,19 @@
 import { Module } from '@nestjs/common';
 import { CommunityController } from './community.controller';
 import { CommunityService } from './community.service';
+import { CommunityStaffController } from './community-staff.controller';
+import { CommunityStaffService } from './community-staff.service';
+import { AdminCommunityController } from './admin-community.controller';
+import { EventsModule } from '../events/events.module';
 import { ProfileController } from './profile.controller';
 import { ProfileService } from './profile.service';
 import { ProfilePhotoStore, S3ProfilePhotoStore } from './photo-store';
 
-/** Event community: profiles and private photos; the holder side (attendee list, companies, posts). */
+/** Event community: profiles and private photos; the holder side (attendee list, companies, posts); the organizer and admin side. */
 @Module({
-  controllers: [ProfileController, CommunityController],
-  providers: [ProfileService, CommunityService, { provide: ProfilePhotoStore, useClass: S3ProfilePhotoStore }],
+  imports: [EventsModule],
+  controllers: [ProfileController, CommunityController, CommunityStaffController, AdminCommunityController],
+  providers: [ProfileService, CommunityService, CommunityStaffService, { provide: ProfilePhotoStore, useClass: S3ProfilePhotoStore }],
   exports: [ProfileService, ProfilePhotoStore, CommunityService],
 })
 export class CommunityModule {}
