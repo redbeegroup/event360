@@ -107,6 +107,8 @@ export interface StaffPersonDto extends PersonDto {
   state: 'LISTED' | 'REMOVED';
   source: 'JOINED' | 'DEFAULT';
   visible: boolean;
+  /** When the person was removed (REMOVED only; null when LISTED). A REMOVED person shows only name, state, source and this. */
+  removedAt: Date | null;
 }
 
 export interface StaffPersonDetailDto extends StaffPersonDto {

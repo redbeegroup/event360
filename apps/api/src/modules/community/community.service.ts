@@ -19,7 +19,7 @@ import {
 import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import { ProfileService } from './profile.service';
 import type { ContactDto } from './profile.dto';
-import { communityWindow, hasRealName, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
+import { communityWindow, hasRealName, SURE_NAME_SQL, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
 
 type Ev = { id: string; status: string; endsAt: Date; community: boolean; needsLeads: boolean; companiesPublic: boolean; attendeeListMode: 'OPT_IN' | 'DEFAULT_LISTED' };
 type Access = Ev & { readable: boolean; postingOpen: boolean };
@@ -64,7 +64,7 @@ export const photoVersion = (key: string) => createHash('sha256').update(key).di
 /**
  * Reads rows in key order until `size + 1` rows with a real name (or that `keep` accepts) are found (or the rows run out). SQL cannot tell a
  * phone-like name, so those rows are dropped here; the page stays full and the cursor stays exact (it is the key
- * of the last row served).
+ * of the last row served). After MAX_BATCHES reads a page may be short; its cursor is then the last row read.
  */
 export async function realNamePage<T extends { display_name: string | null }>(
   size: number,
@@ -75,15 +75,19 @@ export async function realNamePage<T extends { display_name: string | null }>(
 ): Promise<{ items: T[]; next: [string, string] | null }> {
   const out: T[] = [];
   let after = start;
-  for (;;) {
+  for (let i = 0; ; i++) {
     const batch = await fetch(after, size + 1);
     for (const r of batch) if (keep(r) && out.length <= size) out.push(r);
     if (out.length > size || batch.length < size + 1) break;
     after = key(batch[batch.length - 1]);
+    // A pathological run of dropped rows: serve what was found and continue from the last row read
+    if (i + 1 >= MAX_BATCHES) return { items: out, next: after };
   }
   const items = out.slice(0, size);
   return { items, next: out.length > size ? key(items[items.length - 1]) : null };
 }
+/** At most this many reads per page (the SQL prefilter already drops the obviously phone-like names). */
+export const MAX_BATCHES = 20;
 
 /**
  * Ticket-holder side of the event community. Every method starts with `access` (unknown event 404, no usable
@@ -150,18 +154,29 @@ export class CommunityService {
   private async summary(userId: string, e: Access): Promise<CommunityDto> {
     const eventId = e.id;
     // Counts match what is listed: the same condition, and the same real-name check on each name
+    // Counted in SQL: names that are surely real are counted there; only the rest are read and checked in code
+    type Tally = { kind: PostKindName | null; sure: bigint; doubtful: (string | null)[] | null };
+    const tally = (rows: Tally[], kind: PostKindName | null) =>
+      rows.filter((r) => r.kind === kind).reduce((n, r) => n + Number(r.sure) + (r.doubtful ?? []).filter((d) => hasRealName(d)).length, 0);
     const [row, people, posts, mine, companies] = await Promise.all([
       this.prisma.eventAttendeeListing.findUnique({ where: { eventId_userId: { eventId, userId } }, select: { state: true, source: true } }),
-      e.readable ? this.prisma.$queryRaw<{ display_name: string }[]>`SELECT u.display_name FROM users u WHERE ${visiblePeopleWhere(eventId)}` : [],
+      e.readable
+        ? this.prisma.$queryRaw<Tally[]>`
+            SELECT NULL AS kind, count(*) FILTER (WHERE u.display_name ~ ${SURE_NAME_SQL}) AS sure,
+                   array_agg(u.display_name) FILTER (WHERE u.display_name !~ ${SURE_NAME_SQL}) AS doubtful
+            FROM users u WHERE ${visiblePeopleWhere(eventId)}`
+        : [],
       e.readable && e.needsLeads
-        ? this.prisma.$queryRaw<{ kind: PostKindName; display_name: string }[]>`
-            SELECT p.kind::text AS kind, u.display_name FROM event_posts p JOIN users u ON u.id = p.user_id
-            WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND p.deleted_at IS NULL AND ${visiblePeopleWhere(eventId)}`
+        ? this.prisma.$queryRaw<Tally[]>`
+            SELECT p.kind::text AS kind, count(*) FILTER (WHERE u.display_name ~ ${SURE_NAME_SQL}) AS sure,
+                   array_agg(u.display_name) FILTER (WHERE u.display_name !~ ${SURE_NAME_SQL}) AS doubtful
+            FROM event_posts p JOIN users u ON u.id = p.user_id
+            WHERE p.event_id = ${eventId}::uuid AND p.removed_at IS NULL AND p.deleted_at IS NULL AND ${visiblePeopleWhere(eventId)}
+            GROUP BY p.kind`
         : [],
       this.prisma.eventPost.count({ where: { eventId, userId, removedAt: null, deletedAt: null } }),
       e.readable || e.companiesPublic ? this.prisma.eventCompany.findMany({ where: { eventId }, orderBy: COMPANY_ORDER }) : [],
     ]);
-    const shownPosts = posts.filter((p) => hasRealName(p.display_name));
     const state = row?.state ?? 'NONE';
     return {
       listing: { state, source: row?.source ?? null },
@@ -172,9 +187,9 @@ export class CommunityService {
       readable: e.readable,
       postingOpen: e.postingOpen,
       counts: {
-        people: people.filter((p) => hasRealName(p.display_name)).length,
-        needs: shownPosts.filter((p) => p.kind === 'NEED').length,
-        offers: shownPosts.filter((p) => p.kind === 'OFFER').length,
+        people: tally(people, null),
+        needs: tally(posts, 'NEED'),
+        offers: tally(posts, 'OFFER'),
       },
       myOpenPosts: mine,
       companies: companies.map((c) => toCompanyDto(c, (k) => this.media.url(k))),

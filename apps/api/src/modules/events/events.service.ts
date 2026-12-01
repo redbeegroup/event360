@@ -33,6 +33,15 @@ const REVIEWED_FIELDS: (keyof UpdateEventDto)[] = [
 export const EDITABLE_STATUSES: EventStatus[] = ['DRAFT', 'SUBMITTED', 'REJECTED', 'PUBLISHED'];
 const EDITABLE = EDITABLE_STATUSES;
 
+/**
+ * Extra data for every transition to PUBLISHED (approve, and submit by a verified organizer). Listed by default
+ * starts counting when the setting takes effect: when it waited for review (or the event was never published), that
+ * is now. An existing date is kept.
+ */
+export function onPublish(e: Pick<Event, 'community' | 'attendeeListMode' | 'attendeeListDefaultSince'>): { attendeeListDefaultSince?: Date } {
+  return e.community && e.attendeeListMode === 'DEFAULT_LISTED' && !e.attendeeListDefaultSince ? { attendeeListDefaultSince: new Date() } : {};
+}
+
 /** True when editing `changed` fields of a PUBLISHED event by an unverified organizer must send it back to review. */
 export function needsReReview(status: EventStatus, orgVerified: boolean, changed: readonly string[]): boolean {
   return status === 'PUBLISHED' && !orgVerified && (REVIEWED_FIELDS as readonly string[]).some((f) => changed.includes(f));
@@ -209,6 +218,12 @@ export class EventsService implements OnModuleDestroy {
   // Public responses are the same for everyone: keep them briefly per pod (see MicroCache)
   private readonly publicLists = new MicroCache<unknown>(publicCacheMs());
   private readonly publicEvents = new MicroCache<{ id: string; dto: unknown }>(publicCacheMs());
+
+  /** Drops an event's public detail from this pod's cache (keyed by id and by slug) after an edit that hides something. */
+  forgetPublic(e: { id: string; slug: string }) {
+    this.publicEvents.delete(e.id);
+    this.publicEvents.delete(e.slug);
+  }
 
   listPublic(q: ListEventsQuery) {
     const key = JSON.stringify(Object.entries(q ?? {}).sort());
@@ -525,7 +540,7 @@ export class EventsService implements OnModuleDestroy {
     const updated = await this.prisma.event.update({
       where: { id },
       data: orgVerified
-        ? { status: 'PUBLISHED', publishedAt: now, submittedAt: now, rejectionReason: null }
+        ? { status: 'PUBLISHED', publishedAt: now, submittedAt: now, rejectionReason: null, ...onPublish(e) }
         : { status: 'SUBMITTED', submittedAt: now, rejectionReason: null },
       include: staffInclude,
     });
@@ -823,8 +838,7 @@ export class EventsService implements OnModuleDestroy {
         status: 'PUBLISHED',
         publishedAt: e.publishedAt ?? new Date(),
         rejectionReason: null,
-        // Listed by default starts counting when the setting takes effect: here, when it waited for review
-        ...(e.community && e.attendeeListMode === 'DEFAULT_LISTED' && !e.attendeeListDefaultSince ? { attendeeListDefaultSince: new Date() } : {}),
+        ...onPublish(e),
       },
       include: staffInclude,
     });

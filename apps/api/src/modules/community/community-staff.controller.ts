@@ -67,14 +67,14 @@ export class CommunityStaffController {
   @HttpCode(200)
   async remove(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) userId: string, @CurrentUser() u: AuthUser) {
     await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.staff.removePerson(orgId, id, userId);
+    return this.staff.removePerson(orgId, id, userId, u.sub);
   }
 
   @Post('community/attendees/:userId/restore')
   @HttpCode(200)
   async restore(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) userId: string, @CurrentUser() u: AuthUser) {
     await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.staff.restorePerson(orgId, id, userId);
+    return this.staff.restorePerson(orgId, id, userId, u.sub);
   }
 
   @Get('community/posts')

@@ -38,19 +38,29 @@ export class MicroCache<T> {
   }
 
   private refresh(key: string, load: () => Promise<T>): Promise<T> {
-    const p = load()
+    const p: Promise<T> = load()
       .then((value) => {
+        // A load that started before delete(key) must not put the old value back
+        if (this.inflight.get(key) !== p) return value;
         if (this.entries.size >= this.maxEntries) this.entries.delete(this.entries.keys().next().value as string);
         this.entries.set(key, { at: Date.now(), value });
         return value;
       })
-      .finally(() => this.inflight.delete(key));
+      .finally(() => {
+        if (this.inflight.get(key) === p) this.inflight.delete(key);
+      });
     this.inflight.set(key, p);
     return p;
   }
 
   clear() {
     this.entries.clear();
+  }
+
+  /** Forgets one key on this pod (other pods keep theirs until it expires). */
+  delete(key: string) {
+    this.entries.delete(key);
+    this.inflight.delete(key);
   }
 }
 

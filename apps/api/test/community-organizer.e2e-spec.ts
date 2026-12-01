@@ -11,6 +11,8 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { ProfilePhotoStore, StoredPhoto } from '../src/modules/community/photo-store';
+import { isPhoneLike } from '../src/modules/community/names';
+import { hasRealName, OBVIOUS_PHONE_SQL, SURE_NAME_SQL } from '../src/modules/community/visibility';
 import { NotifyService } from '../src/modules/notifications/notify.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 
@@ -34,7 +36,7 @@ class MemoryPhotoStore extends ProfilePhotoStore {
 }
 
 const png = () => Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-const STAFF_PERSON_KEYS = ['userId', 'name', 'company', 'jobTitle', 'headline', 'photoUrl', 'listedByDefault', 'state', 'source', 'visible'];
+const STAFF_PERSON_KEYS = ['userId', 'name', 'company', 'jobTitle', 'headline', 'photoUrl', 'listedByDefault', 'state', 'source', 'visible', 'removedAt'];
 const MOD_POST_KEYS = ['id', 'kind', 'body', 'createdAt', 'author', 'removedAt', 'deletedByAuthor', 'reports'];
 const IMG_PREFIX = `${(process.env.S3_PREFIX ?? 'dev').replace(/\/+$/, '')}/images/`;
 
@@ -137,11 +139,15 @@ run('Community: organizer and admin side', () => {
     process.env.PAYMENTS_MOCK = 'true';
     process.env.PUBLIC_API_URL ??= 'https://api.example';
     process.env.SETTINGS_KEY ??= randomBytes(32).toString('base64');
+    const cacheMs = process.env.PUBLIC_CACHE_MS;
+    process.env.PUBLIC_CACHE_MS = '60000'; // the public event cache on, to see edits clear it
     const mod = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(ProfilePhotoStore).useValue(store).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('v1', { exclude: ['healthz', 'readyz'] });
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     await app.init();
+    if (cacheMs === undefined) delete process.env.PUBLIC_CACHE_MS;
+    else process.env.PUBLIC_CACHE_MS = cacheMs;
     http = new Proxy({} as ReturnType<typeof request>, { get: (_t, m: string) => (request(app.getHttpServer()) as any)[m] });
     prisma = app.get(PrismaService);
     notify = app.get(NotifyService);
@@ -459,6 +465,9 @@ run('Community: organizer and admin side', () => {
     await register(Hd, ev);
     await join(Hd, ev, false).expect(200);
     const R = await consumer('Daw Removed');
+    await http.put('/v1/me/profile').set(R.h).send({ company: 'RemovedCo', showCompany: true, jobTitle: 'RemovedJob', showJobTitle: true, headline: 'RemovedLine', showHeadline: true, contacts: [{ kind: 'EMAIL', value: 'removed@r.example', label: null, show: true }] }).expect(200);
+    await http.put('/v1/me/profile/photo').set(R.h).attach('file', png(), 'a.png').expect(200);
+    await http.put('/v1/me/profile').set(R.h).send({ showPhoto: true }).expect(200);
     await register(R, ev, false);
     await join(R, ev).expect(200);
     await remove(ev, R.id).expect(200);
@@ -481,9 +490,11 @@ run('Community: organizer and admin side', () => {
     expect(d).toMatchObject({ name: 'Aye Default', company: 'ShownCo', jobTitle: null, headline: null, listedByDefault: true, state: 'LISTED', source: 'DEFAULT', visible: true });
     expect(d.photoUrl).toMatch(new RegExp(`^${ev.base}/community/attendees/${D.id}/photo\\?v=`));
     expect(j).toMatchObject({ name: 'Bo Joined', company: null, listedByDefault: false, state: 'LISTED', source: 'JOINED', visible: true });
-    expect(rr).toMatchObject({ name: 'Daw Removed', state: 'REMOVED', visible: false });
+    expect(rr).toMatchObject({ name: 'Daw Removed', company: null, jobTitle: null, headline: null, photoUrl: null, state: 'REMOVED', source: 'JOINED', visible: false });
+    expect(new Date(rr.removedAt).getTime()).toBeGreaterThan(Date.now() - 60e3);
+    expect(d.removedAt).toBeNull();
     const text = JSON.stringify(r.body);
-    for (const s of ['SecretTitle', 'SecretLine', 'HiddenCo', 'shown@d.example', 'hidden.example', 'HiddenLabel', 'Cho Hidden', Hd.id, Gone.id, Ph.id, 'contacts']) expect(text).not.toContain(s);
+    for (const s of ['RemovedCo', 'RemovedJob', 'RemovedLine', 'removed@r.example', 'SecretTitle', 'SecretLine', 'HiddenCo', 'shown@d.example', 'hidden.example', 'HiddenLabel', 'Cho Hidden', Hd.id, Gone.id, Ph.id, 'contacts']) expect(text).not.toContain(s);
     noPhone(text, D, J, Hd, R, Gone, Ph);
 
     // Filters and search (search only looks at what is shown)
@@ -505,7 +516,9 @@ run('Community: organizer and admin side', () => {
     expect(one.body).toMatchObject({ state: 'LISTED', visible: true });
     noPhone(JSON.stringify(one.body), D);
     one = await http.get(`${ev.base}/community/attendees/${R.id}`).set(ev.org.O).expect(200);
-    expect(one.body.state).toBe('REMOVED');
+    expect(one.body).toMatchObject({ state: 'REMOVED', company: null, jobTitle: null, headline: null, photoUrl: null, contacts: [] });
+    await http.get(`${ev.base}/community/attendees/${R.id}/photo`).set(ev.org.O).expect(404);
+    expect(await staffIds(ev, '?q=RemovedCo')).toEqual([]);
     for (const u of [Hd, Gone, Ph]) await http.get(`${ev.base}/community/attendees/${u.id}`).set(ev.org.O).expect(404);
     await http.get(`${ev.base}/community/attendees/${randomUUID()}`).set(ev.org.O).expect(404);
     // Photo: shown only
@@ -570,18 +583,16 @@ run('Community: organizer and admin side', () => {
     expect(r.body).toEqual({ userId: H.id, state: 'HIDDEN', source: 'JOINED' });
     expect(await holderList(V, ev)).toEqual([V.id]);
     expect(await staffIds(ev)).toEqual([V.id]);
-    expect((await restore(ev, H.id).expect(409)).body.reasonCode).toBe('NOT_REMOVED');
-    expect((await restore(ev, V.id).expect(409)).body.reasonCode).toBe('NOT_REMOVED');
+    await restore(ev, H.id).expect(404); // only a REMOVED row
+    await restore(ev, V.id).expect(404);
     await join(H, ev).expect(200);
     expect((await holderPosts(V, ev)).sort()).toEqual([P1, P2].sort());
 
-    // A ticket holder with no row: a REMOVED row is made, so they cannot join later
+    // A ticket holder who never joined: 404, no row made (same as an unknown person)
     const N = await consumer();
     await register(N, ev);
+    await remove(ev, N.id).expect(404);
     expect(await listingRow(N, ev)).toBeNull();
-    r = await remove(ev, N.id).expect(200);
-    expect(r.body).toEqual({ userId: N.id, state: 'REMOVED', source: 'JOINED' });
-    expect((await join(N, ev).expect(403)).body.reasonCode).toBe('LISTING_REMOVED');
     // Somebody with no part in the event: 404, no row
     const X = await consumer();
     await remove(ev, X.id).expect(404);
@@ -595,7 +606,15 @@ run('Community: organizer and admin side', () => {
     expect(await listingRow(H, ev)).toMatchObject({ state: 'REMOVED' });
     await http.put('/v1/me/profile').set(H.h).send({ displayName: 'New Me' }).expect(200);
     expect((await join(H, ev).expect(403)).body.reasonCode).toBe('LISTING_REMOVED');
-    expect(await staffIds(ev, '?state=REMOVED')).toEqual([H.id, N.id]); // 'New Me' sorts before 'Person …'
+    expect(await staffIds(ev, '?state=REMOVED')).toEqual([H.id]);
+    // Every action is in the audit log with who did it
+    const audit = await prisma.auditLog.findMany({ where: { entityType: 'event', entityId: ev.eventId }, orderBy: { createdAt: 'asc' } });
+    expect(audit.map((a) => [a.action, (a.data as any).userId])).toEqual([
+      ['community.person.remove', H.id],
+      ['community.person.restore', H.id],
+      ['community.person.remove', H.id],
+    ]);
+    expect(audit.every((a) => !!a.actorId)).toBe(true);
   });
 
   // ───────────── posts moderation ─────────────
@@ -652,9 +671,17 @@ run('Community: organizer and admin side', () => {
     await http.post(`${ev.base}/community/posts/${foreign}/remove`).set(ev.org.O).send({}).expect(404);
     expect((await modPosts(ev).expect(200)).body.items.map((p: any) => p.id)).not.toContain(foreign);
     // A removed author's posts are listed for moderation (with the author's state)
+    await http.put('/v1/me/profile').set(K.h).send({ company: 'KCo', showCompany: true }).expect(200);
+    expect(((await modPosts(ev).expect(200)).body.items as any[]).find((p) => p.id === d).author.company).toBe('KCo');
     await remove(ev, K.id).expect(200);
     const after = (await modPosts(ev).expect(200)).body.items as any[];
-    expect(after.find((p) => p.id === d).author.state).toBe('REMOVED');
+    expect(after.find((p) => p.id === d).author).toMatchObject({ name: 'Author Two', company: null, state: 'REMOVED' });
+    expect(JSON.stringify(after)).not.toContain('KCo');
+    // ... and so does a hidden author's
+    await join(H, ev, false).expect(200);
+    await http.put('/v1/me/profile').set(H.h).send({ company: 'HCo', showCompany: true }).expect(200);
+    expect(JSON.stringify((await modPosts(ev).expect(200)).body)).not.toContain('HCo');
+    expect((await prisma.auditLog.findMany({ where: { entityType: 'event_post', entityId: b } })).map((a) => a.action)).toEqual(['community.post.remove']);
   });
 
   it('posts moderation pages by 30, reported first across pages', async () => {
@@ -772,5 +799,160 @@ run('Community: organizer and admin side', () => {
     expect(r.body).toMatchObject({ name: 'No Profile Row', exists: false, contacts: [], photoUrl: null });
     await http.post(`/v1/admin/community/profiles/${N.id}/clear`).set(A).send({ photo: true, text: true }).expect(200);
     expect(await prisma.profile.findUnique({ where: { userId: N.id } })).toBeNull();
+  });
+  // ───────────── review fixes ─────────────
+
+  it('remove only for a person on the list or with a post; 404 for anyone else, with no row change', async () => {
+    const ev = await communityEvent(VO, 'RemoveWho', { needsLeads: true });
+    const Hid = await consumer(); // hid themselves
+    await register(Hid, ev);
+    await join(Hid, ev).expect(200);
+    await join(Hid, ev, false).expect(200);
+    const Never = await consumer(); // holds a ticket, never joined
+    await register(Never, ev);
+    const Ref = await consumer(); // listed, then refunded, no posts
+    const o = await register(Ref, ev);
+    await join(Ref, ev).expect(200);
+    await prisma.ticket.updateMany({ where: { orderId: o.orderId }, data: { status: 'REFUNDED' } });
+    const Poster = await consumer(); // posted, then hid
+    await register(Poster, ev);
+    await join(Poster, ev).expect(200);
+    const P = await post(Poster, ev, 'mine');
+    await join(Poster, ev, false).expect(200);
+    const Deleted = await consumer(); // posted (reported), deleted it, hid
+    await register(Deleted, ev);
+    await join(Deleted, ev).expect(200);
+    const DP = await post(Deleted, ev, 'gone');
+    await http.post(`${holder(ev)}/posts/${DP}/report`).set(Never.h).send({}).expect(200);
+    await http.delete(`${holder(ev)}/posts/${DP}`).set(Deleted.h).expect(204);
+    await join(Deleted, ev, false).expect(200);
+    const before = await prisma.eventAttendeeListing.findMany({ where: { eventId: ev.eventId }, orderBy: { userId: 'asc' } });
+    for (const u of [Hid, Never, Ref, Deleted]) {
+      const r = await remove(ev, u.id);
+      expect([u.id, r.status, r.body.message]).toEqual([u.id, 404, 'Person not found']);
+    }
+    const r = await remove(ev, randomUUID());
+    expect([r.status, r.body.message]).toEqual([404, 'Person not found']);
+    expect(await prisma.eventAttendeeListing.findMany({ where: { eventId: ev.eventId }, orderBy: { userId: 'asc' } })).toEqual(before);
+    // A post in the event (not deleted by its author) is enough, whatever the listing
+    await remove(ev, Poster.id).expect(200);
+    expect(await listingRow(Poster, ev)).toMatchObject({ state: 'REMOVED' });
+    expect(P).toBeTruthy();
+  });
+
+  it('scripted remove → read → restore over every ticket holder yields no contact of anyone not already visible', async () => {
+    const ev = await communityEvent(VO, 'Script');
+    const people: { u: U; visible: boolean }[] = [];
+    for (const [i, kind] of ['listed', 'hidden', 'never', 'refunded', 'listed'].entries()) {
+      const u = await consumer(`Script ${i}`);
+      await http.put('/v1/me/profile').set(u.h).send({ company: `Co${i}-${tag}`, showCompany: true, contacts: [{ kind: 'EMAIL', value: `c${i}-${tag}@s.example`, label: null, show: true }] }).expect(200);
+      const o = await register(u, ev, false);
+      if (kind !== 'never') await join(u, ev).expect(200);
+      if (kind === 'hidden') await join(u, ev, false).expect(200);
+      if (kind === 'refunded') await prisma.ticket.updateMany({ where: { orderId: o.orderId }, data: { status: 'REFUNDED' } });
+      people.push({ u, visible: kind === 'listed' });
+    }
+    const seen: string[] = [];
+    for (const { u } of people) {
+      await remove(ev, u.id);
+      const r = await http.get(`${ev.base}/community/attendees/${u.id}`).set(ev.org.O);
+      if (r.status === 200) seen.push(JSON.stringify(r.body));
+      seen.push(JSON.stringify((await staffList(ev).expect(200)).body));
+      await restore(ev, u.id);
+    }
+    const all = seen.join('\n');
+    for (const { u, visible } of people) {
+      const i = people.findIndex((p) => p.u === u);
+      if (!visible) {
+        expect(all).not.toContain(`c${i}-${tag}@s.example`);
+        expect(all).not.toContain(`Co${i}-${tag}`);
+      }
+      noPhone(all, u);
+    }
+    // The ones who were not on the list have no row made by this
+    expect(await listingRow(people[2].u, ev)).toBeNull();
+    expect(await listingRow(people[1].u, ev)).toMatchObject({ state: 'HIDDEN' });
+  });
+
+  it('settings saves are serialized: concurrent saves never bring back listed by default or an old since after a hide', async () => {
+    for (let round = 0; round < 5; round++) {
+      const ev = await publishedEvent(VO, `Concurrent ${round}`);
+      await settings(ev, { enabled: true, attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+      const D = await consumer();
+      await register(D, ev);
+      expect(await listingRow(D, ev)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+      const [a, b] = await Promise.all([settings(ev, { attendeeListMode: 'OPT_IN' }), settings(ev, { needsLeads: true })]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      const e = await prisma.event.findUniqueOrThrow({ where: { id: ev.eventId } });
+      expect([e.attendeeListMode, e.attendeeListDefaultSince, e.needsLeads, e.community]).toEqual(['OPT_IN', null, true, true]);
+      expect(await listingRow(D, ev)).toMatchObject({ state: 'HIDDEN' });
+      // Off and on at the same time: whichever wins, since agrees with the final state
+      await settings(ev, { attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+      for (let i = 0; i < 4; i++) {
+        const rs = await Promise.all([settings(ev, { enabled: false }), settings(ev, { enabled: true }), settings(ev, { enabled: false }), settings(ev, { enabled: true })]);
+        expect(rs.map((x) => x.status)).toEqual([200, 200, 200, 200]);
+        const f = await prisma.event.findUniqueOrThrow({ where: { id: ev.eventId } });
+        expect([f.community && f.attendeeListMode === 'DEFAULT_LISTED', f.attendeeListDefaultSince !== null]).toEqual([f.community, f.community]);
+      }
+    }
+  });
+
+  it('since: rejected in review, organizer verified, then submit publishes directly: since is set', async () => {
+    const org = await mkOrg(`s${randomBytes(2).toString('hex')}`, false);
+    const ev = await communityEvent(org, 'SinceSubmit');
+    await settings(ev, { attendeeListMode: 'DEFAULT_LISTED' }).expect(200);
+    expect([await status(ev), await since(ev)]).toEqual(['SUBMITTED', null]);
+    await http.post(`/v1/admin/events/${ev.eventId}/reject`).set(A).send({ reason: 'Please check the attendee list setting' }).expect(200);
+    await prisma.organization.update({ where: { id: org.id }, data: { kycStatus: 'APPROVED' } });
+    const t = Date.now();
+    const r = await http.post(`${ev.base}/submit`).set(org.O).expect(200);
+    expect(r.body.status).toBe('PUBLISHED');
+    expect((await since(ev))!.getTime()).toBeGreaterThanOrEqual(t - 1000);
+    const B = await consumer();
+    await register(B, ev);
+    expect(await listingRow(B, ev)).toMatchObject({ state: 'LISTED', source: 'DEFAULT' });
+  });
+
+  it('companies: the same groups in another order is no change (no re-review); concurrent replaces never fail', async () => {
+    const ev = await communityEvent(UO, 'GroupOrder', { companiesPublic: true });
+    const g1 = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'G1' } });
+    const g2 = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'G2' } });
+    const c = await prisma.eventCompany.create({ data: { eventId: ev.eventId, name: 'Co', groupIds: [g1.id, g2.id] } });
+    let r = await companies(ev, [{ id: c.id, name: 'Co', groupIds: [g2.id, g1.id] }]).expect(200);
+    expect([r.body.reReviewRequired, await status(ev)]).toEqual([false, 'PUBLISHED']);
+    r = await companies(ev, [{ id: c.id, name: 'Co', groupIds: [g2.id] }]).expect(200);
+    expect([r.body.reReviewRequired, await status(ev)]).toEqual([true, 'SUBMITTED']);
+
+    const v = await communityEvent(VO, 'CompaniesRace');
+    const res = await Promise.all(Array.from({ length: 6 }, (_, i) => companies(v, [{ name: `A${i}` }, { name: `B${i}` }])));
+    expect(res.map((x) => x.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    const names = (await prisma.eventCompany.findMany({ where: { eventId: v.eventId }, orderBy: { sortOrder: 'asc' } })).map((x) => x.name);
+    expect(names).toHaveLength(2);
+    expect(names[0].slice(1)).toBe(names[1].slice(1));
+  });
+
+  it('settings and companies saves drop the cached public event (companies made holders-only are gone at once)', async () => {
+    const ev = await communityEvent(VO, 'Cache', { companiesPublic: true });
+    await companies(ev, [{ name: 'Public Co' }]).expect(200);
+    const slug = (await prisma.event.findUniqueOrThrow({ where: { id: ev.eventId } })).slug;
+    for (const key of [ev.eventId, slug]) expect((await http.get(`/v1/events/${key}`).expect(200)).body.companies.map((x: any) => x.name)).toEqual(['Public Co']);
+    await companies(ev, [{ name: 'Renamed Co' }]).expect(200);
+    for (const key of [ev.eventId, slug]) expect((await http.get(`/v1/events/${key}`).expect(200)).body.companies.map((x: any) => x.name)).toEqual(['Renamed Co']);
+    await settings(ev, { companiesPublic: false }).expect(200);
+    for (const key of [ev.eventId, slug]) expect((await http.get(`/v1/events/${key}`).expect(200)).body).not.toHaveProperty('companies');
+  });
+  it('SQL name prefilters agree with the checks in code', async () => {
+    const samples = [
+      '09 123 456 789', '+95 9 123-456-789', '(09) 123.456,789', '၀၉ ၁၂၃ ၄၅၆ ၇၈၉', '0912345', '12345', '123 45 6', '\t0912345678\n',
+      '０９１２３４５６７８', '09​12345678', '09ဝ12345678', 'ဝဝဝဝဝဝ', 'Ko Aung 2', 'မောင်မောင်', 'ဝင်း', 'ၿ123456', 'Ü', '张伟', 'สมชาย', '  ', '...',
+    ];
+    for (const n of samples) {
+      const [row] = await prisma.$queryRaw<{ obvious: boolean; sure: boolean }[]>`SELECT ${n} ~ ${OBVIOUS_PHONE_SQL} AS obvious, ${n} ~ ${SURE_NAME_SQL} AS sure`;
+      if (row.obvious) expect([n, isPhoneLike(n)]).toEqual([n, true]);
+      if (row.sure) expect([n, hasRealName(n)]).toEqual([n, true]);
+    }
+    // ... and they do catch the common cases
+    const [r] = await prisma.$queryRaw<{ a: boolean; b: boolean; c: boolean }[]>`SELECT ${'09 123 456 789'} ~ ${OBVIOUS_PHONE_SQL} AS a, ${'၀၉ ၁၂၃ ၄၅၆ ၇၈၉'} ~ ${OBVIOUS_PHONE_SQL} AS b, ${'မောင်မောင်'} ~ ${SURE_NAME_SQL} AS c`;
+    expect(r).toEqual({ a: true, b: true, c: true });
   });
 });

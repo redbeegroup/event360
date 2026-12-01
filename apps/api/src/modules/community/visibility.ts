@@ -16,14 +16,32 @@ export const READABLE_AFTER_END_MS = 7 * 86400e3;
  * own conditions (community on, the time window) are checked by the caller (see communityWindow).
  */
 export function visiblePeopleWhere(eventId: string): Prisma.Sql {
+  return visiblePeopleOn(Prisma.sql`${eventId}::uuid`);
+}
+
+/** visiblePeopleWhere for an event given as an SQL expression (e.g. `p.event_id`, across events). */
+export function visiblePeopleOn(event: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(
     u.display_name ~ '[^[:space:]]'
+    AND u.display_name !~ ${OBVIOUS_PHONE_SQL}
     AND EXISTS (SELECT 1 FROM event_attendee_listings l
-                WHERE l.event_id = ${eventId}::uuid AND l.user_id = u.id AND l.state = 'LISTED')
+                WHERE l.event_id = ${event} AND l.user_id = u.id AND l.state = 'LISTED')
     AND EXISTS (SELECT 1 FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
-                WHERE t.holder_user_id = u.id AND tt.event_id = ${eventId}::uuid AND t.status IN ('VALID', 'CHECKED_IN'))
+                WHERE t.holder_user_id = u.id AND tt.event_id = ${event} AND t.status IN ('VALID', 'CHECKED_IN'))
   )`;
 }
+
+/**
+ * SQL prefilters for names (PostgreSQL regular expressions, sent as parameters). Both are exact with respect to
+ * hasRealName, so they only save work:
+ * - OBVIOUS_PHONE_SQL: only spaces, `+().,/-` and 6 or more ASCII or Myanmar digits. Every such name is phone-like
+ *   (isPhoneLike strips those separators), so dropping it in SQL drops nothing hasRealName would keep.
+ * - SURE_NAME_SQL: contains an ASCII letter or a Myanmar letter other than wa (U+1000-U+102A without U+101D).
+ *   Such a name always has a non-space character and is never phone-like, so it is a real name without the check
+ *   in code; only the other names (rare) are read into Node and checked with hasRealName.
+ */
+export const OBVIOUS_PHONE_SQL = '^[[:space:]+().,/-]*([0-9\u1040-\u1049][[:space:]+().,/-]*){6,}$';
+export const SURE_NAME_SQL = '[A-Za-z\u1000-\u101C\u101E-\u102A]';
 
 /**
  * True when a display name is a real name: not null, not empty or whitespace-only, and not phone-like (names stored

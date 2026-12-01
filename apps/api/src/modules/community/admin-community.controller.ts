@@ -40,7 +40,7 @@ export class AdminCommunityController {
 
   @Post('profiles/:userId/clear')
   @HttpCode(200)
-  clear(@Param('userId', ParseUUIDPipe) userId: string, @Body() dto: ClearProfileDto) {
-    return this.staff.clearProfile(userId, dto);
+  clear(@Param('userId', ParseUUIDPipe) userId: string, @Body() dto: ClearProfileDto, @CurrentUser() u: AuthUser) {
+    return this.staff.clearProfile(userId, dto, u.sub);
   }
 }

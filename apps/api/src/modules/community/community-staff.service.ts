@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma, type Profile } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { MediaService } from '../media/media.module';
-import { EventsService } from '../events/events.service';
+import { EDITABLE_STATUSES, EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   decodeCursor,
@@ -32,7 +32,7 @@ import { CompanyItemDto } from './companies.dto';
 import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import type { ContactDto } from './profile.dto';
 import { isHttpUrl, ProfileService } from './profile.service';
-import { hasRealName, visiblePeopleWhere } from './visibility';
+import { hasRealName, visiblePeopleOn, visiblePeopleWhere } from './visibility';
 
 const nz = (v: string | null | undefined) => {
   const t = v?.trim();
@@ -40,7 +40,7 @@ const nz = (v: string | null | undefined) => {
 };
 const ADMIN_BASE = '/v1/admin/community/profiles';
 
-type StaffRow = PersonRow & { state: ListingStateName };
+type StaffRow = PersonRow & { state: ListingStateName; listing_updated_at: Date };
 type ModRow = Omit<PersonRow, 'source'> & {
   source: 'JOINED' | 'DEFAULT' | null;
   state: ListingStateName | 'NONE';
@@ -50,6 +50,7 @@ type ModRow = Omit<PersonRow, 'source'> & {
   created_at: Date;
   removed_at: Date | null;
   deleted_at: Date | null;
+  author_visible: boolean;
 };
 
 /** Shown contacts only (label and value), as a holder would see them. */
@@ -114,50 +115,75 @@ export class CommunityStaffService {
   // ───────────── settings ─────────────
 
   /**
-   * The switch and the three settings. Re-review (published, unverified): switching on, changing the list mode,
-   * flipping companiesPublic while there are companies; never switching off or needs and leads.
+   * Locks the event row for the rest of the transaction and checks it as editableForLists does (404 for another
+   * organization's event, 409 when not editable). `published`: a change of public content needs review.
+   */
+  private async lockEditable(tx: Prisma.TransactionClient, orgId: string, id: string, orgVerified: boolean) {
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid AND organization_id = ${orgId}::uuid FOR UPDATE`;
+    if (!locked.length) throw new NotFoundException('Event not found');
+    const event = await tx.event.findUniqueOrThrow({ where: { id } });
+    if (!EDITABLE_STATUSES.includes(event.status)) throw new ConflictException(`Cannot edit an event that is ${event.status}`);
+    return { event, published: event.status === 'PUBLISHED' && !orgVerified };
+  }
+
+  /** The staff detail plus reReviewRequired; this pod's public copy of the event is dropped (it may show less now). */
+  private async afterEdit(event: { id: string; slug: string }, review: boolean) {
+    this.events.forgetPublic(event);
+    return { ...(await this.events.afterListEdit(event.id, false)), reReviewRequired: review };
+  }
+
+  /**
+   * The switch and the three settings, in one transaction on the locked event row; only the fields sent are
+   * written. Re-review (published, unverified): switching on, changing the list mode, flipping companiesPublic
+   * while there are companies; never switching off or needs and leads.
    * attendeeListDefaultSince: now when the event becomes "on + listed by default" without waiting for review; null
-   * while that waits for review (approve() sets it) and whenever it stops being so. Listed by default back to opt-in
-   * hides everyone still LISTED by default (their row stays, so they are never listed by default again).
+   * while that waits for review (onPublish sets it at publication) and whenever it stops being so. Listed by default
+   * back to opt-in hides everyone still LISTED by default (their row stays, so they are never listed by default
+   * again).
    */
   async setSettings(orgId: string, id: string, dto: CommunitySettingsDto, orgVerified: boolean) {
-    const { needsReview: published, event: e } = await this.events.editableForLists(orgId, id, orgVerified);
-    const next = {
-      community: dto.enabled ?? e.community,
-      attendeeListMode: dto.attendeeListMode ?? e.attendeeListMode,
-      needsLeads: dto.needsLeads ?? e.needsLeads,
-      companiesPublic: dto.companiesPublic ?? e.companiesPublic,
-    };
-    let review = false;
-    if (published && next.community) {
-      if (!e.community || next.attendeeListMode !== e.attendeeListMode) review = true;
-      else if (next.companiesPublic !== e.companiesPublic) review = (await this.prisma.eventCompany.count({ where: { eventId: id } })) > 0;
-    }
-    const wasDefault = e.community && e.attendeeListMode === 'DEFAULT_LISTED';
-    const isDefault = next.community && next.attendeeListMode === 'DEFAULT_LISTED';
-    const status = review ? 'SUBMITTED' : e.status;
-    const since = !isDefault ? null : wasDefault ? e.attendeeListDefaultSince : status === 'SUBMITTED' ? null : new Date();
-    const backToOptIn = e.attendeeListMode === 'DEFAULT_LISTED' && next.attendeeListMode === 'OPT_IN';
-    await this.prisma.$transaction([
-      this.prisma.event.update({ where: { id }, data: { ...next, attendeeListDefaultSince: since } }),
-      ...(backToOptIn
-        ? [this.prisma.eventAttendeeListing.updateMany({ where: { eventId: id, state: 'LISTED', source: 'DEFAULT' }, data: { state: 'HIDDEN' } })]
-        : []),
-    ]);
-    return this.events.afterListEdit(id, review);
+    const { event, review } = await this.prisma.$transaction(async (tx) => {
+      const { event: e, published } = await this.lockEditable(tx, orgId, id, orgVerified);
+      const next = {
+        community: dto.enabled ?? e.community,
+        attendeeListMode: dto.attendeeListMode ?? e.attendeeListMode,
+        companiesPublic: dto.companiesPublic ?? e.companiesPublic,
+      };
+      let review = false;
+      if (published && next.community) {
+        if (!e.community || next.attendeeListMode !== e.attendeeListMode) review = true;
+        else if (next.companiesPublic !== e.companiesPublic) review = (await tx.eventCompany.count({ where: { eventId: id } })) > 0;
+      }
+      const wasDefault = e.community && e.attendeeListMode === 'DEFAULT_LISTED';
+      const isDefault = next.community && next.attendeeListMode === 'DEFAULT_LISTED';
+      const status = review ? 'SUBMITTED' : e.status;
+      const since = !isDefault ? null : wasDefault ? e.attendeeListDefaultSince : status === 'SUBMITTED' ? null : new Date();
+      const data: Prisma.EventUpdateInput = {
+        ...(dto.enabled !== undefined ? { community: dto.enabled } : {}),
+        ...(dto.attendeeListMode !== undefined ? { attendeeListMode: dto.attendeeListMode } : {}),
+        ...(dto.needsLeads !== undefined ? { needsLeads: dto.needsLeads } : {}),
+        ...(dto.companiesPublic !== undefined ? { companiesPublic: dto.companiesPublic } : {}),
+        ...(since?.getTime() !== e.attendeeListDefaultSince?.getTime() ? { attendeeListDefaultSince: since } : {}),
+        ...(review ? { status: 'SUBMITTED' as const, submittedAt: new Date() } : {}),
+      };
+      if (Object.keys(data).length) await tx.event.update({ where: { id }, data });
+      if (e.attendeeListMode === 'DEFAULT_LISTED' && next.attendeeListMode === 'OPT_IN') {
+        await tx.eventAttendeeListing.updateMany({ where: { eventId: id, state: 'LISTED', source: 'DEFAULT' }, data: { state: 'HIDDEN' } });
+      }
+      return { event: e, review };
+    });
+    return this.afterEdit(event, review);
   }
 
   // ───────────── companies ─────────────
 
-  /** Replace-all, matched by id. 409 while community is off. Re-review when public companies change. */
+  /**
+   * Replace-all, matched by id, in one transaction on the locked event row (concurrent saves run one after the
+   * other). 409 while community is off. Re-review when public companies change.
+   */
   async replaceCompanies(orgId: string, id: string, items: CompanyItemDto[], orgVerified: boolean) {
-    const { needsReview: published, event } = await this.events.editableForLists(orgId, id, orgVerified);
-    if (!event.community) throw new ConflictException({ message: 'The community is switched off for this event', reasonCode: 'COMMUNITY_OFF' });
     const given = items.map((x) => x.id).filter((x): x is string => !!x);
     if (new Set(given).size !== given.length) throw new BadRequestException('A company appears twice');
-    const existing = await this.prisma.eventCompany.findMany({ where: { eventId: id }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] });
-    const have = new Set(existing.map((c) => c.id));
-    for (const g of given) if (!have.has(g)) throw new BadRequestException('Unknown company');
     const rows = items.map((x, sortOrder) => {
       const name = x.name.trim();
       if (!name) throw new BadRequestException('A company needs a name');
@@ -180,22 +206,32 @@ export class CommunityStaffService {
       };
     });
     const groupIds = [...new Set(rows.flatMap((r) => r.groupIds))];
-    if (groupIds.length && (await this.prisma.eventGroup.count({ where: { id: { in: groupIds }, eventId: id } })) !== groupIds.length) throw new BadRequestException('Unknown group');
 
-    // What the public sees when companies are public: the list, in order
-    const sig = (c: Omit<(typeof rows)[number], 'sortOrder'>) =>
-      JSON.stringify([c.id, c.name, c.nameMy, c.logoKey, c.description, c.descriptionMy, c.website, c.label, c.labelMy, c.groupIds]);
-    const before = existing.map((c) => sig({ ...c, nameMy: nz(c.nameMy), logoKey: nz(c.logoKey), description: nz(c.description), descriptionMy: nz(c.descriptionMy), website: nz(c.website), label: nz(c.label), labelMy: nz(c.labelMy) }));
-    const after = rows.map((r) => sig(r));
-    const changed = before.length !== after.length || before.some((s, i) => s !== after[i]);
+    const { event, review } = await this.prisma.$transaction(async (tx) => {
+      const { event: e, published } = await this.lockEditable(tx, orgId, id, orgVerified);
+      if (!e.community) throw new ConflictException({ message: 'The community is switched off for this event', reasonCode: 'COMMUNITY_OFF' });
+      const existing = await tx.eventCompany.findMany({ where: { eventId: id }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] });
+      const have = new Set(existing.map((c) => c.id));
+      for (const g of given) if (!have.has(g)) throw new BadRequestException('Unknown company');
+      if (groupIds.length && (await tx.eventGroup.count({ where: { id: { in: groupIds }, eventId: id } })) !== groupIds.length) throw new BadRequestException('Unknown group');
 
-    await this.prisma.$transaction([
-      this.prisma.eventCompany.deleteMany({ where: { eventId: id, id: { notIn: given } } }),
-      ...rows.map(({ id: rowId, ...data }) =>
-        rowId ? this.prisma.eventCompany.update({ where: { id: rowId }, data }) : this.prisma.eventCompany.create({ data: { ...data, id: randomUUID(), eventId: id } }),
-      ),
-    ]);
-    return this.events.afterListEdit(id, published && event.companiesPublic && changed);
+      // What the public sees when companies are public: the list, in order (a company's groups in any order)
+      const sig = (c: Omit<(typeof rows)[number], 'sortOrder'>) =>
+        JSON.stringify([c.id, c.name, c.nameMy, c.logoKey, c.description, c.descriptionMy, c.website, c.label, c.labelMy, [...c.groupIds].sort()]);
+      const before = existing.map((c) => sig({ ...c, nameMy: nz(c.nameMy), logoKey: nz(c.logoKey), description: nz(c.description), descriptionMy: nz(c.descriptionMy), website: nz(c.website), label: nz(c.label), labelMy: nz(c.labelMy) }));
+      const after = rows.map((r) => sig(r));
+      const changed = before.length !== after.length || before.some((x, i) => x !== after[i]);
+      const review = published && e.companiesPublic && changed;
+
+      await tx.eventCompany.deleteMany({ where: { eventId: id, id: { notIn: given } } });
+      for (const { id: rowId, ...data } of rows) {
+        if (rowId) await tx.eventCompany.update({ where: { id: rowId }, data });
+        else await tx.eventCompany.create({ data: { ...data, id: randomUUID(), eventId: id } });
+      }
+      if (review) await tx.event.update({ where: { id }, data: { status: 'SUBMITTED', submittedAt: new Date() } });
+      return { event: e, review };
+    }, { timeout: 30_000 });
+    return this.afterEdit(event, review);
   }
 
   // ───────────── attendee moderation ─────────────
@@ -207,63 +243,75 @@ export class CommunityStaffService {
   private staffKeep(r: StaffRow) {
     return r.state === 'REMOVED' || hasRealName(r.display_name);
   }
+  /**
+   * A LISTED person as a holder sees them. A REMOVED person shows only what is needed to restore them: the name
+   * ('' when not a real name), state, source and when they were removed; nothing else, whatever their show flags.
+   */
   private staffPerson(base: string, r: StaffRow): StaffPersonDto {
-    return { ...this.person(r, `${base}/community/attendees`), state: r.state as 'LISTED' | 'REMOVED', source: r.source, visible: r.state === 'LISTED' };
+    if (r.state === 'REMOVED') {
+      return {
+        userId: r.user_id,
+        name: hasRealName(r.display_name) ? r.display_name : '',
+        company: null,
+        jobTitle: null,
+        headline: null,
+        photoUrl: null,
+        listedByDefault: r.source === 'DEFAULT',
+        state: 'REMOVED',
+        source: r.source,
+        visible: false,
+        removedAt: r.listing_updated_at,
+      };
+    }
+    return { ...this.person(r, `${base}/community/attendees`), state: 'LISTED', source: r.source, visible: true, removedAt: null };
   }
+  private static readonly STAFF_COLUMNS = Prisma.sql`${PERSON_COLUMNS}, l.state::text AS state, l.updated_at AS listing_updated_at`;
 
   async attendees(orgId: string, eventId: string, q: string | undefined, state: 'LISTED' | 'REMOVED' | undefined, cursor: string | undefined) {
     await this.staffEvent(orgId, eventId);
     const base = `/v1/organizations/${orgId}/events/${eventId}`;
     const term = q?.trim();
+    // Search looks at what is shown: the name, and the company of a LISTED person who shows it
     const search = term
-      ? Prisma.sql`AND (u.display_name ILIKE ${likePattern(term)} ESCAPE '\\' OR (pr.show_company AND pr.company ILIKE ${likePattern(term)} ESCAPE '\\'))`
+      ? Prisma.sql`AND (u.display_name ILIKE ${likePattern(term)} ESCAPE '\\' OR (l.state = 'LISTED' AND pr.show_company AND pr.company ILIKE ${likePattern(term)} ESCAPE '\\'))`
       : Prisma.empty;
-    const lower = term?.toLowerCase();
     const page = await realNamePage<StaffRow>(
       PEOPLE_PAGE,
       decodeCursor(cursor),
       (after, limit) => this.prisma.$queryRaw<StaffRow[]>`
-        SELECT ${PERSON_COLUMNS}, l.state::text AS state FROM users u ${personJoins(eventId)}
+        SELECT ${CommunityStaffService.STAFF_COLUMNS} FROM users u ${personJoins(eventId)}
         WHERE ${this.staffWhere(eventId)} ${state ? Prisma.sql`AND l.state = ${state}::"ListingState"` : Prisma.empty} ${search}
           ${after ? Prisma.sql`AND (COALESCE(u.display_name, ''), u.id) > (${after[0]}, ${after[1]}::uuid)` : Prisma.empty}
         ORDER BY COALESCE(u.display_name, ''), u.id
         LIMIT ${limit}`,
       (r) => [r.display_name ?? '', r.user_id],
       // A name that is not a real one is never served, so it cannot be what a search matched either
-      (r) => this.staffKeep(r) && (!lower || hasRealName(r.display_name) || (r.show_company === true && !!r.company?.toLowerCase().includes(lower))),
+      (r) => this.staffKeep(r) && (!term || hasRealName(r.display_name)),
     );
     return { items: page.items.map((r) => this.staffPerson(base, r)), nextCursor: page.next ? encodeCursor(...page.next) : null };
   }
 
+  /** One person: a LISTED person with the contacts they show (as a holder sees them); a REMOVED one with none. */
   async attendee(orgId: string, eventId: string, userId: string): Promise<StaffPersonDetailDto> {
     await this.staffEvent(orgId, eventId);
     const rows = await this.prisma.$queryRaw<(StaffRow & { contacts: unknown })[]>`
-      SELECT ${PERSON_COLUMNS}, l.state::text AS state, pr.contacts FROM users u ${personJoins(eventId)}
+      SELECT ${CommunityStaffService.STAFF_COLUMNS}, pr.contacts FROM users u ${personJoins(eventId)}
       WHERE u.id = ${userId}::uuid AND ${this.staffWhere(eventId)}`;
     const r = rows[0];
     if (!r || !this.staffKeep(r)) throw new NotFoundException('Person not found');
-    return { ...this.staffPerson(`/v1/organizations/${orgId}/events/${eventId}`, r), contacts: shownContacts(r.contacts) };
+    return { ...this.staffPerson(`/v1/organizations/${orgId}/events/${eventId}`, r), contacts: r.state === 'LISTED' ? shownContacts(r.contacts) : [] };
   }
 
+  /** The photo of a person a holder sees now, when they show one. Never a REMOVED person's. */
   async attendeePhoto(orgId: string, eventId: string, userId: string): Promise<StoredPhoto> {
     await this.staffEvent(orgId, eventId);
-    const rows = await this.prisma.$queryRaw<(StaffRow & { photo_key: string })[]>`
-      SELECT ${PERSON_COLUMNS}, l.state::text AS state FROM users u ${personJoins(eventId)}
-      WHERE u.id = ${userId}::uuid AND pr.show_photo AND pr.photo_key IS NOT NULL AND ${this.staffWhere(eventId)}`;
+    const rows = await this.prisma.$queryRaw<{ display_name: string | null; photo_key: string }[]>`
+      SELECT u.display_name, pr.photo_key FROM users u JOIN profiles pr ON pr.user_id = u.id
+      WHERE u.id = ${userId}::uuid AND pr.show_photo AND pr.photo_key IS NOT NULL AND ${visiblePeopleWhere(eventId)}`;
     const r = rows[0];
-    const bytes = r && this.staffKeep(r) ? await this.photos.get(r.photo_key) : null;
+    const bytes = r && hasRealName(r.display_name) ? await this.photos.get(r.photo_key) : null;
     if (!bytes) throw new NotFoundException('Photo not found');
     return bytes;
-  }
-
-  /** Someone with a part in this event: a listing row, a ticket they hold (any status), or a post. */
-  private async takesPart(eventId: string, userId: string) {
-    const [row, ticket, post] = await Promise.all([
-      this.prisma.eventAttendeeListing.findUnique({ where: { eventId_userId: { eventId, userId } }, select: { id: true } }),
-      this.prisma.ticket.findFirst({ where: { holderUserId: userId, ticketType: { eventId } }, select: { id: true } }),
-      this.prisma.eventPost.findFirst({ where: { eventId, userId }, select: { id: true } }),
-    ]);
-    return !!(row || ticket || post);
   }
 
   private async listingOf(eventId: string, userId: string) {
@@ -272,34 +320,47 @@ export class CommunityStaffService {
   }
 
   /**
-   * Remove: REMOVED (a row is made when the person has none). The person and their posts disappear for holders at
-   * once, they cannot join again, and deleting their profile keeps this. Never re-review.
+   * Remove: REMOVED. Only for a person a holder sees on the list now, or one with a post in this event that the
+   * author did not delete (a row is made when they have none); removing a REMOVED person again changes nothing.
+   * Anyone else is 404, the same as an unknown person. The person and their posts disappear for holders at once,
+   * they cannot join again, and deleting their profile keeps this. Audited; never re-review.
    */
-  async removePerson(orgId: string, eventId: string, userId: string) {
+  async removePerson(orgId: string, eventId: string, userId: string, actorId: string) {
     await this.staffEvent(orgId, eventId);
-    if (!(await this.takesPart(eventId, userId))) throw new NotFoundException('Person not found');
     const key = { eventId, userId };
-    let n = (await this.prisma.eventAttendeeListing.updateMany({ where: key, data: { state: 'REMOVED' } })).count;
-    if (!n) n = (await this.prisma.eventAttendeeListing.createMany({ data: [{ ...key, state: 'REMOVED', source: 'JOINED' }], skipDuplicates: true })).count;
-    if (!n) await this.prisma.eventAttendeeListing.updateMany({ where: key, data: { state: 'REMOVED' } }); // made meanwhile
+    const [seen, row, post] = await Promise.all([
+      this.prisma.$queryRaw<{ display_name: string | null }[]>`SELECT u.display_name FROM users u WHERE u.id = ${userId}::uuid AND ${visiblePeopleWhere(eventId)}`,
+      this.prisma.eventAttendeeListing.findUnique({ where: { eventId_userId: key }, select: { state: true } }),
+      this.prisma.eventPost.findFirst({ where: { eventId, userId, deletedAt: null }, select: { id: true } }),
+    ]);
+    if (row?.state === 'REMOVED') return this.listingOf(eventId, userId);
+    if (!(seen[0] && hasRealName(seen[0].display_name)) && !post) throw new NotFoundException('Person not found');
+    await this.prisma.$transaction(async (tx) => {
+      const n = (await tx.eventAttendeeListing.updateMany({ where: key, data: { state: 'REMOVED' } })).count;
+      if (!n) await tx.$executeRaw`INSERT INTO event_attendee_listings (id, event_id, user_id, state, source, created_at, updated_at)
+        VALUES (gen_random_uuid(), ${eventId}::uuid, ${userId}::uuid, 'REMOVED', 'JOINED', now(), now())
+        ON CONFLICT (event_id, user_id) DO UPDATE SET state = 'REMOVED', updated_at = now()`;
+      await tx.auditLog.create({ data: { actorId, action: 'community.person.remove', entityType: 'event', entityId: eventId, data: { userId } } });
+    });
     return this.listingOf(eventId, userId);
   }
 
-  /** Undo a removal: the person becomes HIDDEN and may join again themselves. 409 NOT_REMOVED otherwise. */
-  async restorePerson(orgId: string, eventId: string, userId: string) {
+  /** Undo a removal: the person becomes HIDDEN and may join again themselves. Only a REMOVED row; else 404. */
+  async restorePerson(orgId: string, eventId: string, userId: string, actorId: string) {
     await this.staffEvent(orgId, eventId);
-    const n = (await this.prisma.eventAttendeeListing.updateMany({ where: { eventId, userId, state: 'REMOVED' }, data: { state: 'HIDDEN' } })).count;
-    if (!n) {
-      if (!(await this.takesPart(eventId, userId))) throw new NotFoundException('Person not found');
-      throw new ConflictException({ message: 'This person was not removed', reasonCode: 'NOT_REMOVED' });
-    }
+    await this.prisma.$transaction(async (tx) => {
+      const n = (await tx.eventAttendeeListing.updateMany({ where: { eventId, userId, state: 'REMOVED' }, data: { state: 'HIDDEN' } })).count;
+      if (!n) throw new NotFoundException('Person not found');
+      await tx.auditLog.create({ data: { actorId, action: 'community.person.restore', entityType: 'event', entityId: eventId, data: { userId } } });
+    });
     return this.listingOf(eventId, userId);
   }
 
   // ───────────── posts moderation ─────────────
 
   private static readonly MOD_COLUMNS = Prisma.sql`p.id, p.kind::text AS kind, p.body, p.created_at, p.removed_at, p.deleted_at,
-    ${PERSON_COLUMNS}, COALESCE(l.state::text, 'NONE') AS state`;
+    ${PERSON_COLUMNS}, COALESCE(l.state::text, 'NONE') AS state,
+    COALESCE(l.state = 'LISTED' AND ${visiblePeopleOn(Prisma.sql`p.event_id`)}, false) AS author_visible`;
   private static readonly MOD_JOINS = Prisma.sql`JOIN users u ON u.id = p.user_id
     LEFT JOIN event_attendee_listings l ON l.event_id = p.event_id AND l.user_id = u.id
     LEFT JOIN profiles pr ON pr.user_id = u.id`;
@@ -318,13 +379,18 @@ export class CommunityStaffService {
         kind: r.kind,
         body: r.body,
         createdAt: r.created_at,
-        author: { ...this.person(r, null), state: r.state },
+        author: { ...this.author(r), state: r.state },
         removedAt: r.removed_at,
         deletedByAuthor: r.deleted_at !== null,
         reports: { count: mine.length, reasons: mine.map((x) => x.reason).filter((x): x is string => !!x) },
         row: r,
       };
     });
+  }
+  /** A post's author: what a holder sees while the author is visible; otherwise only the name (as stored, '' if not real). */
+  private author(r: ModRow): PersonDto {
+    if (r.author_visible && hasRealName(r.display_name)) return this.person(r, null);
+    return { userId: r.user_id, name: hasRealName(r.display_name) ? r.display_name : '', company: null, jobTitle: null, headline: null, photoUrl: null, listedByDefault: r.source === 'DEFAULT' };
   }
   private strip<T extends { row: unknown }>(x: T): Omit<T, 'row'> {
     const { row: _r, ...rest } = x;
@@ -362,15 +428,18 @@ export class CommunityStaffService {
     return x;
   }
 
-  /** Remove a post (organizer or admin): hidden from holders, kept for moderation. Idempotent; never re-review. */
-  private async markRemoved(postId: string, by: string) {
-    await this.prisma.eventPost.updateMany({ where: { id: postId, removedAt: null }, data: { removedAt: new Date(), removedById: by } });
+  /** Remove a post (organizer or admin): hidden from holders, kept for moderation. Idempotent; audited; never re-review. */
+  private async markRemoved(postId: string, by: string, role: 'ORGANIZER' | 'ADMIN') {
+    await this.prisma.$transaction(async (tx) => {
+      const p = await tx.eventPost.updateMany({ where: { id: postId, removedAt: null }, data: { removedAt: new Date(), removedById: by } });
+      if (p.count) await tx.auditLog.create({ data: { actorId: by, action: 'community.post.remove', entityType: 'event_post', entityId: postId, data: { by: role } } });
+    });
   }
 
   async removePost(orgId: string, eventId: string, postId: string, by: string): Promise<ModerationPostDto> {
     await this.staffEvent(orgId, eventId);
     await this.onePost(postId, eventId); // 404 unless in this event
-    await this.markRemoved(postId, by);
+    await this.markRemoved(postId, by, 'ORGANIZER');
     return this.strip(await this.onePost(postId, eventId));
   }
 
@@ -401,7 +470,7 @@ export class CommunityStaffService {
 
   async adminRemovePost(postId: string, by: string): Promise<AdminReportDto> {
     await this.onePost(postId, null);
-    await this.markRemoved(postId, by);
+    await this.markRemoved(postId, by, 'ADMIN');
     return this.toReport(await this.onePost(postId, null));
   }
 
@@ -429,9 +498,10 @@ export class CommunityStaffService {
   }
 
   /** Clears the photo (the stored file is deleted) and/or the text (company, job title, short line, contacts). */
-  async clearProfile(userId: string, dto: ClearProfileDto): Promise<AdminProfileDto> {
+  async clearProfile(userId: string, dto: ClearProfileDto, actorId: string): Promise<AdminProfileDto> {
     if (!dto.photo && !dto.text) throw new BadRequestException('Choose the photo, the text or both');
     if (!(await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } }))) throw new NotFoundException('User not found');
+    await this.prisma.auditLog.create({ data: { actorId, action: 'community.profile.clear', entityType: 'user', entityId: userId, data: { photo: !!dto.photo, text: !!dto.text } } });
     if (dto.text) await this.prisma.profile.updateMany({ where: { userId }, data: { company: null, jobTitle: null, headline: null, contacts: [] } });
     if (dto.photo) await this.profiles.clearPhoto(userId);
     return this.adminProfile(userId);
