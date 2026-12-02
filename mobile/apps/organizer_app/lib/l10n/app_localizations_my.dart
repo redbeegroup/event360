@@ -816,4 +816,37 @@ class L10nMy extends L10n {
   @override
   String get announceDailyLimit =>
       'ပွဲတစ်ခုအတွက် တစ်ရက်လျှင် ကြေညာချက် ၃ ခုအထိသာ ပို့နိုင်ပါသည်';
+
+  @override
+  String get groupsTitle => 'အုပ်စုများ';
+
+  @override
+  String get groupsNone => 'အုပ်စု မရှိပါ';
+
+  @override
+  String get groupsAll => 'အုပ်စုအားလုံး';
+
+  @override
+  String get groupsByHand => 'လက်ဖြင့် သတ်မှတ်ထား';
+
+  @override
+  String get groupsChange => 'အုပ်စုများ ပြောင်းရန်';
+
+  @override
+  String get groupsReset => 'လက်မှတ်အမျိုးအစားအတိုင်းသို့ ပြန်ရန်';
+
+  @override
+  String get groupsSave => 'အုပ်စုများ သိမ်းရန်';
+
+  @override
+  String groupsPickerTitle(String name) {
+    return '$name အတွက် အုပ်စုများ';
+  }
+
+  @override
+  String get groupsPickerHint =>
+      'ဤဧည့်သည် ပါဝင်သော အုပ်စုများကို အမှန်ခြစ်ပါ။ ဘာမျှ မရွေးပါက အုပ်စု မရှိပါ။';
+
+  @override
+  String get groupsNotEditable => 'ဤပွဲအတွက် အုပ်စုများကို ပြောင်း၍ မရတော့ပါ။';
 }

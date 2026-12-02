@@ -1,5 +1,7 @@
 /// Organizer-side models (organizer app).
 library;
+import 'models.dart' show EventGroup;
+
 
 DateTime _dt(Object? v) => DateTime.parse(v as String).toUtc();
 DateTime? _dtn(Object? v) => v == null ? null : _dt(v);
@@ -213,12 +215,19 @@ class Attendee {
     this.guestName,
     this.holderName,
     this.phone,
+    this.groups = const [],
+    this.groupsOverridden = false,
   });
   final String id, status;
   final DateTime createdAt;
   final String? seatLabel, seatLabelMy, guestName, holderName, phone;
   final bool isComplimentary;
   final String ticketTypeName;
+
+  /// The groups this ticket is labelled with (conference guide on; empty otherwise) and whether an organizer set them by hand
+  /// rather than the ticket type giving them.
+  final List<EventGroup> groups;
+  final bool groupsOverridden;
 
   /// The holder's name, else the guest's, else the phone number, else ''.
   String get displayName {
@@ -245,8 +254,44 @@ class Attendee {
       holderName: holder?['displayName'] as String?,
       phone: holder?['phone'] as String?,
       ticketTypeName: (j['ticketType'] as Map<String, dynamic>?)?['name'] as String? ?? '',
+      groups: _groups(j['groups']),
+      groupsOverridden: j['groupsOverridden'] == true,
     );
   }
+}
+
+List<EventGroup> _groups(Object? v) => v is List ? [for (final g in v) if (g is Map<String, dynamic>) EventGroup.fromJson(g)] : const [];
+
+/// An event as the organizer's own endpoint describes it: the settings the apps need to know what to show.
+class OrgEventDetail {
+  const OrgEventDetail({this.conferenceGuide = false, this.community = false, this.needsLeads = false, this.companiesPublic = false, this.groups = const [], this.attendeeListMode = 'OPT_IN'});
+  final bool conferenceGuide, community, needsLeads, companiesPublic;
+
+  /// The event's groups (only while the conference guide is on).
+  final List<EventGroup> groups;
+
+  /// OPT_IN | DEFAULT_LISTED
+  final String attendeeListMode;
+
+  factory OrgEventDetail.fromJson(Map<String, dynamic> j) => OrgEventDetail(
+        conferenceGuide: j['conferenceGuide'] == true,
+        community: j['community'] == true,
+        needsLeads: j['needsLeads'] == true,
+        companiesPublic: j['companiesPublic'] == true,
+        groups: _groups(j['groups']),
+        attendeeListMode: j['attendeeListMode'] as String? ?? 'OPT_IN',
+      );
+}
+
+/// A ticket's groups after they were set or reset.
+class TicketGroups {
+  const TicketGroups({required this.ticketId, required this.groups, required this.groupsOverridden});
+  final String ticketId;
+  final List<EventGroup> groups;
+  final bool groupsOverridden;
+
+  factory TicketGroups.fromJson(Map<String, dynamic> j) =>
+      TicketGroups(ticketId: j['ticketId'] as String, groups: _groups(j['groups']), groupsOverridden: j['groupsOverridden'] == true);
 }
 
 /// One seat of an event's seat map, organizer view.

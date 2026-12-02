@@ -1,4 +1,5 @@
 import 'package:event360_core/event360_core.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -55,7 +56,7 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
   /// landing on the same tab as before, so the open tab is not reset.
   TabController _controllerFor(List<String> ids) {
     final old = _tabs;
-    if (old != null && _ids.length == ids.length) return old;
+    if (old != null && listEquals(_ids, ids)) return old;
     final current = old == null ? null : _ids[old.index];
     final index = current == null ? 0 : ids.indexOf(current).clamp(0, ids.length - 1);
     final next = TabController(length: ids.length, vsync: this, initialIndex: index);

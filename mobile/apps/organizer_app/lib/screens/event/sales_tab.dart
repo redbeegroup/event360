@@ -391,12 +391,11 @@ class _SalesTabState extends ConsumerState<SalesTab> with AutomaticKeepAliveClie
           padding: const EdgeInsets.only(right: kFadeWidth),
           child: Row(children: [
             for (final f in _filters) ...[
-              FilterChip(
+              selectFilterChip(
+                context,
                 key: Key('orderFilter-${f.$1}'),
                 label: Text(_filterLabel(t, f.$1)),
                 selected: _filter == f.$1,
-                labelStyle: _filter == f.$1 ? theme.chipTheme.labelStyle?.copyWith(color: theme.colorScheme.onPrimary) ?? TextStyle(color: theme.colorScheme.onPrimary) : null,
-                checkmarkColor: theme.colorScheme.onPrimary,
                 onSelected: (_) => _setFilter(f.$1),
               ),
               const SizedBox(width: 8),

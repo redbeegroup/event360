@@ -1524,6 +1524,66 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'You can send at most 3 announcements a day for an event'**
   String get announceDailyLimit;
+
+  /// No description provided for @groupsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups'**
+  String get groupsTitle;
+
+  /// No description provided for @groupsNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No groups'**
+  String get groupsNone;
+
+  /// No description provided for @groupsAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All groups'**
+  String get groupsAll;
+
+  /// No description provided for @groupsByHand.
+  ///
+  /// In en, this message translates to:
+  /// **'Set by hand'**
+  String get groupsByHand;
+
+  /// No description provided for @groupsChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change groups'**
+  String get groupsChange;
+
+  /// No description provided for @groupsReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset to ticket type'**
+  String get groupsReset;
+
+  /// No description provided for @groupsSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save groups'**
+  String get groupsSave;
+
+  /// No description provided for @groupsPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups for {name}'**
+  String groupsPickerTitle(String name);
+
+  /// No description provided for @groupsPickerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tick the groups this guest belongs to. Nothing ticked means no group.'**
+  String get groupsPickerHint;
+
+  /// No description provided for @groupsNotEditable.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups can no longer be changed for this event.'**
+  String get groupsNotEditable;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

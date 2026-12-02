@@ -832,4 +832,38 @@ class L10nEn extends L10n {
   @override
   String get announceDailyLimit =>
       'You can send at most 3 announcements a day for an event';
+
+  @override
+  String get groupsTitle => 'Groups';
+
+  @override
+  String get groupsNone => 'No groups';
+
+  @override
+  String get groupsAll => 'All groups';
+
+  @override
+  String get groupsByHand => 'Set by hand';
+
+  @override
+  String get groupsChange => 'Change groups';
+
+  @override
+  String get groupsReset => 'Reset to ticket type';
+
+  @override
+  String get groupsSave => 'Save groups';
+
+  @override
+  String groupsPickerTitle(String name) {
+    return 'Groups for $name';
+  }
+
+  @override
+  String get groupsPickerHint =>
+      'Tick the groups this guest belongs to. Nothing ticked means no group.';
+
+  @override
+  String get groupsNotEditable =>
+      'Groups can no longer be changed for this event.';
 }

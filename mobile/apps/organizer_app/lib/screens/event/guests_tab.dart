@@ -11,6 +11,7 @@ import '../../app/errors.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/lang_button.dart' show compactFilled;
 import 'common.dart';
+import 'group_picker.dart';
 
 /// The gate label every check-in made from this app carries.
 const organizerGate = 'Organizer app';
@@ -40,6 +41,21 @@ class _Done {
   /// Shown in the sheet, which then stays.
   final String? error;
 }
+
+/// What the sheet gets back from setting or resetting a guest's groups (run in the tab).
+class _GroupsDone {
+  const _GroupsDone({this.result, this.error});
+
+  /// The ticket's groups as the server now has them.
+  final TicketGroups? result;
+
+  /// Plain words for a refusal, shown in the sheet.
+  final String? error;
+}
+
+/// Groups can be changed only while the server would take it: its editable set of event statuses (a started, completed
+/// or cancelled event refuses).
+const groupEditableStatuses = {'DRAFT', 'SUBMITTED', 'REJECTED', 'PUBLISHED'};
 
 /// The number as dialled: no spaces, dashes or brackets (a leading + stays).
 String telNumber(String phone) => phone.replaceAll(RegExp(r'[^0-9+]'), '');
@@ -90,6 +106,10 @@ final _phoneLike = RegExp(r'^[0-9\s+\-()]+$');
 class _GuestsTabState extends ConsumerState<GuestsTab> {
   final _search = TextEditingController();
   bool _onlyNotIn = false;
+  // The group the list is filtered to (null: everyone). The server answers the filter.
+  String? _groupId;
+  // Groups just saved, shown in the rows at once; dropped when a fresh list arrives.
+  final _saved = <String, TicketGroups>{};
   String _q = '';
   List<Attendee>? _source;
   List<_Row> _rows = const [];
@@ -103,22 +123,73 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
     super.dispose();
   }
 
+  /// The group filter in force: only while the guide is on and the event still has that group.
+  String? _filterOf(OrgEventDetail? d) => d != null && d.conferenceGuide && d.groups.any((g) => g.id == _groupId) ? _groupId : null;
+
   Future<void> _refresh() async {
     ref.invalidate(attendeesProvider(widget.k));
     ref.invalidate(attendanceProvider(widget.k));
+    final g = _filterOf(ref.read(orgEventDetailProvider(widget.k)).value);
+    if (g != null) ref.invalidate(groupAttendeesProvider((k: widget.k, groupId: g)));
     try {
-      await ref.read(attendeesProvider(widget.k).future);
+      await ref.read((g == null ? attendeesProvider(widget.k) : groupAttendeesProvider((k: widget.k, groupId: g))).future);
     } catch (_) {}
   }
 
-  void _open(Attendee a) {
+  /// A ticket's groups: what was just saved, else what the list says.
+  ({List<EventGroup> groups, bool byHand}) _groupsOf(Attendee a) {
+    final s = _saved[a.id];
+    return s == null ? (groups: a.groups, byHand: a.groupsOverridden) : (groups: s.groups, byHand: s.groupsOverridden);
+  }
+
+  void _open(Attendee a, OrgEventDetail? detail) {
+    final guide = detail != null && detail.conferenceGuide;
+    final g = _groupsOf(a);
+    final ev = widget.event;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false, // a swipe could close the sheet while a request is in flight
-      builder: (_) => AttendeeSheet(k: widget.k, attendee: a, canEdit: widget.canEdit, event: widget.event, onCheckIn: () => _checkIn(a), onUndo: () => _undo(a)),
+      builder: (_) => AttendeeSheet(
+        k: widget.k,
+        attendee: a,
+        canEdit: widget.canEdit,
+        event: widget.event,
+        onCheckIn: () => _checkIn(a),
+        onUndo: () => _undo(a),
+        allGroups: guide ? detail.groups : null,
+        groups: g.groups,
+        groupsByHand: g.byHand,
+        groupsEditable: widget.canEdit && guide && ev != null && groupEditableStatuses.contains(ev.status),
+        onSetGroups: (ids) => _writeGroups(a, (api) => api.setTicketGroups(widget.k.orgId, widget.k.eventId, a.id, ids)),
+        onResetGroups: () => _writeGroups(a, (api) => api.resetTicketGroups(widget.k.orgId, widget.k.eventId, a.id)),
+      ),
     );
+  }
+
+  /// Runs here, in the tab: the answer shows in the rows at once, and both lists are fetched again whatever came back.
+  Future<_GroupsDone> _writeGroups(Attendee a, Future<TicketGroups> Function(Event360Api api) run) async {
+    final t = L10n.of(context);
+    final api = ref.read(apiProvider);
+    final c = ProviderScope.containerOf(context, listen: false);
+    void reload() {
+      c.invalidate(attendeesProvider(widget.k));
+      c.invalidate(groupAttendeesProvider);
+    }
+
+    try {
+      final out = await run(api);
+      if (mounted) setState(() => _saved[a.id] = out);
+      reload();
+      return _GroupsDone(result: out);
+    } on ApiException catch (e) {
+      reload();
+      return _GroupsDone(error: e.status == 409 ? t.groupsNotEditable : errorText(t, e));
+    } catch (_) {
+      reload();
+      return _GroupsDone(error: t.somethingWentWrong);
+    }
   }
 
   /// Reloads what a check-in or undo changes. On a container, so it works after the sheet (or this tab) is gone.
@@ -181,12 +252,28 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
     }
   }
 
+  /// All, then one chip per group of the event; one row that scrolls sideways.
+  Widget _groupRow(L10n t, String lang, List<EventGroup> groups, String? selected) => FadingHScroll(
+        fadeKey: const Key('groupFiltersFade'),
+        padding: const EdgeInsets.only(right: kFadeWidth),
+        child: Row(children: [
+          selectChip(context, key: const Key('groupFilterAll'), label: Text(t.groupsAll), selected: selected == null, onSelected: () => setState(() => _groupId = null)),
+          for (final g in groups) ...[
+            const SizedBox(width: 8),
+            selectChip(context, key: Key('groupFilter-${g.id}'), label: Text(g.label(lang).text), selected: selected == g.id, onSelected: () => setState(() => _groupId = g.id)),
+          ],
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
     final theme = Theme.of(context);
-    final async = ref.watch(attendeesProvider(widget.k));
+    final detail = ref.watch(orgEventDetailProvider(widget.k)).value;
+    final guide = detail != null && detail.conferenceGuide;
+    final groupId = _filterOf(detail);
+    final async = groupId == null ? ref.watch(attendeesProvider(widget.k)) : ref.watch(groupAttendeesProvider((k: widget.k, groupId: groupId)));
     final data = async.value;
     if (async.hasError && async.hasValue) {
       _refreshFailed = true;
@@ -194,10 +281,18 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
       _refreshFailed = false;
     }
     if (data == null) {
-      return async.hasError ? loadError(t, _refresh, async.error!) : const Center(child: CircularProgressIndicator());
+      final body = async.hasError ? loadError(t, _refresh, async.error!) : const Center(child: CircularProgressIndicator());
+      if (groupId == null) return body;
+      // A group's list that is loading or failed: the filter row stays, so "All" is one tap away.
+      return Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: _groupRow(t, lang, detail!.groups, groupId)),
+        const Divider(),
+        Expanded(child: body),
+      ]);
     }
     if (!identical(data, _source)) {
       _source = data;
+      _saved.clear();
       _rows = _sorted(data);
       _updated = DateTime.now();
     }
@@ -229,14 +324,16 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
             ),
             onChanged: (v) => setState(() => _q = v),
           ),
+          if (guide && detail.groups.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _groupRow(t, lang, detail.groups, groupId),
+          ],
           const SizedBox(height: 8),
-          // The selected fill is the primary colour: the label and the tick must read on it.
-          FilterChip(
+          selectFilterChip(
+            context,
             key: const Key('guestFilterNotIn'),
             label: Text(t.guestsNotIn),
             selected: _onlyNotIn,
-            labelStyle: _onlyNotIn ? theme.chipTheme.labelStyle?.copyWith(color: theme.colorScheme.onPrimary) ?? TextStyle(color: theme.colorScheme.onPrimary) : null,
-            checkmarkColor: theme.colorScheme.onPrimary,
             onSelected: (v) => setState(() => _onlyNotIn = v),
           ),
           if (_refreshFailed)
@@ -258,7 +355,8 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
                       return Padding(padding: const EdgeInsets.all(12), child: Text(t.updatedAt(formatTime(_updated, lang)), textAlign: TextAlign.center, style: theme.textTheme.bodySmall));
                     }
                     final a = shown[i];
-                    return _GuestTile(a: a, lang: lang, onTap: () => _open(a));
+                    final g = _groupsOf(a);
+                    return _GuestTile(a: a, lang: lang, onTap: () => _open(a, detail), groups: guide ? g.groups : const [], byHand: guide && g.byHand);
                   },
                 ),
         ),
@@ -282,10 +380,14 @@ String _name(L10n t, Attendee a) => a.displayName.isEmpty ? t.guestBadge : a.dis
 E360BadgeKind _statusKind(Attendee a) => a.isIn ? E360BadgeKind.success : E360BadgeKind.neutral;
 
 class _GuestTile extends StatelessWidget {
-  const _GuestTile({required this.a, required this.lang, required this.onTap});
+  const _GuestTile({required this.a, required this.lang, required this.onTap, this.groups = const [], this.byHand = false});
   final Attendee a;
   final String lang;
   final VoidCallback onTap;
+
+  /// Empty with the guide off.
+  final List<EventGroup> groups;
+  final bool byHand;
 
   @override
   Widget build(BuildContext context) {
@@ -302,6 +404,15 @@ class _GuestTile extends StatelessWidget {
           E360Badge(attendeeStatusLabel(t, a), kind: _statusKind(a)),
           if (a.isComplimentary) E360Badge(t.guestBadge, kind: E360BadgeKind.gold),
         ]),
+        if (groups.isNotEmpty || byHand)
+          Padding(
+            key: Key('guestGroups-${a.id}'),
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              GroupLabels(labels: [for (final g in groups) g.label(lang)]),
+              if (byHand) E360Badge(t.groupsByHand, key: Key('guestByHand-${a.id}')),
+            ]),
+          ),
       ]),
     );
     return a.isDead ? Opacity(opacity: 0.55, child: tile) : tile;
@@ -310,7 +421,21 @@ class _GuestTile extends StatelessWidget {
 
 /// Bottom sheet with one ticket: details and, inside the check-in window, Check in or Undo.
 class AttendeeSheet extends ConsumerStatefulWidget {
-  const AttendeeSheet({super.key, required this.k, required this.attendee, required this.canEdit, required this.event, required this.onCheckIn, required this.onUndo});
+  const AttendeeSheet({
+    super.key,
+    required this.k,
+    required this.attendee,
+    required this.canEdit,
+    required this.event,
+    required this.onCheckIn,
+    required this.onUndo,
+    this.allGroups,
+    this.groups = const [],
+    this.groupsByHand = false,
+    this.groupsEditable = false,
+    this.onSetGroups,
+    this.onResetGroups,
+  });
   final EventKey k;
   final Attendee attendee;
   final bool canEdit;
@@ -319,6 +444,18 @@ class AttendeeSheet extends ConsumerStatefulWidget {
   /// Both run in the tab, so the refresh and the message survive the sheet.
   final Future<_Done> Function() onCheckIn;
   final Future<_Done> Function() onUndo;
+
+  /// The event's groups; null while the conference guide is off (then the sheet says nothing about groups).
+  final List<EventGroup>? allGroups;
+
+  /// This ticket's groups now, and whether they were set by hand.
+  final List<EventGroup> groups;
+  final bool groupsByHand;
+
+  /// Owners and managers, guide on, an event the server still lets change: "Change groups" and "Reset to ticket type" show.
+  final bool groupsEditable;
+  final Future<_GroupsDone> Function(List<String> groupIds)? onSetGroups;
+  final Future<_GroupsDone> Function()? onResetGroups;
   @override
   ConsumerState<AttendeeSheet> createState() => _AttendeeSheetState();
 }
@@ -326,6 +463,50 @@ class AttendeeSheet extends ConsumerStatefulWidget {
 class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
   bool _busy = false;
   String? _error;
+  late List<EventGroup> _groups = widget.groups;
+  late bool _byHand = widget.groupsByHand;
+
+  void _showGroups(TicketGroups g) {
+    _groups = g.groups;
+    _byHand = g.groupsOverridden;
+  }
+
+  Future<void> _changeGroups() async {
+    final t = L10n.of(context);
+    final a = widget.attendee;
+    final lang = ref.read(langProvider);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (_) => GroupPickerSheet(
+        guestName: _name(t, a),
+        groups: widget.allGroups!,
+        selected: {for (final g in _groups) g.id},
+        lang: lang,
+        onSave: (ids) async {
+          final out = await widget.onSetGroups!(ids);
+          if (out.result != null && mounted) setState(() => _showGroups(out.result!));
+          return out.error;
+        },
+      ),
+    );
+  }
+
+  Future<void> _resetGroups() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final out = await widget.onResetGroups!();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = out.error;
+      if (out.result != null) _showGroups(out.result!);
+    });
+  }
 
   Future<void> _apply(Future<_Done> Function() run) async {
     setState(() {
@@ -400,6 +581,19 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
           ],
           Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(typeAndSeat(a.ticketTypeName, seat), style: theme.textTheme.bodyLarge)),
           Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(t.registeredOn(formatDayTime(a.createdAt, lang)), style: theme.textTheme.bodySmall)),
+          if (widget.allGroups != null) ...[
+            Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(t.groupsTitle, style: theme.textTheme.labelLarge)),
+            if (_groups.isEmpty && !_byHand)
+              Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(t.groupsNone, key: const Key('sheetNoGroups'), style: theme.textTheme.bodySmall))
+            else
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  KeyedSubtree(key: const Key('sheetGroups'), child: GroupLabels(labels: [for (final g in _groups) g.label(lang)])),
+                  if (_byHand) E360Badge(t.groupsByHand, key: const Key('sheetByHand')),
+                ]),
+              ),
+          ],
           if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error!, key: const Key('guestError'), style: TextStyle(color: theme.colorScheme.error))),
           if (widget.canEdit && a.isValid)
             if (open)
@@ -408,6 +602,14 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
               Text(ended ? t.checkInEnded : t.checkInClosed, key: const Key('guestClosed'), style: theme.textTheme.bodySmall),
           if (widget.canEdit && a.isIn && open)
             OutlinedButton.icon(key: const Key('guestUndo'), style: E360Buttons.outline, onPressed: _busy ? null : _undo, icon: const Icon(Icons.undo), label: Text(t.undoCheckIn)),
+          if (widget.groupsEditable && (widget.allGroups?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(key: const Key('groupsChange'), style: E360Buttons.outline, onPressed: _busy ? null : _changeGroups, icon: const Icon(Icons.label_outline), label: Text(t.groupsChange)),
+          ],
+          if (widget.groupsEditable && _byHand) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(key: const Key('groupsReset'), style: E360Buttons.outline, onPressed: _busy ? null : _resetGroups, icon: const Icon(Icons.restart_alt), label: Text(t.groupsReset)),
+          ],
           if (!widget.canEdit) readOnly(context, t),
         ]),
       ),

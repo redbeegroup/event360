@@ -207,7 +207,7 @@ class FakeApi extends Event360Api {
           'slug': 'inya',
           'title': 'Inya Lake Live $orgId',
           'titleMy': null,
-          'status': 'PUBLISHED',
+          'status': eventStatus,
           'startsAt': eventOpen ? DateTime.now().toUtc().subtract(const Duration(hours: 1)).toIso8601String() : _future,
           'endsAt': eventOpen ? DateTime.now().toUtc().add(const Duration(hours: 3)).toIso8601String() : '2099-01-15T16:30:00.000Z',
           'venue': {'name': 'Inya Lawn'},
@@ -300,7 +300,88 @@ class FakeApi extends Event360Api {
   Future<List<Attendee>> attendees(String orgId, String eventId) async {
     attendeesCalls++;
     if (attendeesError != null) throw attendeesError!;
-    return attendeesList.map(Attendee.fromJson).toList();
+    return attendeesList.map((r) => Attendee.fromJson(_asServerRow(r))).toList();
+  }
+
+  // ───── Conference guide groups (the server sends them, and takes the group filter, only with the guide on) ─────
+
+  /// The status of the event e1 (the organizer's own endpoint and the list say the same).
+  String eventStatus = 'PUBLISHED';
+  bool guide = false;
+  int detailCalls = 0;
+
+  /// The event's groups, as the organizer endpoint lists them.
+  List<Map<String, dynamic>> eventGroups = [];
+
+  /// The event detail request fails with this while it is set.
+  Object? detailError;
+
+  /// Set / reset requests fail with this; they wait for [groupsGate] when it is set.
+  Object? groupsError;
+  Completer<void>? groupsGate;
+
+  /// Switches the guide on with two groups and a few labelled tickets: a1 Speakers (from its ticket type), a2 Press (by hand;
+  /// its type says Speakers), a4 both, the others none.
+  void useGuide() {
+    guide = true;
+    eventGroups = [
+      {'id': 'g1', 'name': 'Speakers', 'nameMy': 'ဟောပြောသူများ', 'color': '#c0392b'},
+      {'id': 'g2', 'name': 'Press', 'nameMy': null, 'color': null},
+    ];
+    void put(String id, List<String> ids, {bool byHand = false, List<String> type = const []}) {
+      final i = attendeesList.indexWhere((a) => a['id'] == id);
+      attendeesList[i] = {...attendeesList[i], 'groups': [for (final g in ids) eventGroups.firstWhere((x) => x['id'] == g)], 'groupsOverridden': byHand, 'typeGroups': type};
+    }
+
+    put('a1', ['g1'], type: ['g1']);
+    put('a2', ['g2'], byHand: true, type: ['g1']);
+    put('a3', []);
+    put('a4', ['g1', 'g2'], type: ['g1', 'g2']);
+    put('a5', []);
+    put('a6', []);
+  }
+
+  Map<String, dynamic> _asServerRow(Map<String, dynamic> r) =>
+      {for (final e in r.entries) if (guide || (e.key != 'groups' && e.key != 'groupsOverridden')) e.key: e.value}..remove('typeGroups');
+
+  @override
+  Future<OrgEventDetail> orgEventDetail(String orgId, String eventId) async {
+    detailCalls++;
+    if (detailError != null) throw detailError!;
+    return OrgEventDetail.fromJson({'conferenceGuide': guide, if (guide) 'groups': eventGroups});
+  }
+
+  @override
+  Future<List<Attendee>> attendeesInGroup(String orgId, String eventId, String groupId) async {
+    calls.add('group:$groupId');
+    if (!guide) throw ApiException(409, 'The conference guide is switched off for this event');
+    if (!eventGroups.any((g) => g['id'] == groupId)) throw ApiException(400, 'Unknown group');
+    return [
+      for (final r in attendeesList)
+        if ((r['groups'] as List? ?? const []).any((g) => (g as Map)['id'] == groupId)) Attendee.fromJson(_asServerRow(r)),
+    ];
+  }
+
+  Future<TicketGroups> _writeGroups(String ticketId, List<String> ids, bool byHand) async {
+    await groupsGate?.future;
+    if (groupsError != null) throw groupsError!;
+    final i = attendeesList.indexWhere((a) => a['id'] == ticketId);
+    final groups = [for (final g in eventGroups) if (ids.contains(g['id'])) g];
+    attendeesList[i] = {...attendeesList[i], 'groups': groups, 'groupsOverridden': byHand};
+    return TicketGroups.fromJson({'ticketId': ticketId, 'groups': groups, 'groupsOverridden': byHand});
+  }
+
+  @override
+  Future<TicketGroups> setTicketGroups(String orgId, String eventId, String ticketId, List<String> groupIds) {
+    calls.add('setGroups:$ticketId:${groupIds.join(',')}');
+    return _writeGroups(ticketId, groupIds, true);
+  }
+
+  @override
+  Future<TicketGroups> resetTicketGroups(String orgId, String eventId, String ticketId) {
+    calls.add('resetGroups:$ticketId');
+    final type = (attendeesList.firstWhere((a) => a['id'] == ticketId)['typeGroups'] as List? ?? const []).cast<String>();
+    return _writeGroups(ticketId, type, false);
   }
 
   final checkedInAt = DateTime.utc(2026, 11, 22, 10, 15);
@@ -978,6 +1059,13 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  /// The Guests tab of an event with the conference guide on and two groups.
+  Future<void> openGuestsWithGuide(WidgetTester t, [void Function(FakeApi)? setup]) async {
+    final api = ProviderScope.containerOf(t.element(find.byType(OrganizerApp))).read(apiProvider) as FakeApi..useGuide();
+    setup?.call(api);
+    await openTab(t, 'tabGuests');
+  }
+
   Future<void> openOrders(WidgetTester t) async {
     await openTab(t, 'tabSales');
     await t.tap(find.byKey(const Key('salesViewOrders')));
@@ -1068,6 +1156,57 @@ void main() {
     'guests tab, search with no match': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
       await openTab(t, 'tabGuests');
       await t.enterText(find.byKey(const Key('guestSearch')), 'zzzz');
+      await t.pumpAndSettle();
+    }),
+    'guests tab, groups on rows and the filter': (signedIn: true, role: 'ORG_OWNER', then: (t) => openGuestsWithGuide(t)),
+    'guests tab, filtered to a group': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openGuestsWithGuide(t);
+      await t.ensureVisible(find.byKey(const Key('groupFilter-g1'))); // the row of chips scrolls sideways
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('groupFilter-g1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('guestRow-a2')), findsNothing);
+    }),
+    'guests tab, sheet with groups, Change groups and Reset': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openGuestsWithGuide(t);
+      await t.dragUntilVisible(find.byKey(const Key('guestRow-a2')), find.byType(ListView).first, const Offset(0, -100));
+      await t.ensureVisible(find.byKey(const Key('guestRow-a2')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('guestRow-a2')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('sheetGroups')), findsOneWidget);
+    }),
+    'guests tab, sheet with groups, view only': (signedIn: true, role: 'ORG_FINANCE', then: (t) async {
+      await openGuestsWithGuide(t);
+      await t.dragUntilVisible(find.byKey(const Key('guestRow-a2')), find.byType(ListView).first, const Offset(0, -100));
+      await t.ensureVisible(find.byKey(const Key('guestRow-a2')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('guestRow-a2')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('sheetGroups')), findsOneWidget);
+    }),
+    'guests tab, group picker': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openGuestsWithGuide(t);
+      await t.tap(find.byKey(const Key('guestRow-a1')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('groupsChange'))); // at twice the text size the sheet scrolls
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('groupsChange')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('groupsSave')), findsOneWidget);
+    }),
+    'guests tab, group picker, refused': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openGuestsWithGuide(t, (a) => a.groupsError = ApiException(409, 'Cannot edit an event that is COMPLETED'));
+      await t.tap(find.byKey(const Key('guestRow-a1')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('groupsChange'))); // at twice the text size the sheet scrolls
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('groupsChange')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('groupsSave')), findsOneWidget);
+      await t.ensureVisible(find.byKey(const Key('groupsSave'))); // at twice the text size the sheet scrolls
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('groupsSave')));
       await t.pumpAndSettle();
     }),
     'seats tab, map': (signedIn: true, role: 'ORG_OWNER', then: (t) => openTab(t, 'tabSeats')),

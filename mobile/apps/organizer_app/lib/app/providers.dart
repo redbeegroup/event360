@@ -158,6 +158,15 @@ final payoutSummaryProvider = FutureProvider.autoDispose.family<PayoutSummary, S
 final attendeesProvider = FutureProvider.family<List<Attendee>, EventKey>((ref, k) => ref.watch(apiProvider).attendees(k.orgId, k.eventId),
     // A failed refresh is reported at once (the tab says so) rather than retried behind the scenes
     retry: (_, __) => null);
+/// The event as the organizer's own endpoint describes it (conference guide, community settings, groups). While it loads or when
+/// it fails, the guide and the community read as off, so the app behaves as it did without them.
+final orgEventDetailProvider = FutureProvider.family<OrgEventDetail, EventKey>((ref, k) => ref.watch(apiProvider).orgEventDetail(k.orgId, k.eventId));
+
+/// Only the tickets of one group, from the server (an event can have thousands). Dropped when nobody looks at it; a failed load is
+/// reported at once.
+final groupAttendeesProvider = FutureProvider.autoDispose.family<List<Attendee>, ({EventKey k, String groupId})>(
+    (ref, a) => ref.watch(apiProvider).attendeesInGroup(a.k.orgId, a.k.eventId, a.groupId),
+    retry: (_, __) => null);
 final orgSeatingProvider = FutureProvider.family<OrgSeating, EventKey>((ref, k) => ref.watch(apiProvider).orgSeating(k.orgId, k.eventId));
 final guestTicketsProvider = FutureProvider.family<List<GuestTicket>, EventKey>((ref, k) => ref.watch(apiProvider).guestTickets(k.orgId, k.eventId));
 final crewCodesProvider = FutureProvider.family<List<CrewCode>, EventKey>((ref, k) => ref.watch(apiProvider).crewCodes(k.orgId, k.eventId));

@@ -668,6 +668,28 @@ class Event360Api {
         (d) => (d as List).map((x) => Attendee.fromJson(x as Map<String, dynamic>)).toList(),
       );
 
+  /// The organizer's view of one event: the conference guide and community settings and the event's groups.
+  Future<OrgEventDetail> orgEventDetail(String orgId, String eventId) =>
+      _call(() => _dio.get('/organizations/$orgId/events/$eventId'), (d) => OrgEventDetail.fromJson(d as Map<String, dynamic>));
+
+  /// Only the tickets labelled with [groupId] (conference guide on; 400 for a group not on this event, 409 with the guide off).
+  Future<List<Attendee>> attendeesInGroup(String orgId, String eventId, String groupId) => _call(
+        () => _dio.get('/organizations/$orgId/events/$eventId/attendees', queryParameters: {'group': groupId}),
+        (d) => (d as List).map((x) => Attendee.fromJson(x as Map<String, dynamic>)).toList(),
+      );
+
+  /// Sets a ticket's groups by hand (owners and managers; 409 on a completed or cancelled event).
+  Future<TicketGroups> setTicketGroups(String orgId, String eventId, String ticketId, List<String> groupIds) => _call(
+        () => _dio.put('/organizations/$orgId/events/$eventId/tickets/$ticketId/groups', data: {'groupIds': groupIds}),
+        (d) => TicketGroups.fromJson(d as Map<String, dynamic>),
+      );
+
+  /// Back to the groups of the ticket type.
+  Future<TicketGroups> resetTicketGroups(String orgId, String eventId, String ticketId) => _call(
+        () => _dio.delete('/organizations/$orgId/events/$eventId/tickets/$ticketId/groups'),
+        (d) => TicketGroups.fromJson(d as Map<String, dynamic>),
+      );
+
   Future<OrgSeating> orgSeating(String orgId, String eventId) =>
       _call(() => _dio.get('/organizations/$orgId/events/$eventId/seating'), (d) => OrgSeating.fromJson(d as Map<String, dynamic>));
 
