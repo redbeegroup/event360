@@ -80,7 +80,7 @@ class _Detail extends ConsumerWidget {
     final dark = theme.brightness == Brightness.dark;
     void open(Uri uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
 
-    Widget priceText(TicketType tt) => Text(tt.isFree ? t.free : t.mmk(formatAmount(tt.priceMmk, lang)),
+    Widget priceText(TicketType tt) => Text(textAlign: TextAlign.end, tt.isFree ? t.free : tt.isTable ? t.pricePerTable(t.mmk(formatAmount(tt.priceMmk, lang))) : t.mmk(formatAmount(tt.priceMmk, lang)),
         style: theme.textTheme.titleMedium?.copyWith(fontSize: 15, color: tt.isFree ? (dark ? E360DarkColors.success : E360Colors.success) : null));
     Widget section(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(top: 24),
@@ -275,7 +275,7 @@ class _Detail extends ConsumerWidget {
                         ),
                         const SizedBox(width: 12),
                         // Large text: the price moves under the name instead of squeezing it out of the row
-                        if (MediaQuery.textScalerOf(context).scale(1) < 1.5) priceText(tt),
+                        if (MediaQuery.textScalerOf(context).scale(1) < 1.5) ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.4), child: priceText(tt)),
                       ]),
                     ),
                     if (tt.soldOut && !ended && !cancelled) _WaitlistRow(event: e, type: tt),
@@ -415,7 +415,7 @@ class _Detail extends ConsumerWidget {
                           context,
                           ref,
                           payable,
-                          seatsFrom: _fromLabel(t, lang, e.ticketTypes.where((tt) => tt.seated && sellable(tt))),
+                          seatsFrom: _seatsFromLabel(t, lang, e.ticketTypes.where((tt) => tt.seated && sellable(tt))),
                           standingFrom: _fromLabel(t, lang, e.ticketTypes.where((tt) => !tt.seated && sellable(tt))),
                         ),
                         child: Text(t.getTickets, textAlign: TextAlign.center),
@@ -451,6 +451,15 @@ class _Detail extends ConsumerWidget {
     final lo = types.map((x) => x.priceMmk).fold<int?>(null, (m, p) => m == null || p < m ? p : m);
     if (lo == null || lo == 0) return t.free;
     return t.fromPrice(t.mmk(formatAmount(lo, lang)));
+  }
+
+  /// The "from" figure of the seat map: places only. Tables are priced per table, so they are left out; when only
+  /// tables are on sale it reads "Tables from …".
+  static String _seatsFromLabel(L10n t, String lang, Iterable<TicketType> types) {
+    final seats = types.where((x) => !x.isTable);
+    if (seats.isNotEmpty || types.isEmpty) return _fromLabel(t, lang, seats);
+    final lo = types.map((x) => x.priceMmk).reduce((a, b) => a < b ? a : b);
+    return lo == 0 ? t.free : t.tablesFrom(t.mmk(formatAmount(lo, lang)));
   }
 
   /// Small sheet for events with seats and standing tickets: "Choose seats" → seat map, "Standing tickets" → quantity picker.

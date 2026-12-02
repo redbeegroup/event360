@@ -1299,8 +1299,8 @@ class L10nMy extends L10n {
   }
 
   @override
-  String tableLine(String label, int places, String price) {
-    return 'စားပွဲ $label · ခုံ $places ခု · $price';
+  String tableLine(String table, int places, String price) {
+    return '$table · ခုံ $places ခု · $price';
   }
 
   @override
@@ -1335,4 +1335,14 @@ class L10nMy extends L10n {
 
   @override
   String get tablesQuantityLabel => 'စားပွဲများ';
+
+  @override
+  String pricePerTable(String price) {
+    return 'စားပွဲတစ်လုံးလျှင် $price';
+  }
+
+  @override
+  String tablesFrom(String price) {
+    return 'စားပွဲ $price မှ';
+  }
 }

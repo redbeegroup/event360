@@ -44,6 +44,7 @@ class TableApi extends FakeApi {
   static final gardenType = {'id': 'tt-garden', 'name': 'Garden seat', 'nameMy': null, 'priceMmk': 20000, 'color': '#3b6fd8'};
 
   String status = 'A' * 34;
+  String? typesNow; // overrides the per-place types (a poll can change them)
   final bestTableCalls = <String>[];
   ApiException? bestError;
 
@@ -53,21 +54,28 @@ class TableApi extends FakeApi {
         'layout': layoutJson,
         'types': <Object>[],
         'tableTypes': [goldType, gardenType],
-        'seatTypes': '0' * 30 + '1' * 4,
+        'seatTypes': typesNow ?? '0' * 30 + '1' * 4,
         'status': status,
       });
 
   @override
   Future<EventSummary> event(String idOrSlug) async {
-    if (idOrSlug != 'tabled') return super.event(idOrSlug);
+    if (!idOrSlug.startsWith('tabled')) return super.event(idOrSlug);
+    Map<String, dynamic> tt(String id, String name, String? my, int price, int maxPer, {bool table = false, bool seated = true}) => {
+          'id': id, 'name': name, 'nameMy': my, 'priceMmk': price, 'quota': 4, 'remaining': 4, 'maxPerOrder': maxPer, 'seated': seated, 'color': '#f2b632', if (table) 'unit': 'TABLE',
+        };
+    final types = switch (idOrSlug) {
+      // a table type cheaper than the seats, and standing tickets: the seats-from figure must leave the table out
+      'tabled-cheap' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 10000, 2, table: true), tt('tt-garden', 'Garden seat', null, 20000, 3), tt('tt-stand', 'Standing', null, 8000, 4, seated: false)],
+      'tabled-only' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true), tt('tt-stand', 'Standing', null, 8000, 4, seated: false)],
+      _ => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true), tt('tt-garden', 'Garden seat', null, 20000, 3)],
+    };
     return EventSummary.fromJson({
       ...FakeApi.eventJson('tabled', free: false),
+      'id': idOrSlug,
       'seating': {'seatMapVersionId': 'v-tables', 'venueName': 'Grand Ballroom'},
       'groupDiscounts': groupTiers,
-      'ticketTypes': [
-        {'id': 'tt-table', 'name': 'Gold table', 'nameMy': 'ရွှေစားပွဲ', 'priceMmk': 500000, 'quota': 3, 'remaining': 3, 'maxPerOrder': 2, 'seated': true, 'color': '#f2b632', 'unit': 'TABLE'},
-        {'id': 'tt-garden', 'name': 'Garden seat', 'nameMy': null, 'priceMmk': 20000, 'quota': 4, 'remaining': 4, 'maxPerOrder': 3, 'seated': true, 'color': '#3b6fd8'},
-      ],
+      'ticketTypes': types,
     });
   }
 
@@ -153,7 +161,7 @@ void main() {
     await zoomIn(tester);
     await tapPlace(tester, 'T:1:3');
     expect(find.byKey(const Key('chip-T:1')), findsOneWidget);
-    expect(find.text('Table 1 · 10 places · 500,000 MMK'), findsOneWidget);
+    expect(find.text('Ballroom · Table 1 · 10 places · 500,000 MMK'), findsOneWidget);
     expect(find.byKey(const Key('chip-T:1:3')), findsNothing); // one line, not ten chips
     expect(find.text('1 table · Total'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('seatTotal'))).data, '500,000 MMK');
@@ -167,7 +175,7 @@ void main() {
     final api = await pumpTables(tester);
     await zoomIn(tester);
     await tapTable(tester, 2);
-    expect(find.text('Table 2 · 10 places · 500,000 MMK'), findsOneWidget);
+    expect(find.text('Ballroom · Table 2 · 10 places · 500,000 MMK'), findsOneWidget);
     await tapTable(tester, 2);
     expect(find.byKey(const Key('chip-T:2')), findsNothing);
     await tapTable(tester, 2);
@@ -240,8 +248,8 @@ void main() {
     await tester.tap(find.byKey(const Key('bestFind')));
     await tester.pumpAndSettle();
     expect(api.bestTableCalls, ['tt-table:2']);
-    expect(find.text('Table 1 · 10 places · 500,000 MMK'), findsOneWidget);
-    expect(find.text('Table 2 · 10 places · 500,000 MMK'), findsOneWidget);
+    expect(find.text('Ballroom · Table 1 · 10 places · 500,000 MMK'), findsOneWidget);
+    expect(find.text('Ballroom · Table 2 · 10 places · 500,000 MMK'), findsOneWidget);
     expect(find.text('2 tables · Total'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -267,7 +275,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('chip-T:2')), findsNothing);
     expect(find.byKey(const Key('chip-T:1')), findsOneWidget);
-    expect(find.text('Just taken: Table 2. They were removed from your choice. Pick others to continue.'), findsOneWidget);
+    expect(find.text('Just taken: Ballroom · Table 2. They were removed from your choice. Pick others to continue.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -358,6 +366,95 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('section name in the chip in Myanmar', (tester) async {
+    await pumpTables(tester, lang: 'my');
+    await zoomIn(tester);
+    await tapTable(tester, 1);
+    expect(find.text('ခန်းမ · စားပွဲ 1 · ခုံ 10 ခု · ၅၀၀,၀၀၀ ကျပ်'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a lone place whose type became TABLE expands to its whole table', (tester) async {
+    final api = await pumpTables(tester);
+    await zoomIn(tester);
+    await tapPlace(tester, 'T:4:2');
+    expect(find.byKey(const Key('chip-T:4:2')), findsOneWidget);
+    api.typesNow = '0' * 34; // table 4 is now sold whole
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chip-T:4:2')), findsNothing);
+    expect(find.text('Ballroom · Table 4 · 4 places · 500,000 MMK'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('seatTotal'))).data, '500,000 MMK');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a lone place whose table became whole but is not all free is dropped', (tester) async {
+    final api = await pumpTables(tester);
+    await zoomIn(tester);
+    await tapPlace(tester, 'T:4:2');
+    api.typesNow = '0' * 34;
+    api.status = 'A' * 33 + 'T';
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chip-T:4')), findsNothing);
+    expect(find.byKey(const Key('chip-T:4:2')), findsNothing);
+    expect(find.text('Tap a seat to select it'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('after WHOLE_TABLE the map is reloaded and the selection healed, then the message shows', (tester) async {
+    final api = await pumpTables(tester);
+    await zoomIn(tester);
+    await tapPlace(tester, 'T:4:2');
+    api.typesNow = '0' * 34; // the server already sells table 4 whole; our map is out of date until the reload
+    api.nextOrderError = ApiException(409, 'Tables are sold whole', reasonCode: 'WHOLE_TABLE');
+    await tester.tap(find.byKey(const Key('seatContinue')));
+    await tester.pumpAndSettle();
+    expect(find.text('A table is sold whole. Pick the whole table to continue.'), findsOneWidget);
+    expect(find.byKey(const Key('chip-T:4')), findsOneWidget);
+    expect(find.byKey(const Key('chip-T:4:2')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('event page prices a table type per table and the seats-from figure leaves tables out', (tester) async {
+    await pumpTables(tester, route: '/event/tabled-cheap');
+    expect(find.text('500,000 MMK per table'), findsNothing);
+    expect(find.text('10,000 MMK per table'), findsOneWidget);
+    expect(find.text('20,000 MMK'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('getTickets')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('kindSeats')), matching: find.text('From 20,000 MMK')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('event page with only tables on the map says tables from', (tester) async {
+    await pumpTables(tester, route: '/event/tabled-only');
+    await tester.tap(find.byKey(const Key('getTickets')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('kindSeats')), matching: find.text('Tables from 500,000 MMK')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('event page in Myanmar prices a table type per table', (tester) async {
+    await pumpTables(tester, lang: 'my', route: '/event/tabled-only');
+    expect(find.text('စားပွဲတစ်လုံးလျှင် ၅၀၀,၀၀၀ ကျပ်'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('getTickets')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('kindSeats')), matching: find.text('စားပွဲ ၅၀၀,၀၀၀ ကျပ် မှ')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('checkout line without the table list shows the tables, not 0 places', (tester) async {
+    await pumpTables(tester, route: '/checkout/ord-1', setup: (a) {
+      final o = tableOrder();
+      (o['items'] as List<Map<String, dynamic>>)[0].remove('tables');
+      a.orders['ord-1'] = o;
+    });
+    expect(find.text('Gold table · 2 tables'), findsOneWidget);
+    expect(find.textContaining('0 places'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // ───── Large-text sweep: 390x844, text scale 2.0, EN and MY ─────
 
   Future<void> scrollThrough(WidgetTester tester) async {
@@ -388,6 +485,11 @@ void main() {
       await t.ensureVisible(find.byKey(const Key('best-type-0')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('best-type-0')));
+      await t.pumpAndSettle();
+    }),
+    'event page with table types': (route: '/event/tabled-cheap', setup: null, then: null),
+    'event page, kind sheet with tables only': (route: '/event/tabled-only', setup: null, then: (t) async {
+      await t.tap(find.byKey(const Key('getTickets')));
       await t.pumpAndSettle();
     }),
     'checkout with a table line': (route: '/checkout/ord-1', setup: (a) => a.orders['ord-1'] = tableOrder(), then: null),

@@ -389,7 +389,7 @@
   "profilePhotoVisibleNow": "ဓာတ်ပုံအသစ်ကို တင်ပြီးသည်နှင့် အခြားသူများ မြင်ရပါမည်။",
   "contactLinkBad": "ဝက်ဘ်လိပ်စာ ထည့်ပါ။ ဥပမာ https://example.com",
   "tableName": "စားပွဲ {label}",
-  "tableLine": "စားပွဲ {label} · ခုံ {places} ခု · {price}",
+  "tableLine": "{table} · ခုံ {places} ခု · {price}",
   "tablesChosen": "စားပွဲ {n} လုံး",
   "tableLimit": "စားပွဲ {n} လုံးအထိ ရွေးနိုင်ပါသည်",
   "tablesAndPlaces": "စားပွဲ {tables} လုံး · ခုံ {places} ခု",
@@ -397,5 +397,7 @@
   "wholeTableTicket": "စားပွဲတစ်လုံးလုံး",
   "wholeTablePrice": "စားပွဲတစ်လုံးလုံး · {price}",
   "perTable": "စားပွဲတစ်လုံးလျှင်",
-  "tablesQuantityLabel": "စားပွဲများ"
+  "tablesQuantityLabel": "စားပွဲများ",
+  "pricePerTable": "စားပွဲတစ်လုံးလျှင် {price}",
+  "tablesFrom": "စားပွဲ {price} မှ"
 }

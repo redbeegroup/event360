@@ -2392,8 +2392,8 @@ abstract class L10n {
   /// No description provided for @tableLine.
   ///
   /// In en, this message translates to:
-  /// **'Table {label} · {places} places · {price}'**
-  String tableLine(String label, int places, String price);
+  /// **'{table} · {places} places · {price}'**
+  String tableLine(String table, int places, String price);
 
   /// No description provided for @tablesChosen.
   ///
@@ -2442,6 +2442,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Tables'**
   String get tablesQuantityLabel;
+
+  /// No description provided for @pricePerTable.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} per table'**
+  String pricePerTable(String price);
+
+  /// No description provided for @tablesFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Tables from {price}'**
+  String tablesFrom(String price);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

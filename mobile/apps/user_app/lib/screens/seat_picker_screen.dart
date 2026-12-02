@@ -206,12 +206,15 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
     // Seats the buyer picked that someone else took meanwhile (or whose reservation ended)
     final lost = <int>[];
     for (final i in _selected) {
-      if (states[i] == SeatState.available) continue;
-      // A whole table is lost as a whole
-      for (final g in selectionFor(layout, d.types, typeOf, i)) {
+      // A whole table is lost as a whole, also a lone place whose type became TABLE while its table is not all free
+      final group = selectionFor(layout, d.types, typeOf, i);
+      if (group.every((g) => states[g] == SeatState.available)) continue;
+      for (final g in group) {
         if (!lost.contains(g) && _selected.contains(g)) lost.add(g);
       }
+      if (!lost.contains(i)) lost.add(i);
     }
+    final before = _selected;
     final lang = ref.read(langProvider);
     setState(() {
       if (offer != null) _hadOffer = true;
@@ -226,8 +229,16 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       _colors = colors;
       _typeOf = typeOf;
       _loadFailed = false;
+      // Whatever the types are now: a lone place of a table that became whole expands to the whole table
+      final kept = <int>[];
+      for (final i in _selected) {
+        if (lost.contains(i)) continue;
+        for (final g in selectionFor(layout, d.types, typeOf, i)) {
+          if (!kept.contains(g)) kept.add(g);
+        }
+      }
+      _selected = kept;
       if (lost.isNotEmpty) {
-        _selected = [for (final i in _selected) if (!lost.contains(i)) i];
         _notice = bought && offer == null
             ? null
             : offerEnded
@@ -238,7 +249,8 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       }
     });
     final repriced = old != null && old.versionId == d.versionId && (old.seatTypes != d.seatTypes || !_sameTypes(old.types, d.types));
-    if (lost.isNotEmpty || (old != null && old.versionId != d.versionId) || (repriced && _selected.isNotEmpty)) _seatsChanged();
+    final normalised = before.length != _selected.length || [for (var k = 0; k < before.length; k++) before[k] != _selected[k]].contains(true);
+    if (lost.isNotEmpty || normalised || (old != null && old.versionId != d.versionId) || (repriced && _selected.isNotEmpty)) _seatsChanged();
   }
 
   // ───── Promo ─────
@@ -407,6 +419,13 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
     _toggle(first);
   }
 
+  /// "Ballroom · Table 12", as the server names a table on orders and tickets.
+  static String _tableTitle(L10n t, SeatLayout l, MapTable? table, String lang, String fallbackLabel) {
+    final sec = table == null ? null : l.sectionByKey(table.sectionKey);
+    final name = t.tableName(table?.label ?? fallbackLabel);
+    return sec == null ? name : '${sec.nameFor(lang)} · $name';
+  }
+
   /// "Table 2, Seat 3 label" names for a notice: a whole table by its name, other places by their label.
   String _namesOf(List<int> idx, SeatLayout l, List<SeatTypeInfo> types, List<int?> typeOf, String lang) {
     final t = L10n.of(context);
@@ -415,7 +434,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       final ti = typeOf[i];
       final key = l.seats[i].tableKey;
       final whole = key != null && ti != null && ti < types.length && types[ti].isTable;
-      final name = whole ? t.tableName(l.tableByKey(key)?.label ?? l.seats[i].rowLabel) : l.seats[i].labelFor(lang);
+      final name = whole ? _tableTitle(t, l, l.tableByKey(key), lang, l.seats[i].rowLabel) : l.seats[i].labelFor(lang);
       if (!names.contains(name)) names.add(name);
     }
     return names.join(', ');
@@ -804,7 +823,7 @@ class _BottomBar extends StatelessWidget {
         if (!shownTables.add(key)) continue;
         tableCount++;
         final table = layout.tableByKey(key)!;
-        chips.add((key: Key('chip-$key'), label: t.tableLine(table.label, table.places.length, t.mmk(formatAmount(types[ti].priceMmk, lang))), group: table.places));
+        chips.add((key: Key('chip-$key'), label: t.tableLine(_SeatPickerScreenState._tableTitle(t, layout, table, lang, table.label), table.places.length, t.mmk(formatAmount(types[ti].priceMmk, lang))), group: table.places));
       } else {
         chips.add((key: Key('chip-${layout.seats[i].seatKey}'), label: layout.seats[i].labelFor(lang), group: [i]));
       }

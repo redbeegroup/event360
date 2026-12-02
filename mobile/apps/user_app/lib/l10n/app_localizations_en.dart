@@ -1320,8 +1320,8 @@ class L10nEn extends L10n {
   }
 
   @override
-  String tableLine(String label, int places, String price) {
-    return 'Table $label · $places places · $price';
+  String tableLine(String table, int places, String price) {
+    return '$table · $places places · $price';
   }
 
   @override
@@ -1374,4 +1374,14 @@ class L10nEn extends L10n {
 
   @override
   String get tablesQuantityLabel => 'Tables';
+
+  @override
+  String pricePerTable(String price) {
+    return '$price per table';
+  }
+
+  @override
+  String tablesFrom(String price) {
+    return 'Tables from $price';
+  }
 }

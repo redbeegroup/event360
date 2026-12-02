@@ -619,30 +619,10 @@
       }
     }
   },
-  "@tableName": {
-    "placeholders": {
-      "label": {
-        "type": "String"
-      }
-    }
-  },
-  "tableLine": "Table {label} · {places} places · {price}",
+  "tableLine": "{table} · {places} places · {price}",
   "@tableLine": {
     "placeholders": {
-      "label": {
-        "type": "String"
-      },
-      "places": {
-        "type": "int"
-      },
-      "price": {
-        "type": "String"
-      }
-    }
-  },
-  "@tableLine": {
-    "placeholders": {
-      "label": {
+      "table": {
         "type": "String"
       },
       "places": {
@@ -661,13 +641,6 @@
       }
     }
   },
-  "@tablesChosen": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
   "tableLimit": "You can choose up to {n} tables",
   "@tableLimit": {
     "placeholders": {
@@ -676,24 +649,7 @@
       }
     }
   },
-  "@tableLimit": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
   "tablesAndPlaces": "{tables, plural, =1{1 table} other{{tables} tables}} · {places, plural, =1{1 place} other{{places} places}}",
-  "@tablesAndPlaces": {
-    "placeholders": {
-      "tables": {
-        "type": "int"
-      },
-      "places": {
-        "type": "int"
-      }
-    }
-  },
   "@tablesAndPlaces": {
     "placeholders": {
       "tables": {
@@ -714,13 +670,22 @@
       }
     }
   },
-  "@wholeTablePrice": {
+  "perTable": "per table",
+  "tablesQuantityLabel": "Tables",
+  "pricePerTable": "{price} per table",
+  "@pricePerTable": {
     "placeholders": {
       "price": {
         "type": "String"
       }
     }
   },
-  "perTable": "per table",
-  "tablesQuantityLabel": "Tables"
+  "tablesFrom": "Tables from {price}",
+  "@tablesFrom": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
+  }
 }
