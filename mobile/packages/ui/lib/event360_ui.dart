@@ -9,6 +9,7 @@ export 'src/seat_layout.dart';
 export 'src/select_chip.dart';
 export 'src/seat_map_painter.dart';
 export 'src/seat_map_view.dart';
+export 'src/table_picture.dart' show TablePicture;
 export 'src/tokens.dart';
 export 'src/widgets.dart';
 

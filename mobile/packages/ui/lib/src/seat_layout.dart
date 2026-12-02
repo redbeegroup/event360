@@ -150,7 +150,10 @@ double _placeRadius(int places) => math.max(kSeatSpacing, places * kSeatSpacing 
   return ((places + 1) ~/ 2 * kSeatSpacing, kSeatSpacing);
 }
 
-/// Place offsets from the table centre, unrotated, in place order (mirror of `tablePlaceOffsets`).
+/// Place offsets from the table centre, unrotated, in place order (mirror of `tablePlaceOffsets` in the API). Public so a
+/// picture of one table (`TablePicture`) puts its places exactly where the map does.
+List<Offset> tablePlaceOffsets(TableShape shape, int places) => _placeOffsets(shape, places);
+
 List<Offset> _placeOffsets(TableShape shape, int n) {
   if (shape == TableShape.round) {
     final r = _placeRadius(n);
