@@ -63,9 +63,7 @@ void main() {
       expect(old.seats[i].seatKey, l.seats[i].seatKey);
     }
     for (final s in old.seats) {
-      for (final t in l.tables) {
-        expect(l.tableAt(s.pos), isNull, reason: '${s.seatKey} inside ${t.key}');
-      }
+      expect(l.tableAt(s.pos), isNull, reason: s.seatKey);
     }
   });
 
@@ -80,6 +78,12 @@ void main() {
     final a = l.tableByKey('V:A')!;
     expect(l.tableAt(a.centre)?.key, 'V:A');
     expect(l.tableAt(const Offset(5, 5)), isNull);
+    // A corner of V:A (rotation 105): a point 1 unit inside and 1 unit outside along centre-to-corner
+    final corner = a.corners()[2];
+    final dir = (corner - a.centre) / (corner - a.centre).distance;
+    expect(a.rotation, closeTo(105, 1e-9));
+    expect(l.tableAt(corner - dir)?.key, 'V:A');
+    expect(l.tableAt(corner + dir), isNull);
   });
 
   test('seatAt on a place returns the place, not the table', () {
@@ -125,10 +129,26 @@ void main() {
     expect(tableTaps, ['T:12']);
   });
 
-  test('shouldRepaint is false for equal inputs', () {
+  test('shouldRepaint is false for equal inputs and true when the layout changes', () {
     final states = List.filled(l.seats.length, SeatState.available);
     final colors = List<Color?>.filled(l.seats.length, Colors.blue);
-    SeatMapPainter p() => SeatMapPainter(layout: l, states: states, colors: colors);
-    expect(p().shouldRepaint(p()), isFalse);
+    SeatMapPainter p(SeatLayout lay) => SeatMapPainter(layout: lay, states: states, colors: colors);
+    expect(p(l).shouldRepaint(p(l)), isFalse);
+    final moved = jsonDecode(jsonEncode(ballroom)) as Map<String, dynamic>;
+    ((moved['sections'] as List).first as Map<String, dynamic>)['tables'][0]['x'] = 70;
+    final other = SeatLayout.fromJson(moved);
+    expect(other.tableByKey('T:1')!.centre, isNot(l.tableByKey('T:1')!.centre));
+    expect(p(other).shouldRepaint(p(l)), isTrue);
+  });
+
+  test('a TABLES section covers whole outlines, so an outline corner hits the section', () {
+    for (final t in l.tables) {
+      for (final c in t.corners()) {
+        expect(l.sectionByKey(t.sectionKey)!.bounds.inflate(0.001).contains(c), isTrue, reason: t.key);
+      }
+    }
+    final a = l.tableByKey('V:A')!;
+    final corner = a.corners()[2];
+    expect(l.sectionAt(corner - (corner - a.centre) / 10)?.key, 'V');
   });
 }

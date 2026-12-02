@@ -116,6 +116,16 @@ class MapTable {
   /// Seat indexes into [SeatLayout.seats], in place order (place 1 first).
   final List<int> places;
 
+  /// Axis-aligned extremes of the outline (rect: its four rotated corners; round: the four points on the circle).
+  List<Offset> corners() {
+    if (shape == TableShape.round) {
+      final r = width / 2;
+      return [centre + Offset(r, 0), centre + Offset(-r, 0), centre + Offset(0, r), centre + Offset(0, -r)];
+    }
+    final hw = width / 2, hh = height / 2;
+    return [for (final c in [Offset(-hw, -hh), Offset(hw, -hh), Offset(hw, hh), Offset(-hw, hh)]) centre + _rot(c.dx, c.dy, rotation)];
+  }
+
   /// Whether [p] (layout units) is inside the outline.
   bool contains(Offset p) {
     final rad = -rotation * math.pi / 180;
@@ -369,6 +379,7 @@ class SeatLayout {
       final sy = n(sec['y']);
       final secRot = n(sec['rotation']);
       final first = seats.length;
+      final outline = <Offset>[];
       for (final t in (sec['tables'] as List? ?? const []).cast<Map<String, dynamic>>()) {
         final label = t['label'] as String;
         final shape = t['shape'] == 'ROUND' ? TableShape.round : TableShape.rect;
@@ -403,7 +414,9 @@ class SeatLayout {
             tableKey: tableKey,
           ));
         }
-        tables.add(MapTable(key: tableKey, sectionKey: key, label: label, shape: shape, centre: Offset(sx + c.dx, sy + c.dy), width: w, height: h, rotation: tRot + secRot, places: places));
+        final table = MapTable(key: tableKey, sectionKey: key, label: label, shape: shape, centre: Offset(sx + c.dx, sy + c.dy), width: w, height: h, rotation: tRot + secRot, places: places);
+        tables.add(table);
+        outline.addAll(table.corners());
       }
       final old = sections[e.key];
       sections[e.key] = MapSection(
@@ -417,7 +430,7 @@ class SeatLayout {
         capacity: null,
         width: 0,
         height: 0,
-        bounds: seats.length > first ? _boundsOf([for (final s in seats.skip(first)) s.pos]).inflate(kSeatRadius) : Rect.fromLTWH(sx, sy, 0, 0),
+        bounds: seats.length > first ? _boundsOf([for (final s in seats.skip(first)) s.pos]).inflate(kSeatRadius).expandToInclude(_boundsOf(outline)) : Rect.fromLTWH(sx, sy, 0, 0),
         tables: true,
       );
     }

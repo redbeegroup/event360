@@ -36,6 +36,12 @@ describe('portal seat-layout copy', () => {
     expect(tables).toEqual(api.expandTables(layout));
   });
 
+  it.each(['theatre.json', 'ballroom.json', 'ballroom.expanded.json'])('Flutter ui fixture copy of %s is byte-identical', (n) => {
+    const src = readFileSync(join(__dirname, '../src/modules/seating/__fixtures__', n));
+    const copy = readFileSync(join(__dirname, '../../../mobile/packages/ui/test/fixtures', n));
+    expect(copy.equals(src)).toBe(true);
+  });
+
   it('portal validateLayout gives the same problems as the API for bad table layouts', () => {
     const withTables = (tables: unknown, extra: Record<string, unknown> = {}) => ({
       width: 1000,
