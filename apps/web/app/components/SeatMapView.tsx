@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { expandSeats, type Layout } from '../lib/seat-layout';
+import { expandSeats, expandTables, type Layout } from '../lib/seat-layout';
 
 export const SEAT_RADIUS = 9;
 const MAX_ZOOM = 8;
@@ -23,6 +23,8 @@ export interface SeatMapViewProps {
   onToggle?: (seatKey: string) => void;
   onSectionClick?: (sectionKey: string) => void;
   onRowClick?: (sectionKey: string, rowLabel: string) => void;
+  /** A click on a table's outline (not on one of its places). */
+  onTableClick?: (sectionKey: string, tableLabel: string) => void;
   /** Rubber-band selection result. `add` is true with Shift/Ctrl/Cmd held. Needs `boxSelect` other than 'off'. */
   onSelectMany?: (seatKeys: string[], add: boolean) => void;
   /** Zoom (+ / - / Fit, wheel, pinch) and drag-to-pan. Default true; false draws the plain static map. */
@@ -53,6 +55,7 @@ export function SeatMapView({
   onToggle,
   onSectionClick,
   onRowClick,
+  onTableClick,
   onSelectMany,
   zoomable = true,
   boxSelect = 'off',
@@ -65,9 +68,11 @@ export function SeatMapView({
 }: SeatMapViewProps) {
   const pid = useId().replace(/:/g, '');
   const seats = useMemo(() => expandSeats(layout), [layout]);
+  const tables = useMemo(() => expandTables(layout), [layout]);
   const rowLabels = useMemo(() => {
     const seen = new Map<string, { sectionKey: string; rowLabel: string; x: number; y: number }>();
     for (const s of seats) {
+      if (s.tableKey) continue; // a table's label is drawn on the table, not as a row label
       const k = `${s.sectionKey}:${s.rowLabel}`;
       if (!seen.has(k)) seen.set(k, { sectionKey: s.sectionKey, rowLabel: s.rowLabel, x: s.x, y: s.y });
     }
@@ -76,6 +81,7 @@ export function SeatMapView({
   const rowSpans = useMemo(() => {
     const m = new Map<string, { sectionKey: string; rowLabel: string; x1: number; x2: number; y1: number; y2: number }>();
     for (const s of seats) {
+      if (s.tableKey) continue;
       const k = `${s.sectionKey}:${s.rowLabel}`;
       const r = m.get(k);
       if (!r) m.set(k, { sectionKey: s.sectionKey, rowLabel: s.rowLabel, x1: s.x, x2: s.x, y1: s.y, y2: s.y });
@@ -326,6 +332,27 @@ export function SeatMapView({
           </text>
         </g>
       ))}
+      {tables.map((t) => {
+        const common = {
+          fill: '#f3f1fa',
+          stroke: '#8b86a3',
+          strokeWidth: 1.5,
+          style: onTableClick ? { cursor: 'pointer' } : undefined,
+          onClick: onTableClick ? () => onTableClick(t.sectionKey, t.label) : undefined,
+        };
+        return (
+          <g key={`table-${t.key}`}>
+            {t.shape === 'ROUND' ? (
+              <circle cx={t.cx} cy={t.cy} r={t.w / 2} {...common} />
+            ) : (
+              <rect x={t.cx - t.w / 2} y={t.cy - t.h / 2} width={t.w} height={t.h} rx={4} transform={t.rotation ? `rotate(${t.rotation} ${t.cx} ${t.cy})` : undefined} {...common} />
+            )}
+            <text x={t.cx} y={t.cy} textAnchor="middle" dominantBaseline="middle" fontSize={12} fontWeight={600} fill="#3a3550" pointerEvents="none">
+              {t.label}
+            </text>
+          </g>
+        );
+      })}
       {withRows &&
         rowLabels.map((r) => (
           <text
