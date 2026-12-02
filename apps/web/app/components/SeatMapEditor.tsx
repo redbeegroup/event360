@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { FormState } from '../actions';
 import { expandSeats, SEAT_SPACING, TABLE_MAX_PLACES, TABLE_MIN_PLACES, TABLE_PLACE_GAP, validateLayout, type Layout, type LayoutRow, type LayoutSection, type LayoutTable, type SeatAttr, type TableShape } from '../lib/seat-layout';
 import { SeatMapView } from './SeatMapView';
@@ -35,7 +35,45 @@ function buildRows(rows: number, perRow: number, start: number, dir: 'LTR' | 'RT
   }));
 }
 
-/** How far a table and its places reach from its centre; mirrors the overlap rule in seat-layout (+9 margin). */
+/**
+ * An input that keeps what is typed until it loses focus or Enter is pressed, so it can be cleared and retyped
+ * ("10" to "12" never passes through a one-place table). An empty entry is dropped and the old value comes back.
+ */
+function BufferedInput({ value, onCommit, type = 'text', label, min, max, width }: { value: string | number; onCommit: (v: string) => void; type?: 'text' | 'number'; label: string; min?: number; max?: number; width?: number }) {
+  const [text, setText] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(String(value));
+  }, [value, focused]);
+  const commit = () => {
+    if (text.trim() !== '' && text !== String(value)) onCommit(text);
+    else setText(String(value));
+  };
+  return (
+    <input
+      type={type}
+      aria-label={label}
+      min={min}
+      max={max}
+      style={width ? { width } : undefined}
+      value={text}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        commit();
+        setFocused(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        }
+      }}
+    />
+  );
+}
+
+/** How far a table and its places reach from its centre. Mirrors tableReach in seat-layout (not exported there; +9 margin). */
 function reachOf(shape: TableShape, places: number): number {
   if (shape === 'ROUND') return Math.max(SEAT_SPACING, (places * SEAT_SPACING) / (2 * Math.PI)) + 9;
   return Math.hypot((Math.ceil(places / 2) * SEAT_SPACING) / 2, SEAT_SPACING / 2 + TABLE_PLACE_GAP) + 9;
@@ -80,7 +118,10 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const [nt, setNt] = useState({ key: '', name: '', capacity: '200', w: '300', h: '120' });
   // new tables section form
   const [nb, setNb] = useState({ key: '', name: '', nameMy: '', count: '12', places: '10', shape: 'ROUND', start: '1', columns: '4' });
-  const [pickedTable, setPickedTable] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ sec: string; label: string } | null>(null);
+  useEffect(() => {
+    setPicked((p) => (p && p.sec !== activeKey ? null : p));
+  }, [activeKey]);
 
   const check = useMemo(() => validateLayout(layout), [layout]);
   const lastValid = useRef<Layout | null>(null);
@@ -88,6 +129,19 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const problems = check.ok ? [] : check.problems;
   const seatCount = useMemo(() => (check.ok ? expandSeats(check.layout).length : 0), [check]);
   const active = layout.sections.find((s) => s.key === activeKey) ?? null;
+  const pickedLabel = picked && picked.sec === active?.key ? picked.label : null;
+  // Problems that name the section being edited, and which of its tables they point at
+  const sectionProblems = active ? problems.filter((p) => p.startsWith(`Section "${active.key}"`)) : [];
+  const badTables = new Set<string>();
+  const badIndexes = new Set<number>();
+  for (const p of sectionProblems) {
+    for (const m of p.matchAll(/tables? "([^"]*)"(?: and "([^"]*)")?/g)) {
+      badTables.add(m[1]);
+      if (m[2]) badTables.add(m[2]);
+    }
+    const n = p.match(/table #(\d+)/);
+    if (n) badIndexes.add(Number(n[1]) - 1);
+  }
 
   const edit = (fn: (l: Layout) => void) => {
     setLayout((prev) => {
@@ -131,16 +185,29 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     });
     setActiveKey(key);
   };
+  const isInt = (v: string) => v.trim() !== '' && Number.isInteger(Number(v));
+  const nbError = !isInt(nb.count) || Number(nb.count) < 1 || Number(nb.count) > 200 ? L.tbErrCount
+    : !isInt(nb.places) || Number(nb.places) < TABLE_MIN_PLACES || Number(nb.places) > TABLE_MAX_PLACES ? L.tbErrPlaces
+    : !isInt(nb.columns) || Number(nb.columns) < 1 || Number(nb.columns) > 50 ? L.tbErrColumns
+    : !isInt(nb.start) || Number(nb.start) < 0 ? L.tbErrStart
+    : null;
+  const nbOffCanvas = (() => {
+    if (nbError) return false;
+    const ts = buildTables(Number(nb.count), Number(nb.places), nb.shape as TableShape, Number(nb.start), Number(nb.columns));
+    const reach = reachOf(nb.shape as TableShape, Number(nb.places));
+    return 120 + Math.max(...ts.map((t) => t.x)) + reach > layout.width || nextY() + Math.max(...ts.map((t) => t.y)) + reach > layout.height;
+  })();
   const addTables = () => {
+    if (nbError) return;
     const key = uniqueKey(nb.key);
-    const tables = buildTables(Math.max(1, numOr(nb.count, 1)!), numOr(nb.places, 10)!, nb.shape as TableShape, numOr(nb.start, 1)!, numOr(nb.columns, 1)!);
+    const tables = buildTables(numOr(nb.count, 1)!, numOr(nb.places, 10)!, nb.shape as TableShape, numOr(nb.start, 1)!, numOr(nb.columns, 1)!);
     edit((l) => {
       const sec: LayoutSection = { key, name: nb.name.trim() || key, kind: 'TABLES', x: 120, y: nextY(), tables };
       if (nb.nameMy.trim()) sec.nameMy = nb.nameMy.trim();
       l.sections.push(sec);
     });
     setActiveKey(key);
-    setPickedTable(null);
+    setPicked(null);
   };
   const editTable = (sec: string, ti: number, fn: (t: LayoutTable) => void) =>
     editSection(sec, (s) => {
@@ -150,7 +217,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     editSection(sec, (s) => {
       s.tables?.splice(ti, 1);
     });
-    setPickedTable(null);
+    setPicked(null);
   };
   const removeSection = (key: string) => {
     edit((l) => {
@@ -161,7 +228,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
 
   const pickTable = (secKey: string, label: string) => {
     setActiveKey(secKey);
-    setPickedTable(label);
+    setPicked({ sec: secKey, label });
   };
   const setSectionKey = (oldKey: string, newKey: string) => {
     editSection(oldKey, (s) => {
@@ -354,7 +421,9 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
             <div className="field"><label>{L.tbNumberFrom}</label><input type="number" value={nb.start} onChange={(e) => setNb({ ...nb, start: e.target.value })} /></div>
             <div className="field"><label>{L.tbColumns}</label><input type="number" min={1} value={nb.columns} onChange={(e) => setNb({ ...nb, columns: e.target.value })} /></div>
           </div>
-          <button type="button" onClick={addTables}>{L.smAdd}</button>
+          {nbError && <div className="error" data-testid="add-tables-error">{nbError}</div>}
+          {!nbError && nbOffCanvas && <div className="muted" data-testid="add-tables-warn" style={{ color: '#b45309' }}>{L.tbOffCanvas}</div>}
+          <button type="button" onClick={addTables} disabled={!!nbError}>{L.smAdd}</button>
         </details>
 
         <details className="card">
@@ -418,24 +487,31 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
             )}
             {active.kind === 'TABLES' && (
               <div data-testid="table-list" style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                {sectionProblems.length > 0 && (
+                  <div className="error" data-testid="table-problems">
+                    <strong>{L.smProblems}</strong>
+                    <ul className="fine-list">{sectionProblems.map((p) => <li key={p}>{p}</li>)}</ul>
+                  </div>
+                )}
                 {(active.tables ?? []).map((t, ti) => {
-                  const num = (label: string, value: number, set: (x: LayoutTable, v: string) => void, extra?: { min?: number; max?: number }) => (
+                  const bad = badTables.has(t.label) || badIndexes.has(ti);
+                  const num = (label: string, value: number, set: (x: LayoutTable, v: number) => void, extra?: { min?: number; max?: number }) => (
                     <div className="field" style={{ margin: 0 }}>
                       <label>{label}</label>
-                      <input type="number" aria-label={label} value={value} {...extra} onChange={(e) => editTable(active.key, ti, (x) => set(x, e.target.value))} />
+                      <BufferedInput type="number" label={label} value={value} {...extra} onCommit={(v) => { const n = Number(v); if (Number.isFinite(n)) editTable(active.key, ti, (x) => set(x, n)); }} />
                     </div>
                   );
                   return (
-                    <div key={ti} data-table={t.label} style={{ border: '1px solid #ddd9ec', borderRadius: 8, padding: 8, background: t.label === pickedTable ? 'rgba(108,43,217,0.12)' : undefined }}>
+                    <div key={ti} data-table={t.label} data-bad={bad ? 'true' : undefined} style={{ border: bad ? '2px solid #c0392b' : '1px solid #ddd9ec', borderRadius: 8, padding: 8, background: t.label === pickedLabel ? 'rgba(108,43,217,0.12)' : undefined }}>
                       <div className="grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                         <div className="field" style={{ margin: 0 }}>
                           <label>{L.tbTableLabel}</label>
-                          <input aria-label={L.tbTableLabel} value={t.label} onFocus={() => setPickedTable(t.label)} onChange={(e) => { const old = t.label; editTable(active.key, ti, (x) => { x.label = e.target.value; }); if (pickedTable === old) setPickedTable(e.target.value); }} />
+                          <BufferedInput label={L.tbTableLabel} value={t.label} onCommit={(v) => { editTable(active.key, ti, (x) => { x.label = v; }); setPicked({ sec: active.key, label: v }); }} />
                         </div>
-                        {num(L.tbPlaces, t.places, (x, v) => { x.places = numOr(v, x.places)!; }, { min: TABLE_MIN_PLACES, max: TABLE_MAX_PLACES })}
-                        {num('X', t.x, (x, v) => { x.x = numOr(v, 0)!; })}
-                        {num('Y', t.y, (x, v) => { x.y = numOr(v, 0)!; })}
-                        {num(L.smRotation, t.rotation ?? 0, (x, v) => { x.rotation = numOr(v, 0); })}
+                        {num(L.tbPlaces, t.places, (x, v) => { x.places = v; }, { min: TABLE_MIN_PLACES, max: TABLE_MAX_PLACES })}
+                        {num(L.tbX, t.x, (x, v) => { x.x = v; })}
+                        {num(L.tbY, t.y, (x, v) => { x.y = v; })}
+                        {num(L.smRotation, t.rotation ?? 0, (x, v) => { x.rotation = v; })}
                       </div>
                       <button type="button" className="secondary" style={{ marginTop: 6 }} onClick={() => removeTable(active.key, ti)}>{L.tbRemoveTable}</button>
                     </div>
@@ -481,6 +557,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
             <span style={{ color: '#d97706' }}>● {L.smRestricted}</span>
             <span style={{ color: '#1d6fd8' }}>● {L.smWheelchair}</span>
           </div>
+          {problems.length > 0 && <div className="muted small" data-testid="stale-preview">{L.tbPreviewStale}</div>}
           {lastValid.current && (
             <SeatMapView layout={lastValid.current} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
           )}
