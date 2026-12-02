@@ -20,7 +20,9 @@ GuidePhase guidePhase({required DateTime startsAt, required DateTime endsAt, Str
 /// day (59 min 59 s is 1 hour, 2 h 40 is 3 hours), then days (23 h 40 is 1 day).
 ({int value, String unit}) startsIn(DateTime startsAt, DateTime now) {
   final d = startsAt.difference(now);
-  final m = (d.inMicroseconds / Duration.microsecondsPerMinute).round().clamp(1, 1 << 62);
+  // No clamp against a large shift here: on the web build `1 << 62` is 0 and clamp(1, 0) throws.
+  var m = (d.inMicroseconds / Duration.microsecondsPerMinute).round();
+  if (m < 1) m = 1;
   if (m < 60) return (value: m, unit: 'minutes');
   final h = (m / 60).round();
   if (h < 24) return (value: h, unit: 'hours');
