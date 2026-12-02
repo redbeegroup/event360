@@ -64,7 +64,8 @@ Calls made by the designer, for the owner to correct:
 - Organizers see a guest's name and "guest of <host>"; the guest's phone number is masked for them. (Correction
   to what was said in conversation: organizers see ticket holders' full numbers in the portal today; that stays
   for buyers, but numbers typed by a host are masked.)
-- Conference groups stay with the ticket when it is sent or taken back.
+- Conference groups from the ticket type stay with the ticket; a per-ticket change made by the organizer is
+  reset when the place is sent, as passing-on does.
 
 ## Approaches considered
 
@@ -212,7 +213,7 @@ was just taken back and re-sent.
 ## Testing
 
 - API e2e: send (several, all or nothing, same answer for registered and unknown numbers, own number refused,
-  limits); QR of the host stops and the guest's works; opened; take back (and refused after check-in, and in a
+  limits); the QR code is unchanged by a send and changes on a take-back (the old code is then refused); opened; take back (and refused after check-in, and in a
   race with a scan); send to someone else; release (each refusal of today's passing-on, never for guest
   tickets); guest cannot pass on or cancel; limits counted for the host; access for host and guest; notices to
   hosts on event cancel, refund, direct-sale cancel and guest-ticket removal; push without text, text only when
