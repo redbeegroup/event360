@@ -81,7 +81,7 @@ String shownName(Attendee a) {
 /// An attendee with its search text worked out once, so typing in the search box stays quick with thousands of rows.
 class _Row {
   _Row(this.a)
-      : text = [shownName(a), a.shareName, a.guestName, a.seatLabel, a.seatLabelMy].whereType<String>().join('\n').toLowerCase(),
+      : text = [a.phoneMasked && shownName(a) == a.phone ? null : shownName(a), a.shareName, a.guestName, a.seatLabel, a.seatLabelMy].whereType<String>().join('\n').toLowerCase(),
         // a masked number's few digits would match the wrong people
         digits = a.phoneMasked ? '' : (a.phone ?? '').replaceAll(RegExp(r'\D'), ''),
         nameKey = shownName(a).toLowerCase(),

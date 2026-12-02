@@ -18,6 +18,9 @@ final scanDebounceProvider = Provider<Duration>((ref) => const Duration(seconds:
 /// How long to wait for the server before deciding on the device.
 const scanTimeout = Duration(seconds: 4);
 
+/// A hung list download gives up, so later ticks can fetch.
+const manifestTimeout = Duration(seconds: 20);
+
 /// How many places of a table this device knows have arrived: the saved list's checked-in marks, plus tickets this
 /// device checked in since (each counted once). It cannot see other doors' scans since the list was saved, so it is a
 /// floor, never the exact count.
@@ -134,21 +137,44 @@ class CheckinController extends Notifier<CheckinState> {
 
   bool _isNetwork(Object e) => e is TimeoutException || (e is ApiException && e.isNetwork);
 
-  /// Downloads the ticket list + key for offline use.
+  bool _fetchingList = false, _syncing = false;
+  int _syncEpoch = 0;
+
+  /// When the newest list fetched in this run was generated (a list read back from disk is not compared: a device clock or fixture can differ).
+  DateTime? _fetchedAt;
+
+  /// Downloads the ticket list + key for offline use. One fetch at a time, none while a sync runs, and a list
+  /// fetched before a sync finished (or older than the one held) never replaces the saved one.
   Future<void> refreshManifest() async {
+    if (_fetchingList || _syncing) return;
+    _fetchingList = true;
+    final epoch = _syncEpoch;
     try {
-      final m = await _api.crewManifest(_eventId);
+      final m = await _api.crewManifest(_eventId).timeout(manifestTimeout);
+      if (epoch != _syncEpoch || (_fetchedAt != null && m.generatedAt.isBefore(_fetchedAt!))) return;
+      _fetchedAt = m.generatedAt;
       await ref.read(prefsProvider).setString(_manifestKey, jsonEncode(m.toJson()));
       state = state.copyWith(manifest: m, online: true);
     } catch (e) {
       if (_isNetwork(e)) state = state.copyWith(online: false);
+    } finally {
+      _fetchingList = false;
     }
   }
 
   /// Uploads queued offline scans, then refreshes the counters.
   Future<void> refresh() async {
     try {
-      if (state.pending.isNotEmpty) await _sync();
+      if (state.pending.isNotEmpty) {
+        _syncing = true;
+        try {
+          await _sync();
+        } finally {
+          _syncing = false;
+          _syncEpoch++;
+        }
+        unawaited(refreshManifest()); // one refresh right after a sync
+      }
       final s = await _api.crewStats(_eventId);
       state = state.copyWith(stats: s, online: true);
     } catch (e) {

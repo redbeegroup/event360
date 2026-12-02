@@ -33,12 +33,12 @@ String tableLine(L10n t, String lang, ({String key, String label, String? labelM
   final raw = lang == 'my' && (table.labelMy ?? '').isNotEmpty ? table.labelMy! : table.label;
   final n = int.tryParse(raw);
   final label = n != null && n.toString() == raw ? formatCount(n, lang) : raw;
-  final arrived = formatCount(table.arrived, lang), places = formatCount(table.places, lang);
+  final arrived = formatCount(table.arrived.clamp(0, table.places), lang), places = formatCount(table.places, lang);
   return approximate ? t.shTableArrivedAtLeast(label, arrived, places) : t.shTableArrived(label, arrived, places);
 }
 
 /// The ticket's table line and host line, for the result card and lookup rows (hosted: "Guest of <host>").
 ({String? table, String? guestOf}) sharingLines(L10n t, String lang, CrewTicket tk, {bool approximate = false}) => (
-      table: tk.table == null ? null : tableLine(t, lang, tk.table!, approximate: approximate),
+      table: tk.table == null || tk.table!.places <= 0 ? null : tableLine(t, lang, tk.table!, approximate: approximate),
       guestOf: tk.hostName == null || tk.hostName!.trim().isEmpty ? null : t.shGuestOf(tk.hostName!),
     );

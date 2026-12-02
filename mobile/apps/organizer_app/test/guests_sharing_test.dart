@@ -72,6 +72,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('guestSearch')), '0978');
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('guestRow-h1')), findsNothing);
+    expect(find.byKey(const Key('guestRow-h3')), findsNothing, reason: 'its shown name is the masked number: not searchable');
     await tester.pumpWidget(const SizedBox());
   });
 

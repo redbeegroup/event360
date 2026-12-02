@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
@@ -22,6 +23,18 @@ class SharingApi extends FakeCrewApi {
   Object? table = {'key': 'T:12', 'label': '12', 'labelMy': '12', 'arrived': 4, 'places': 10};
   Object? hostName = 'Daw Mya';
   int manifestFetches = 0;
+
+  /// Replaces the manifest answer (to hold it back or age it); null: the canned one.
+  Future<CrewManifest> Function(int call)? manifestHook;
+
+  /// While set, a sync waits for it.
+  Completer<void>? syncGate;
+
+  @override
+  Future<List<ScanOutcome>> crewSync(String eventId, List<Map<String, dynamic>> s) async {
+    await syncGate?.future;
+    return super.crewSync(eventId, s);
+  }
 
   Map<String, dynamic> _ticket(String id, {String status = 'VALID'}) => {
         ...ticketJson(id, status: status),
@@ -54,7 +67,8 @@ class SharingApi extends FakeCrewApi {
   @override
   Future<CrewManifest> crewManifest(String eventId) {
     manifestFetches++;
-    return super.crewManifest(eventId);
+    final hook = manifestHook;
+    return hook != null ? hook(manifestFetches) : super.crewManifest(eventId);
   }
 }
 
@@ -180,12 +194,20 @@ void main() {
     });
   }
 
-  testWidgets('a table with missing counts still shows its name, never a failed scan', (tester) async {
+  testWidgets('a table with no places counted shows no count line, never a failed scan', (tester) async {
     final api = await pumpSharing(tester, prefs: readySession());
     api.table = {'key': 'T:12', 'label': '12'};
     await typeScan(tester, 'tbl.qr');
     expect(find.text('Checked in'), findsOneWidget);
-    expect(find.byKey(const Key('resultTable')), findsOneWidget);
+    expect(find.byKey(const Key('resultTable')), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('arrived is never shown above the places', (tester) async {
+    final api = await pumpSharing(tester, prefs: readySession());
+    api.table = {'key': 'T:12', 'label': '12', 'arrived': 12, 'places': 10};
+    await typeScan(tester, 'tbl.qr');
+    expect(find.text('Table 12 · 10 of 10 here'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
   });
 
@@ -244,6 +266,27 @@ void main() {
       expect(find.text('Table 12 · at least 3 of 10 here'), findsWidgets);
     });
 
+    testWidgets('rows found offline keep "at least" after the connection returns', (tester) async {
+      final (_, key) = await tester.runAsync(() => signedQr(_t1)) as (String, String);
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest(key)});
+      api.offline = true;
+      await tester.tap(find.byIcon(Icons.person_search));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('lookupInput')), 'Su Su');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('Table 12 · at least 3 of 10 here'), findsWidgets);
+      await tester.pump(const Duration(seconds: 1)); // the typing debounce has run its search
+      await tester.pumpAndSettle();
+      expect(find.text('Table 12 · at least 3 of 10 here'), findsWidgets);
+      api.offline = false;
+      final container = ProviderScope.containerOf(tester.element(find.byType(CrewApp)));
+      await tester.runAsync(() => container.read(checkinProvider.notifier).refreshManifest());
+      await tester.pumpAndSettle();
+      expect(container.read(checkinProvider).online, isTrue);
+      expect(find.text('Table 12 · at least 3 of 10 here'), findsWidgets);
+    });
+
     testWidgets('a saved list from before this change loads and shows no table line', (tester) async {
       final (qr, key) = await tester.runAsync(() => signedQr(_t1)) as (String, String);
       final old = jsonEncode({
@@ -294,6 +337,82 @@ void main() {
       expect(container.read(checkinProvider).pending, isEmpty);
       expect(find.byKey(const Key('resultTable')), findsNothing);
       await tester.pump(const Duration(seconds: 5));
+    });
+  });
+
+  group('saved list refresh', () {
+    CrewManifest manifestAt(DateTime at, {String holder = 'Su Su'}) => CrewManifest(
+          eventId: eventId,
+          generatedAt: at,
+          publicKey: 'k',
+          ticketTypes: {ttId: (name: 'General', nameMy: null)},
+          tickets: [_mt(_t1)],
+        );
+    CheckinController ctl(WidgetTester t) => ProviderScope.containerOf(t.element(find.byType(CrewApp))).read(checkinProvider.notifier);
+    CheckinState st(WidgetTester t) => ProviderScope.containerOf(t.element(find.byType(CrewApp))).read(checkinProvider);
+    final saved = DateTime.utc(2027, 1, 15, 9);
+
+    testWidgets('overlapping ticks make one fetch', (tester) async {
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest('k')});
+      final gate = Completer<CrewManifest>();
+      api.manifestHook = (_) => gate.future;
+      final a = ctl(tester).refreshManifest(), b = ctl(tester).refreshManifest();
+      await tester.pump();
+      expect(api.manifestFetches, 1);
+      gate.complete(manifestAt(saved.add(const Duration(minutes: 5))));
+      await Future.wait([a, b]);
+      expect(st(tester).manifest!.generatedAt, saved.add(const Duration(minutes: 5)));
+    });
+
+    testWidgets('a response older than the list fetched before it is ignored', (tester) async {
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest('k')});
+      final newer = saved.add(const Duration(minutes: 5));
+      api.manifestHook = (n) async => n == 1 ? manifestAt(newer) : manifestAt(saved.add(const Duration(minutes: 1)));
+      await ctl(tester).refreshManifest();
+      await ctl(tester).refreshManifest();
+      expect(api.manifestFetches, 2);
+      expect(st(tester).manifest!.generatedAt, newer);
+      final sp = await SharedPreferences.getInstance();
+      expect(jsonDecode(sp.getString('crew_manifest_$eventId')!)['generatedAt'], newer.toIso8601String());
+    });
+
+    testWidgets('a slow answer arriving after the timeout never replaces a newer list', (tester) async {
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest('k')});
+      final slow = Completer<CrewManifest>();
+      api.manifestHook = (n) => n == 1 ? slow.future : Future.value(manifestAt(saved.add(const Duration(minutes: 9))));
+      unawaited(ctl(tester).refreshManifest());
+      await tester.pump(const Duration(seconds: 30));
+      await ctl(tester).refreshManifest(); // the next tick fetches again
+      expect(api.manifestFetches, 2);
+      expect(st(tester).manifest!.generatedAt, saved.add(const Duration(minutes: 9)));
+      slow.complete(manifestAt(saved.add(const Duration(minutes: 2))));
+      await tester.pump();
+      expect(st(tester).manifest!.generatedAt, saved.add(const Duration(minutes: 9)));
+    });
+
+    testWidgets('a hung fetch times out and the next tick fetches', (tester) async {
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest('k')});
+      api.manifestHook = (n) => n == 1 ? Completer<CrewManifest>().future : Future.value(manifestAt(saved.add(const Duration(minutes: 1))));
+      unawaited(ctl(tester).refreshManifest());
+      await tester.pump(const Duration(seconds: 30));
+      await ctl(tester).refreshManifest();
+      expect(api.manifestFetches, 2);
+      expect(st(tester).manifest!.generatedAt, saved.add(const Duration(minutes: 1)));
+    });
+
+    testWidgets('no refresh while a sync runs; one right after it', (tester) async {
+      final item = {'clientId': 'c1', 'qr': 'x', 'method': 'QR', 'scannedAt': '2027-01-15T10:00:00.000Z', '_accepted': true};
+      final api = await pumpSharing(tester, prefs: {...readySession(), 'crew_manifest_$eventId': savedManifest('k'), 'crew_pending_$eventId': jsonEncode([item])});
+      api.syncGate = Completer<void>();
+      api.manifestHook = (_) async => manifestAt(saved.add(const Duration(minutes: 1)));
+      final running = ctl(tester).refresh();
+      await tester.pump();
+      await ctl(tester).refreshManifest();
+      expect(api.manifestFetches, 0, reason: 'skipped during the sync');
+      api.syncGate!.complete();
+      await running;
+      await tester.pump();
+      expect(api.manifestFetches, 1, reason: 'one refresh after the sync');
     });
   });
 

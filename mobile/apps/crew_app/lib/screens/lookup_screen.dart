@@ -24,6 +24,9 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
   final _q = TextEditingController();
   Timer? _debounce;
   List<CrewTicket>? _results;
+
+  /// Found from the saved list (offline): its table counts say "at least" for as long as these results show.
+  bool _approx = false;
   bool _loading = false;
 
   @override
@@ -46,7 +49,13 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
     setState(() => _loading = true);
     try {
       final r = await ref.read(checkinProvider.notifier).search(v);
-      if (mounted) setState(() => _results = r);
+      final approx = !ref.read(checkinProvider).online;
+      if (mounted) {
+        setState(() {
+          _results = r;
+          _approx = approx;
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
@@ -87,7 +96,6 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
     final local = ref.watch(checkinProvider.select((s) => s.localChecked));
-    final online = ref.watch(checkinProvider.select((s) => s.online));
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final okBg = dark ? E360DarkColors.successBadgeBg : E360Colors.successBadgeBg;
@@ -134,7 +142,7 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
                           if (tk.phoneLast4 != null && !tk.holderName.contains(tk.phoneLast4!)) '••${tk.phoneLast4}',
                           if (inside && ci != null) t.checkedInAt(formatTime(ci.at, lang)),
                         ].join(' · ');
-                        final sharing = sharingLines(t, lang, tk, approximate: !online);
+                        final sharing = sharingLines(t, lang, tk, approximate: _approx);
                         final lines = [
                           if (sharing.table != null) Text(sharing.table!, key: Key('lookupTable-${tk.id}')),
                           if (sharing.guestOf != null) Text(sharing.guestOf!, key: Key('lookupGuestOf-${tk.id}')),
