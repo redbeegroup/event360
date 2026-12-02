@@ -274,6 +274,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       if (off) throw new BadRequestException(`Seat ${off} is not on sale`);
       for (const k of seats) seatType.set(k, found.get(k)!);
     }
+    // Tables are sold whole through the seat map, never by quantity
+    if (event.ticketTypes.some((t) => t.unit === 'TABLE' && merged.has(t.id))) {
+      throw new BadRequestException({ message: 'Tables are bought by choosing them on the seat map', reasonCode: 'TABLE_NEEDS_SEATS' });
+    }
     if (event.seatMapVersionId && merged.size) {
       const seated = await this.prisma.eventSeat.findFirst({ where: { eventId, ticketTypeId: { in: [...merged.keys()] } }, select: { id: true } });
       if (seated) throw new BadRequestException('Seated tickets are bought by choosing seats');

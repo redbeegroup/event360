@@ -44,22 +44,25 @@ model User {
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
 
-  identities      UserIdentity[]
-  seatMapVersions SeatMapVersion[]       @relation("SeatMapVersionCreator")
-  devices         Device[]
-  notifications   Notification[]
-  memberships     OrganizationMember[]
-  refreshTokens   RefreshToken[]
-  invitations     Invitation[]           @relation("InvitedBy")
-  orders          Order[]
-  tickets         Ticket[]               @relation("TicketHolder")
-  checkins        Checkin[]              @relation("CheckinCrew")
-  waitlistEntries WaitlistEntry[]
-  profile         Profile?
-  listings        EventAttendeeListing[]
-  eventPosts      EventPost[]            @relation("PostAuthor")
-  removedPosts    EventPost[]            @relation("PostRemover")
-  postReports     EventPostReport[]
+  identities           UserIdentity[]
+  seatMapVersions      SeatMapVersion[]       @relation("SeatMapVersionCreator")
+  devices              Device[]
+  notifications        Notification[]
+  memberships          OrganizationMember[]
+  refreshTokens        RefreshToken[]
+  invitations          Invitation[]           @relation("InvitedBy")
+  orders               Order[]
+  directSalesRecorded  DirectSale[]           @relation("DirectSaleRecordedBy")
+  directSalesCancelled DirectSale[]           @relation("DirectSaleCancelledBy")
+  paymentsReceivedBy   OrgPaymentReceived[]   @relation("OrgPaymentReceivedBy")
+  tickets              Ticket[]               @relation("TicketHolder")
+  checkins             Checkin[]              @relation("CheckinCrew")
+  waitlistEntries      WaitlistEntry[]
+  profile              Profile?
+  listings             EventAttendeeListing[]
+  eventPosts           EventPost[]            @relation("PostAuthor")
+  removedPosts         EventPost[]            @relation("PostRemover")
+  postReports          EventPostReport[]
 
   @@map("users")
 }
@@ -175,27 +178,30 @@ enum KycStatus {
 }
 
 model Organization {
-  id            String    @id @default(uuid()) @db.Uuid
-  name          String
-  slug          String    @unique
-  description   String?
-  logoUrl       String?   @map("logo_url")
-  kycStatus     KycStatus @default(NOT_SUBMITTED) @map("kyc_status")
-  kycNote       String?   @map("kyc_note")
-  verifiedAt    DateTime? @map("verified_at")
-  contactEmail  String?   @map("contact_email")
-  contactPhone  String?   @map("contact_phone")
-  website       String?
-  facebookUrl   String?   @map("facebook_url")
-  descriptionMy String?   @map("description_my")
-  showContact   Boolean   @default(true) @map("show_contact")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String
+  slug            String    @unique
+  description     String?
+  logoUrl         String?   @map("logo_url")
+  kycStatus       KycStatus @default(NOT_SUBMITTED) @map("kyc_status")
+  kycNote         String?   @map("kyc_note")
+  verifiedAt      DateTime? @map("verified_at")
+  contactEmail    String?   @map("contact_email")
+  contactPhone    String?   @map("contact_phone")
+  website         String?
+  facebookUrl     String?   @map("facebook_url")
+  descriptionMy   String?   @map("description_my")
+  showContact     Boolean   @default(true) @map("show_contact")
+  /// Direct-sale fee in basis points of the listed price; set by the platform admin only (0 = none).
+  directSaleFeeBp Int       @default(0) @map("direct_sale_fee_bp")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  members       OrganizationMember[]
-  invitations   Invitation[]
-  events        Event[]
-  subscriptions Subscription[]
+  members          OrganizationMember[]
+  invitations      Invitation[]
+  events           Event[]
+  subscriptions    Subscription[]
+  paymentsReceived OrgPaymentReceived[]
 
   @@map("organizations")
 }
@@ -351,6 +357,7 @@ model Event {
   faqs           EventFaq[]
   ticketTypes    TicketType[]
   orders         Order[]
+  directSales    DirectSale[]
   promoBookings  PromoBooking[]
   checkins       Checkin[]
   accessCodes    EventAccessCode[]
@@ -459,6 +466,17 @@ enum DeliveryMode {
   BUNDLE
 }
 
+enum TicketUnit {
+  SEAT
+  TABLE
+}
+
+enum DirectSaleMethod {
+  BANK_TRANSFER
+  CASH
+  OTHER
+}
+
 model TicketType {
   id            String            @id @default(uuid()) @db.Uuid
   eventId       String            @map("event_id") @db.Uuid
@@ -475,6 +493,8 @@ model TicketType {
   salesStartAt  DateTime?         @map("sales_start_at")
   salesEndAt    DateTime?         @map("sales_end_at")
   color         String?
+  /// SEAT: priced per place. TABLE: priced per table and sold whole (only on TABLES sections); quota/held/sold count tables.
+  unit          TicketUnit        @default(SEAT)
   event         Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
   orderItems    OrderItem[]
   tickets       Ticket[]
@@ -532,7 +552,7 @@ model Order {
   commissionMmk   BigInt      @default(0) @map("commission_mmk") // frozen at checkout
   idempotencyKey  String?     @unique @map("idempotency_key")
   holdExpiresAt   DateTime?   @map("hold_expires_at")
-  channel         String      @default("APP") // APP | WEB | POS | COMP (guest tickets: zero total, outside revenue)
+  channel         String      @default("APP") // APP | WEB | POS | COMP (guest tickets: zero total, outside revenue) | DIRECT (recorded by the organizer, paid outside Event 360)
   paidAt          DateTime?   @map("paid_at")
   /// The client showed the listed-by-default notice before this checkout (event community); old clients send nothing.
   listNoticeShown Boolean     @default(false) @map("list_notice_shown")
@@ -552,6 +572,7 @@ model Order {
   refunds         Refund[]
   waitlistEntries WaitlistEntry[]
   promoCode       PromoCode?      @relation(fields: [promoCodeId], references: [id])
+  directSale      DirectSale?
 
   @@index([status, holdExpiresAt])
   @@index([eventId, status])
@@ -1466,4 +1487,50 @@ model CommunityDailyCounter {
 
   @@id([key, day])
   @@map("community_daily_counters")
+}
+
+/// A sale the organizer recorded for money taken outside Event 360 (1:1 with its DIRECT order). The typed amount is the
+/// order total; only `feeMmk` (on the listed price, frozen here) ever touches the organizer's balance.
+model DirectSale {
+  id             String           @id @default(uuid()) @db.Uuid
+  orderId        String           @unique @map("order_id") @db.Uuid
+  eventId        String           @map("event_id") @db.Uuid
+  buyerName      String           @map("buyer_name")
+  method         DirectSaleMethod
+  note           String?
+  listedPriceMmk BigInt           @map("listed_price_mmk")
+  feeBp          Int              @map("fee_bp")
+  feeMmk         BigInt           @map("fee_mmk")
+  recordedById   String           @map("recorded_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  cancelledAt    DateTime?        @map("cancelled_at")
+  cancelledById  String?          @map("cancelled_by_id") @db.Uuid
+  /// ON_SALE | ON_HOLD
+  cancelOutcome  String?          @map("cancel_outcome")
+
+  order       Order @relation(fields: [orderId], references: [id])
+  event       Event @relation(fields: [eventId], references: [id])
+  recordedBy  User  @relation("DirectSaleRecordedBy", fields: [recordedById], references: [id])
+  cancelledBy User? @relation("DirectSaleCancelledBy", fields: [cancelledById], references: [id])
+
+  @@index([eventId, createdAt])
+  @@map("direct_sales")
+}
+
+/// Money an organizer paid Event 360 to settle a negative balance (direct-sale fees).
+model OrgPaymentReceived {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  amountMmk      BigInt   @map("amount_mmk")
+  receivedAt     DateTime @map("received_at")
+  reference      String
+  note           String?
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  createdBy    User         @relation("OrgPaymentReceivedBy", fields: [createdById], references: [id])
+
+  @@index([organizationId, receivedAt])
+  @@map("org_payments_received")
 }

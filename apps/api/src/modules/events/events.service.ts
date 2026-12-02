@@ -138,6 +138,7 @@ export class EventsService implements OnModuleDestroy {
       salesEndAt: t.salesEndAt,
       color: t.color,
       seated: t._count.eventSeats > 0,
+      ...(t.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}), // quota, remaining and sold then count tables
       ...(opts.full ? { sold: t.sold, priceSteps: t.priceSteps.map((x) => ({ startsAt: x.startsAt, priceMmk: mmk(x.priceMmk) })) } : {}),
       };
     });
@@ -445,7 +446,8 @@ export class EventsService implements OnModuleDestroy {
         nameMy: dto.nameMy,
         priceMmk: BigInt(dto.priceMmk),
         quota: dto.quota,
-        maxPerOrder: dto.maxPerOrder ?? 10,
+        maxPerOrder: dto.maxPerOrder ?? (dto.unit === 'TABLE' ? 2 : 10),
+        unit: dto.unit ?? 'SEAT',
         deliveryMode: dto.deliveryMode ?? 'IN_PERSON',
         salesStartAt: dto.salesStartAt ? new Date(dto.salesStartAt) : null,
         salesEndAt: dto.salesEndAt ? new Date(dto.salesEndAt) : null,
@@ -469,6 +471,11 @@ export class EventsService implements OnModuleDestroy {
       const [c] = await tx.$queryRaw<{ quota: number; sold: number; held: number; offered: number }[]>`
         SELECT quota, sold, held, offered FROM ticket_types WHERE id = ${ticketTypeId}::uuid FOR NO KEY UPDATE`;
       const taken = c.sold + c.held + c.offered;
+      if (dto.unit !== undefined && dto.unit !== t.unit) {
+        // The unit is what the seats were assigned, sold and queued for: it stays once the type has been used
+        const used = taken > 0 || (await tx.eventSeat.count({ where: { ticketTypeId } })) > 0 || (await tx.waitlistEntry.count({ where: { ticketTypeId, status: { in: ['WAITING', 'OFFERED'] } } })) > 0;
+        if (used) throw new ConflictException({ message: 'The unit of a ticket type cannot change once it has seats, sales, holds or a waiting list', reasonCode: 'UNIT_LOCKED' });
+      }
       if (dto.quota !== undefined && dto.quota < taken) throw new BadRequestException(`Quota cannot be below the ${taken} tickets already issued or reserved`);
       await tx.ticketType.update({
         where: { id: ticketTypeId },
@@ -478,6 +485,7 @@ export class EventsService implements OnModuleDestroy {
           priceMmk: dto.priceMmk !== undefined ? BigInt(dto.priceMmk) : undefined,
           quota: dto.quota,
           maxPerOrder: dto.maxPerOrder,
+          unit: dto.unit,
           deliveryMode: dto.deliveryMode,
           salesStartAt: dto.salesStartAt !== undefined ? new Date(dto.salesStartAt) : undefined,
           salesEndAt: dto.salesEndAt !== undefined ? new Date(dto.salesEndAt) : undefined,

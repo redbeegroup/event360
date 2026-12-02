@@ -80,7 +80,11 @@ export class TicketTypeDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) nameMy?: string;
   @ApiProperty({ description: 'Price in MMK; 0 = free' }) @IsInt() @Min(0) @Max(100_000_000) priceMmk: number;
   @ApiProperty() @IsInt() @Min(1) @Max(1_000_000) quota: number;
-  @ApiPropertyOptional({ default: 10 }) @IsOptional() @IsInt() @Min(1) @Max(50) maxPerOrder?: number;
+  @ApiPropertyOptional({ default: 10, description: 'Per order; counts tables for a TABLE type (default then 2)' }) @IsOptional() @IsInt() @Min(1) @Max(50) maxPerOrder?: number;
+  @ApiPropertyOptional({ enum: ['SEAT', 'TABLE'], default: 'SEAT', description: 'TABLE: priced per whole table, only on table sections of a seat map' })
+  @IsOptional()
+  @IsIn(['SEAT', 'TABLE'])
+  unit?: 'SEAT' | 'TABLE';
   @ApiPropertyOptional({ enum: DeliveryMode }) @IsOptional() @IsEnum(DeliveryMode) deliveryMode?: DeliveryMode;
   @ApiPropertyOptional() @IsOptional() @IsDateString() salesStartAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() salesEndAt?: string;

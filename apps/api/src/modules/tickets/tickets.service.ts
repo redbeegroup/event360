@@ -36,6 +36,8 @@ export class TicketsService {
     if (e.endsAt <= now) throw new ConflictException('This event has ended');
     if (tt.salesStartAt && tt.salesStartAt > now) throw new ConflictException('Registration has not opened yet');
     if (tt.salesEndAt && tt.salesEndAt < now) throw new ConflictException('Registration has closed');
+    // A table is sold whole, place by place chosen on the map; never by quantity
+    if (tt.unit === 'TABLE') throw new BadRequestException({ message: 'Tables are bought by choosing them on the seat map', reasonCode: 'TABLE_NEEDS_SEATS' });
     if (tt.priceMmk > 0n) throw new BadRequestException('Paid tickets are not available yet');
     if (quantity > tt.maxPerOrder) throw new BadRequestException(`At most ${tt.maxPerOrder} per person`);
     // Seated types are sold seat by seat through checkout (their quota is recounted from event_seats)

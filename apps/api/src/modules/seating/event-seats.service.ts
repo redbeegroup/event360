@@ -66,6 +66,8 @@ export class EventSeatsService {
    * of other types don't wait on these rows). The rows are locked first, in id order, and counted in a second
    * statement: under READ COMMITTED that statement's snapshot then includes every concurrent seat change whose
    * transaction recounted (and so committed) before us, so parallel checkouts cannot overwrite each other's counts.
+   * A TABLE type counts tables, not places: each figure is the number of distinct (section, table) with a place in
+   * that state (the unit rule keeps a whole table in one state).
    */
   async recountTicketTypes(tx: Db, eventId: string, alsoTypeIds: string[] = [], onlyTypeIds?: string[]): Promise<void> {
     const only = onlyTypeIds ?? null;
@@ -81,17 +83,29 @@ export class EventSeatsService {
       UPDATE ticket_types tt SET quota = c.quota, held = c.held, sold = c.sold, offered = c.offered
       FROM (
         SELECT tt2.id,
-          count(*) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))::int AS quota,
-          count(*) FILTER (WHERE s.status = 'CHECKOUT_HOLD')::int AS held,
-          count(*) FILTER (WHERE s.status = 'WAITLIST_HOLD')::int AS offered,
-          count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS sold
+          CASE WHEN tt2.unit = 'TABLE'
+            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))
+            ELSE count(*) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))
+          END::int AS quota,
+          CASE WHEN tt2.unit = 'TABLE'
+            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'CHECKOUT_HOLD')
+            ELSE count(*) FILTER (WHERE s.status = 'CHECKOUT_HOLD')
+          END::int AS held,
+          CASE WHEN tt2.unit = 'TABLE'
+            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'WAITLIST_HOLD')
+            ELSE count(*) FILTER (WHERE s.status = 'WAITLIST_HOLD')
+          END::int AS offered,
+          CASE WHEN tt2.unit = 'TABLE'
+            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))
+            ELSE count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))
+          END::int AS sold
         FROM ticket_types tt2
         LEFT JOIN event_seats s ON s.ticket_type_id = tt2.id
         LEFT JOIN tickets t ON t.id = s.ticket_id
         WHERE tt2.event_id = ${eventId}::uuid
           AND (${only}::uuid[] IS NULL OR tt2.id = ANY(${only}::uuid[]))
           AND (tt2.id = ANY(${alsoTypeIds}::uuid[]) OR EXISTS (SELECT 1 FROM event_seats x WHERE x.ticket_type_id = tt2.id))
-        GROUP BY tt2.id
+        GROUP BY tt2.id, tt2.unit
       ) c
       WHERE tt.id = c.id`;
   }
@@ -182,12 +196,13 @@ export class EventSeatsService {
       const e = await this.lockedEvent(tx, orgId, eventId);
       if (!e.seatMapVersionId) throw new ConflictException('This event has no seat map');
       const { layout } = await this.maps.publishedVersion(e.seatMapVersionId);
-      const typeRows = await tx.ticketType.findMany({ where: { eventId }, select: { id: true, name: true, sold: true, held: true } });
-      this.validateRules(rules, layout, new Set(typeRows.map((t) => t.id)));
+      const typeRows = await tx.ticketType.findMany({ where: { eventId }, select: { id: true, name: true, sold: true, held: true, unit: true } });
+      this.validateRules(rules, layout, new Map(typeRows.map((t) => [t.id, t.unit] as const)));
+      await this.assertTablesFree(tx, eventId, layout, rules);
       const before = await tx.ticketType.findMany({ where: { eventId, eventSeats: { some: {} } }, select: { id: true } });
       // A type that sold tickets without seats would have its counters wiped by the recount
       const seated = new Set(before.map((t) => t.id));
-      const seatedRule = new Set(rules.filter((r) => layout.sections.find((s) => s.key === r.sectionKey)?.kind === 'SEATED').map((r) => r.ticketTypeId));
+      const seatedRule = new Set(rules.filter((r) => layout.sections.find((s) => s.key === r.sectionKey)?.kind !== 'STANDING').map((r) => r.ticketTypeId));
       for (const t of typeRows) {
         if (seatedRule.has(t.id) && !seated.has(t.id) && t.sold + t.held > 0) {
           throw new ConflictException(`${t.name} already has tickets sold without seats; create a new ticket type for seats`);
@@ -218,21 +233,56 @@ export class EventSeatsService {
     return this.result(eventId, false);
   }
 
-  private validateRules(rules: AssignmentRule[], layout: Layout, eventTypes: Set<string>) {
+  /** Each table's effective type (its row rule, else its section's rule) by "<section>:<table>"; null when unassigned. */
+  private effectiveTableTypes(layout: Layout, rules: { sectionKey: string; rowLabel?: string | null; ticketTypeId: string }[]) {
+    const out = new Map<string, string | null>();
+    for (const sec of layout.sections) {
+      if (sec.kind !== 'TABLES') continue;
+      const whole = rules.find((r) => r.sectionKey === sec.key && r.rowLabel == null)?.ticketTypeId ?? null;
+      for (const t of sec.tables ?? []) {
+        out.set(`${sec.key}:${t.label}`, rules.find((r) => r.sectionKey === sec.key && r.rowLabel === t.label)?.ticketTypeId ?? whole);
+      }
+    }
+    return out;
+  }
+
+  /** A table whose effective type changes must have no place held, sold or issued (409 TABLE_IN_USE naming them). */
+  private async assertTablesFree(tx: Db, eventId: string, layout: Layout, rules: AssignmentRule[]) {
+    if (!layout.sections.some((s) => s.kind === 'TABLES')) return;
+    const current = await tx.eventSection.findMany({ where: { eventId }, select: { sectionKey: true, rowLabel: true, ticketTypeId: true } });
+    const was = this.effectiveTableTypes(layout, current);
+    const will = this.effectiveTableTypes(layout, rules);
+    const changed = new Set([...will.keys()].filter((k) => (was.get(k) ?? null) !== (will.get(k) ?? null)));
+    if (!changed.size) return;
+    const busy = await tx.eventSeat.findMany({
+      where: { eventId, sectionKey: { in: layout.sections.filter((s) => s.kind === 'TABLES').map((s) => s.key) }, status: { in: ['CHECKOUT_HOLD', 'GUEST_HOLD', 'WAITLIST_HOLD', 'SOLD'] } },
+      select: { sectionKey: true, rowLabel: true },
+    });
+    const tables = [...new Set(busy.map((b) => `${b.sectionKey}:${b.rowLabel}`).filter((k) => changed.has(k)))].sort();
+    if (tables.length) throw new ConflictException({ message: 'A table that is held or sold keeps its ticket type', reasonCode: 'TABLE_IN_USE', tables });
+  }
+
+  private validateRules(rules: AssignmentRule[], layout: Layout, eventTypes: Map<string, 'SEAT' | 'TABLE'>) {
     const seen = new Set<string>();
     const used = new Set<string>();
     for (const r of rules) {
       const sec = layout.sections.find((s) => s.key === r.sectionKey);
       if (!sec) throw new BadRequestException(`Unknown section "${r.sectionKey}"`);
       if (r.rowLabel != null) {
-        if (sec.kind !== 'SEATED') throw new BadRequestException(`Section "${r.sectionKey}" is standing and has no rows`);
-        if (!sec.rows?.some((row) => row.label === r.rowLabel)) throw new BadRequestException(`Unknown row "${r.rowLabel}" in section "${r.sectionKey}"`);
+        if (sec.kind === 'STANDING') throw new BadRequestException(`Section "${r.sectionKey}" is standing and has no rows`);
+        if (sec.kind === 'TABLES') {
+          if (!sec.tables?.some((t) => t.label === r.rowLabel)) throw new BadRequestException(`Unknown table "${r.rowLabel}" in section "${r.sectionKey}"`);
+        } else if (!sec.rows?.some((row) => row.label === r.rowLabel)) throw new BadRequestException(`Unknown row "${r.rowLabel}" in section "${r.sectionKey}"`);
       }
-      if (!eventTypes.has(r.ticketTypeId)) throw new BadRequestException('Unknown ticket type for this event');
+      const unit = eventTypes.get(r.ticketTypeId);
+      if (!unit) throw new BadRequestException('Unknown ticket type for this event');
+      if (unit === 'TABLE' && sec.kind !== 'TABLES') {
+        throw new BadRequestException({ message: 'A ticket type priced per table can only be assigned to tables', reasonCode: 'TABLE_TYPE_NEEDS_TABLES' });
+      }
       const k = JSON.stringify([r.sectionKey, r.rowLabel ?? null]);
       if (seen.has(k)) throw new BadRequestException(`More than one rule for section "${r.sectionKey}"${r.rowLabel != null ? ` row "${r.rowLabel}"` : ''}`);
       seen.add(k);
-      if (sec.kind === 'SEATED') used.add(r.ticketTypeId);
+      if (sec.kind !== 'STANDING') used.add(r.ticketTypeId);
     }
     if (used.size > MAX_SEATED_TYPES) throw new BadRequestException(`At most ${MAX_SEATED_TYPES} seated ticket types per event`);
   }
@@ -246,27 +296,40 @@ export class EventSeatsService {
     const [rules, seats, counted, types] = await Promise.all([
       this.prisma.eventSection.findMany({ where: { eventId }, select: { sectionKey: true, rowLabel: true, ticketTypeId: true }, orderBy: [{ sectionKey: 'asc' }, { rowLabel: 'asc' }] }),
       this.prisma.eventSeat.findMany({ where: { eventId }, select: { seatKey: true, status: true, ticketTypeId: true, holdLabel: true } }),
-      this.prisma.$queryRaw<{ ticket_type_id: string; available: number; held: number; offered: number; guest: number; sold: number; comp: number }[]>`
+      this.prisma.$queryRaw<{ ticket_type_id: string; available: number; held: number; offered: number; guest: number; sold: number; comp: number; t_available: number; t_held: number; t_guest: number; t_sold: number; t_comp: number; t_total: number }[]>`
         SELECT s.ticket_type_id,
           count(*) FILTER (WHERE s.status = 'AVAILABLE')::int AS available,
           count(*) FILTER (WHERE s.status = 'CHECKOUT_HOLD')::int AS held,
           count(*) FILTER (WHERE s.status = 'WAITLIST_HOLD')::int AS offered,
           count(*) FILTER (WHERE s.status = 'GUEST_HOLD')::int AS guest,
           count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS sold,
-          count(*) FILTER (WHERE s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS comp
+          count(*) FILTER (WHERE s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS comp,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'AVAILABLE')::int AS t_available,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'CHECKOUT_HOLD')::int AS t_held,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'GUEST_HOLD')::int AS t_guest,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS t_sold,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS t_comp,
+          count(DISTINCT (s.section_key, s.row_label))::int AS t_total
         FROM event_seats s LEFT JOIN tickets t ON t.id = s.ticket_id
         WHERE s.event_id = ${eventId}::uuid AND s.ticket_type_id IS NOT NULL
         GROUP BY s.ticket_type_id`,
-      this.prisma.ticketType.findMany({ where: { eventId }, orderBy: [{ priceMmk: 'asc' }, { id: 'asc' }], select: { id: true, color: true, _count: { select: { eventSeats: true } } } }),
+      this.prisma.ticketType.findMany({ where: { eventId }, orderBy: [{ priceMmk: 'asc' }, { id: 'asc' }], select: { id: true, color: true, unit: true, _count: { select: { eventSeats: true } } } }),
     ]);
-    // The buyer apps' colours (loadAvailability); types without seats yet continue the palette after them
-    const colors: Record<string, string> = {};
+    // The buyer apps' colours (loadAvailability): types with a row seat, then table-only types, then types without seats yet
+    const expanded = expandSeats(layout);
+    const tablePlace = new Set(expanded.filter((x) => x.tableKey).map((x) => x.seatKey));
+    const hasRow = new Set(seats.filter((x) => x.ticketTypeId && !tablePlace.has(x.seatKey)).map((x) => x.ticketTypeId!));
     const seatedTypes = types.filter((t) => t._count.eventSeats > 0);
-    [...seatedTypes, ...types.filter((t) => t._count.eventSeats === 0)].forEach((t, i) => (colors[t.id] = seatTypeColor(t, i)));
-    const order = new Map(expandSeats(layout).map((s, i) => [s.seatKey, i]));
+    const colors: Record<string, string> = {};
+    [...seatedTypes.filter((t) => hasRow.has(t.id)), ...seatedTypes.filter((t) => !hasRow.has(t.id)), ...types.filter((t) => t._count.eventSeats === 0)].forEach((t, i) => (colors[t.id] = seatTypeColor(t, i)));
+    const order = new Map(expanded.map((x, i) => [x.seatKey, i]));
     seats.sort((a, b) => (order.get(a.seatKey) ?? 0) - (order.get(b.seatKey) ?? 0));
-    const counts: Record<string, { available: number; held: number; offered: number; guest: number; sold: number; comp: number }> = {};
-    for (const c of counted) counts[c.ticket_type_id] = { available: c.available, held: c.held, offered: c.offered, guest: c.guest, sold: c.sold, comp: c.comp };
+    const tableTypes = new Set(types.filter((t) => t.unit === 'TABLE').map((t) => t.id));
+    const counts: Record<string, { available: number; held: number; offered: number; guest: number; sold: number; comp: number; tables?: { available: number; held: number; guest: number; sold: number; comp: number; total: number } }> = {};
+    for (const c of counted) {
+      counts[c.ticket_type_id] = { available: c.available, held: c.held, offered: c.offered, guest: c.guest, sold: c.sold, comp: c.comp };
+      if (tableTypes.has(c.ticket_type_id)) counts[c.ticket_type_id].tables = { available: c.t_available, held: c.t_held, guest: c.t_guest, sold: c.t_sold, comp: c.t_comp, total: c.t_total };
+    }
     return { layout, versionId: e.seatMapVersionId, rules, counts, colors, seats };
   }
 
@@ -275,7 +338,7 @@ export class EventSeatsService {
   /** Layout and seat order never change for a version; kept long. */
   private readonly layouts = new MicroCache<{ layout: Layout; index: Map<string, number>; seats: ExpandedSeat[]; aisles: Set<string> }>(process.env.NODE_ENV === 'test' ? 0 : 600_000, 50);
   /** Types and seat status change with every order; fresh for 2 s per pod, then served stale up to 8 s more while refreshing. */
-  private readonly availability = new MicroCache<{ id: string; versionId: string; types: unknown[]; seatTypes: string; status: string }>(Math.min(publicCacheMs(2000), 2000), 500, {
+  private readonly availability = new MicroCache<{ id: string; versionId: string; types: unknown[]; tableTypes?: unknown[]; seatTypes: string; status: string }>(Math.min(publicCacheMs(2000), 2000), 500, {
     // Ordering always re-checks seats in the DB, so a stale map can't oversell.
     staleMs: Math.min(publicCacheMs(2000), 2000) > 0 ? 8000 : 0,
   });
@@ -283,7 +346,7 @@ export class EventSeatsService {
   async publicSeats(idOrSlug: string) {
     const a = await this.availability.get(idOrSlug, () => this.loadAvailability(idOrSlug));
     const { layout } = await this.layouts.get(a.versionId, () => this.loadLayout(a.versionId));
-    return { versionId: a.versionId, layout, types: a.types, seatTypes: a.seatTypes, status: a.status };
+    return { versionId: a.versionId, layout, types: a.types, ...(a.tableTypes ? { tableTypes: a.tableTypes } : {}), seatTypes: a.seatTypes, status: a.status };
   }
 
   /**
@@ -331,12 +394,29 @@ export class EventSeatsService {
     });
     if (!e || !e.seatMapVersionId) throw new NotFoundException('Seated event not found');
     const versionId = e.seatMapVersionId;
-    const { index } = await this.layouts.get(versionId, () => this.loadLayout(versionId));
-    const [types, seats] = await Promise.all([
+    const { index, seats: expanded } = await this.layouts.get(versionId, () => this.loadLayout(versionId));
+    const [found, seats] = await Promise.all([
       this.prisma.ticketType.findMany({ where: { eventId: e.id, eventSeats: { some: {} } }, orderBy: [{ priceMmk: 'asc' }, { id: 'asc' }], include: { priceSteps: true } }),
       this.prisma.eventSeat.findMany({ where: { eventId: e.id }, select: { seatKey: true, ticketTypeId: true, status: true } }),
     ]);
-    const typeIndex = new Map(types.map((t, i) => [t.id, i]));
+    // Types with a row seat keep their place (and their index) as before; types whose every seat is a table place
+    // are listed apart, indexed after them, so an app that predates tables never reads them (key absent when none)
+    const rowTypes = new Set<string>();
+    const tableSizes = new Map<string, Map<string, number>>(); // type → table → places
+    for (const s of seats) {
+      const i = index.get(s.seatKey);
+      const tk = i === undefined ? undefined : expanded[i].tableKey;
+      if (!s.ticketTypeId || i === undefined) continue;
+      if (!tk) rowTypes.add(s.ticketTypeId);
+      else {
+        const m = tableSizes.get(s.ticketTypeId) ?? new Map<string, number>();
+        m.set(tk, (m.get(tk) ?? 0) + 1);
+        tableSizes.set(s.ticketTypeId, m);
+      }
+    }
+    const types = found.filter((t) => rowTypes.has(t.id));
+    const tableTypes = found.filter((t) => !rowTypes.has(t.id));
+    const typeIndex = new Map([...types, ...tableTypes].map((t, i) => [t.id, i]));
     const seatTypes = new Array<string>(index.size).fill('-');
     const status = new Array<string>(index.size).fill('U');
     for (const s of seats) {
@@ -346,25 +426,46 @@ export class EventSeatsService {
       if (ti !== undefined && ti < MAX_SEATED_TYPES) seatTypes[i] = TYPE_CHARS[ti];
       status[i] = STATUS_CHAR[s.status] ?? 'U';
     }
+    const item = (t: (typeof found)[number], i: number) => {
+      const now = new Date();
+      const next = nextStep(t.priceSteps, now);
+      // Colour and order stay by the base price; only the price shown is the current one
+      return {
+        id: t.id,
+        name: t.name,
+        nameMy: t.nameMy,
+        priceMmk: mmk(currentPrice(t.priceMmk, t.priceSteps, now)),
+        basePriceMmk: mmk(t.priceMmk),
+        nextPrice: next ? { priceMmk: mmk(next.priceMmk), startsAt: next.startsAt } : null,
+        color: seatTypeColor(t, i),
+        ...(t.unit === 'TABLE' ? { unit: 'TABLE' as const, places: Math.max(0, ...(tableSizes.get(t.id)?.values() ?? [])) } : {}),
+      };
+    };
     return {
       id: e.id,
       versionId,
-      types: types.map((t, i) => {
-        const now = new Date();
-        const next = nextStep(t.priceSteps, now);
-        // Colour and order stay by the base price; only the price shown is the current one
-        return {
-          id: t.id,
-          name: t.name,
-          nameMy: t.nameMy,
-          priceMmk: mmk(currentPrice(t.priceMmk, t.priceSteps, now)),
-          basePriceMmk: mmk(t.priceMmk),
-          nextPrice: next ? { priceMmk: mmk(next.priceMmk), startsAt: next.startsAt } : null,
-          color: seatTypeColor(t, i),
-        };
-      }),
+      types: types.map((t, i) => item(t, i)),
+      ...(tableTypes.length ? { tableTypes: tableTypes.map((t, i) => item(t, types.length + i)) } : {}),
       seatTypes: seatTypes.join(''),
       status: status.join(''),
     };
   }
+}
+
+/**
+ * Places for the event-wide totals: seated types count places from event_seats (comps out, as in the recount),
+ * standing and unseated types count their own counters. `capacityPlaces` is what is on offer (available, held,
+ * reserved or sold), `soldPlaces` the paid or direct-sold places.
+ */
+export async function placeTotals(db: Db, eventId: string): Promise<{ soldPlaces: number; capacityPlaces: number }> {
+  const [seated] = await db.$queryRaw<{ capacity: number; sold: number }[]>`
+    SELECT count(*) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))::int AS capacity,
+      count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS sold
+    FROM event_seats s JOIN ticket_types tt ON tt.id = s.ticket_type_id LEFT JOIN tickets t ON t.id = s.ticket_id
+    WHERE s.event_id = ${eventId}::uuid`;
+  const [counted] = await db.$queryRaw<{ capacity: number; sold: number }[]>`
+    SELECT COALESCE(sum(tt.quota), 0)::int AS capacity, COALESCE(sum(tt.sold), 0)::int AS sold
+    FROM ticket_types tt
+    WHERE tt.event_id = ${eventId}::uuid AND NOT EXISTS (SELECT 1 FROM event_seats x WHERE x.ticket_type_id = tt.id)`;
+  return { soldPlaces: seated.sold + counted.sold, capacityPlaces: seated.capacity + counted.capacity };
 }
