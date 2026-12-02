@@ -8,9 +8,11 @@ import { cmFail, isHttpUrl, isUuid } from '../lib/community';
 import { fromLocalInput, t } from '../lib/i18n';
 
 const err = (e: unknown): FormState => (e instanceof ApiError ? { error: e.message, problems: e.problems } : { error: (e as Error).message });
+/** A textarea reaches the server with CRLF line endings; stored text has LF. Every text is sent with LF so the API's no-op detection holds. */
+const nl = (s: string) => s.replace(/\r\n?/g, '\n');
 const str = (fd: FormData, k: string) => {
   const v = fd.get(k);
-  return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+  return typeof v === 'string' && v.trim() !== '' ? nl(v).trim() : undefined;
 };
 
 /** `?dryRun=1` in the form: ask the API whether this save would send the event to review, and write nothing. */
@@ -97,7 +99,7 @@ async function changedPayload(orgId: string, id: string, fd: FormData, coverImag
     category?: { id: string }; venue?: Record<string, unknown> | null; startsAt: string; endsAt: string;
   };
   const full = eventPayload(fd, coverImageKey) as Record<string, unknown> & { venue?: Record<string, unknown>; startsAt?: string; endsAt?: string };
-  const blank = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(v));
+  const blank = (v: unknown) => (v === null || v === undefined ? '' : nl(String(v)).trim());
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(full)) {
     if (v === undefined) continue;
@@ -232,7 +234,7 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
     const items: Record<string, unknown>[] = [];
     for (const [i, row] of rows.entries()) {
       const item: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(row)) if (typeof v === 'string' && v.trim() !== '') item[k] = v.trim();
+      for (const [k, v] of Object.entries(row)) if (typeof v === 'string' && v.trim() !== '') item[k] = nl(v).trim();
       // Image fields: a newly chosen file replaces the stored key
       for (const field of ['photoKey', 'key']) {
         const file = fd.get(`file_${i}_${field}`);
@@ -249,7 +251,7 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
         if (fd.get('guide') === '1') {
           // Conference guide extras. A missing key means "keep" in the API, so an emptied field is sent as null.
           for (const k of SESSION_EXTRAS) {
-            const v = typeof row[k] === 'string' ? row[k].trim() : '';
+            const v = typeof row[k] === 'string' ? nl(row[k]).trim() : '';
             item[k] = v === '' ? null : k === 'doorsAt' ? fromLocalInput(v) : v;
           }
           item.groupIds = ids(row.groupIds);
@@ -278,7 +280,7 @@ const guideDone = (fd: FormData, r: { reReviewRequired?: boolean; dryRun?: boole
   revalidatePath(`/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`);
   return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
 };
-const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const text = (v: unknown) => (typeof v === 'string' ? nl(v).trim() : '');
 const parseItems = (fd: FormData) => JSON.parse(String(fd.get('items') ?? '[]')) as Record<string, unknown>[];
 
 export async function setConferenceGuideAction(_: FormState, fd: FormData): Promise<FormState> {

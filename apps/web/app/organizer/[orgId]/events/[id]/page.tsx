@@ -906,7 +906,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
 
       <div className="section-head">
         <h2>{tr.attendees} ({attendees.length})</h2>
-        {(attendees.length > 0 || groupFilter) && <a className="btn btn-outline" href={`/organizer/${orgId}/events/${id}/attendees.csv`}>{tr.downloadAttendees}</a>}
+        {(attendees.length > 0 || groupFilter) && <a className="btn btn-outline" href={`/organizer/${orgId}/events/${id}/attendees.csv`}>{groupFilter ? tr.cgCsvAll : tr.downloadAttendees}</a>}
       </div>
       {guideOn && (e.groups ?? []).length > 0 && (
         <GroupFilter

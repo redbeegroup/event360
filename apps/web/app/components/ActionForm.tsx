@@ -68,6 +68,8 @@ export function ActionForm({
     <form
       action={formAction}
       id={id}
+      inert={checking}
+      onChange={() => { checked.current = false; }}
       data-pending={isPending || checking ? 'true' : undefined}
       className={className}
       onSubmit={(e) => {
@@ -101,6 +103,7 @@ export function ActionForm({
             if (!go) return;
             checked.current = true;
             form.requestSubmit();
+            checked.current = false; // the submit event ran synchronously; if native validation blocked it, the next submit asks again
           });
       }}
     >

@@ -920,3 +920,4 @@
 "rvNotPublicTag","not shown publicly","အများမြင်ရန် မဟုတ်ပါ","portal"
 "cgFilterGroup","Show guests of group","အုပ်စုအလိုက် ပြရန်","portal"
 "cgAllGroups","All groups","အုပ်စုအားလုံး","portal"
+"cgCsvAll","Download all guests (CSV, not only this group)","ဧည့်သည်အားလုံးကို ဒေါင်းလုဒ်လုပ်ရန် (CSV၊ ဤအုပ်စုတစ်ခုတည်း မဟုတ်ပါ)","portal"
