@@ -178,6 +178,14 @@ void main() {
       expect(v.sentCount, 4);
     });
 
+    test('the host\'s own checked-in place is not a sent place', () {
+      final b = view();
+      (b['places'] as List).add(place('h', 'ARRIVED', n: 7, extra: {'phone': null, 'name': null}));
+      final v = PlacesView.fromJson(b);
+      expect(v.sentCount, 4);
+      expect(v.total, 7);
+    });
+
     test('an unknown state is sent', () {
       expect(PlaceItem.fromJson(place('x', 'SOMETHING_NEW', n: 1)).state, PlaceState.sent);
       expect(PlaceItem.fromJson(place('x', 'NOT_SENT', n: 1)..remove('state')).state, PlaceState.sent);
@@ -236,6 +244,23 @@ void main() {
       expect((ad.calls.last.data as Map)['alsoText'], true);
     });
 
+    test('sendPlaces answers 0 when the answer has no count', () async {
+      final (api, _) = client((o) => (200, '{"ok":true}'));
+      expect(await api.sendPlaces('e1', [(ticketId: 'a', phone: '0912345678', name: null)]), 0);
+    });
+
+    test('a garbled answer is an ApiException, not a TypeError', () async {
+      final noEvent = view()..remove('event');
+      final (api, _) = client((o) => (200, jsonEncode(noEvent)));
+      await expectLater(api.eventPlaces('e1'), throwsA(isA<ApiException>().having((e) => e.reasonCode, 'reasonCode', 'BAD_RESPONSE')));
+      final badDate = view();
+      (badDate['event'] as Map)['startsAt'] = 'not a date';
+      final (api2, _) = client((o) => (200, jsonEncode(badDate)));
+      await expectLater(api2.eventPlaces('e1'), throwsA(isA<ApiException>().having((e) => e.reasonCode, 'reasonCode', 'BAD_RESPONSE')));
+      final (api3, _) = client((o) => (200, '[{"title":"x"}]'));
+      await expectLater(api3.myPlaces(), throwsA(isA<ApiException>()));
+    });
+
     test('take back, send to, release, opened', () async {
       final (api, ad) = client((o) => o.path.endsWith('/opened') ? (204, '') : (200, '{"ok":true}'));
       await api.takeBackPlace('e1', 't1');
@@ -255,10 +280,10 @@ void main() {
     });
 
     test('a refusal surfaces its reason code and status', () async {
-      final (api, _) = client((o) => (429, '{"message":"Too many texts today","reasonCode":"DAILY_TEXTS_LIMIT"}'));
+      final (api, _) = client((o) => (429, '{"message":"Too many places today","reasonCode":"DAILY_PLACES_LIMIT"}'));
       await expectLater(
         api.sendPlaces('e1', [(ticketId: 'a', phone: '0912345678', name: null)], alsoText: true),
-        throwsA(isA<ApiException>().having((e) => e.reasonCode, 'reasonCode', 'DAILY_TEXTS_LIMIT').having((e) => e.isRateLimited, '429', true)),
+        throwsA(isA<ApiException>().having((e) => e.reasonCode, 'reasonCode', 'DAILY_PLACES_LIMIT').having((e) => e.isRateLimited, '429', true)),
       );
       final (api2, _) = client((o) => (409, '{"message":"x","reasonCode":"PLACE_CHANGED"}'));
       await expectLater(api2.takeBackPlace('e1', 't1'), throwsA(isA<ApiException>().having((e) => e.reasonCode, 'reasonCode', 'PLACE_CHANGED')));

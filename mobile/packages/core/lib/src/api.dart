@@ -53,6 +53,18 @@ final _photoPath = RegExp(r'^/v1/me(/[A-Za-z0-9_-]+)+(\?v=[A-Za-z0-9_-]+)?$');
 /// The organizer's photo route for one person of an event's attendee view, and nothing else.
 final _staffPhotoPath = RegExp(r'^/v1/organizations/[A-Za-z0-9-]+/events/[A-Za-z0-9-]+/community/attendees/[A-Za-z0-9-]+/photo(\?v=[A-Za-z0-9_-]+)?$');
 
+/// Runs a parser of an answer; an answer that is missing a key or has a garbled value becomes the client's ordinary failure
+/// ([ApiException] `BAD_RESPONSE`) instead of a raw TypeError or FormatException.
+T _readable<T>(T Function() parse) {
+  try {
+    return parse();
+  } on TypeError {
+    throw ApiException(200, 'Unexpected answer from the server', reasonCode: 'BAD_RESPONSE');
+  } on FormatException {
+    throw ApiException(200, 'Unexpected answer from the server', reasonCode: 'BAD_RESPONSE');
+  }
+}
+
 /// Typed client for the Event 360 API. Adds the access token, refreshes it once on 401, and
 /// converts errors to [ApiException].
 class Event360Api {
@@ -426,16 +438,16 @@ class Event360Api {
   /// Events where the caller hosts places or holds several outright.
   Future<List<PlacesEvent>> myPlaces() => _call(
         () => _dio.get('/me/places'),
-        (d) => (d as List).map((x) => PlacesEvent.fromJson(x as Map<String, dynamic>)).toList(),
+        (d) => _readable(() => (d as List).map((x) => PlacesEvent.fromJson(x as Map<String, dynamic>)).toList()),
       );
 
   /// The host's view of one event: each place and its state, plus the outlines of the tables they are at.
   Future<PlacesView> eventPlaces(String eventId) => _call(
         () => _dio.get('/me/events/${Uri.encodeComponent(eventId)}/places'),
-        (d) => PlacesView.fromJson(d as Map<String, dynamic>),
+        (d) => _readable(() => PlacesView.fromJson(d as Map<String, dynamic>)),
       );
 
-  /// Sends places to guests by phone number (up to 24 at once); returns how many went. [alsoText] asks Event 360 to text a guest who has no push.
+  /// Sends places to guests by phone number (up to 24 at once); returns how many went (0 when the answer does not say). [alsoText] asks Event 360 to text a guest who has no push.
   Future<int> sendPlaces(String eventId, List<PlaceToSend> places, {bool alsoText = false}) => _call(
         () => _dio.post('/me/events/${Uri.encodeComponent(eventId)}/places/send', data: {
           'places': [
@@ -443,7 +455,7 @@ class Event360Api {
           ],
           if (alsoText) 'alsoText': true,
         }),
-        (d) => d is Map && d['places'] is num ? (d['places'] as num).toInt() : places.length,
+        (d) => d is Map && d['places'] is num ? (d['places'] as num).toInt() : 0,
       );
 
   /// Takes a sent place back (until its guest is checked in).

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'seat_layout.dart';
@@ -31,7 +32,7 @@ Size _body(TableShape shape, int places, List<Offset> offsets) {
 /// [placeColors] (index = place number − 1; a place past the end of the list is grey). [highlight] is a place number to ring.
 /// [label] (the table name) is written in the middle.
 class TablePicture extends StatelessWidget {
-  const TablePicture({super.key, required this.shape, required this.places, required this.placeColors, this.label, this.highlight, this.size = 240});
+  const TablePicture({super.key, required this.shape, required this.places, required this.placeColors, this.label, this.highlight, this.size = 240, this.semanticsLabel});
 
   final TableShape shape;
   final int places;
@@ -40,21 +41,25 @@ class TablePicture extends StatelessWidget {
   final int? highlight;
   final double size;
 
+  /// Read out by screen readers for the whole picture (the drawn label is not exposed).
+  final String? semanticsLabel;
+
   @override
   Widget build(BuildContext context) {
     final ink = Theme.of(context).colorScheme.onSurface;
-    return SizedBox(
+    final picture = SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _TablePainter(shape, places, placeColors, highlight, ink, label, Theme.of(context).textTheme.labelMedium),
+        painter: _TablePainter(shape, places, List.of(placeColors), highlight, ink, label, Theme.of(context).textTheme.labelMedium, MediaQuery.textScalerOf(context)),
       ),
     );
+    return semanticsLabel == null ? picture : Semantics(label: semanticsLabel, image: true, child: ExcludeSemantics(child: picture));
   }
 }
 
 class _TablePainter extends CustomPainter {
-  _TablePainter(this.shape, this.places, this.colors, this.highlight, this.ink, this.label, this.labelStyle);
+  _TablePainter(this.shape, this.places, this.colors, this.highlight, this.ink, this.label, this.labelStyle, this.scaler);
   final TableShape shape;
   final int places;
   final List<Color> colors;
@@ -62,6 +67,7 @@ class _TablePainter extends CustomPainter {
   final Color ink;
   final String? label;
   final TextStyle? labelStyle;
+  final TextScaler scaler;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -92,20 +98,18 @@ class _TablePainter extends CustomPainter {
       if (highlight == i + 1) canvas.drawCircle(p, (kSeatRadius + 2.5) * scale, ring);
     }
     if (label != null && label!.isNotEmpty) {
-      final tp = TextPainter(text: TextSpan(text: label, style: (labelStyle ?? const TextStyle(fontSize: 12)).copyWith(color: ink)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')
-        ..layout(maxWidth: body.width * scale);
+      // The label follows the text size setting but never grows past the table: the scale is capped so its height fits the body.
+      final style = (labelStyle ?? const TextStyle(fontSize: 12)).copyWith(color: ink);
+      final base = style.fontSize ?? 12;
+      final room = math.min(body.height * scale * 0.8, body.width * scale * 0.8);
+      final factor = math.min(scaler.scale(base) / base, math.max(1.0, room / (base * 1.5)));
+      final tp = TextPainter(text: TextSpan(text: label, style: style), textScaler: TextScaler.linear(math.max(0.5, math.min(factor, room / (base * 1.5)))), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')
+        ..layout(maxWidth: math.max(1, body.width * scale * 0.9));
       tp.paint(canvas, centre - Offset(tp.width / 2, tp.height / 2));
     }
   }
 
   @override
   bool shouldRepaint(_TablePainter o) =>
-      o.shape != shape || o.places != places || o.highlight != highlight || o.ink != ink || o.label != label || o.colors.length != colors.length || !_same(o.colors);
-
-  bool _same(List<Color> other) {
-    for (var i = 0; i < colors.length; i++) {
-      if (other[i] != colors[i]) return true;
-    }
-    return false;
-  }
+      o.shape != shape || o.places != places || o.highlight != highlight || o.ink != ink || o.label != label || o.labelStyle != labelStyle || o.scaler != scaler || !listEquals(o.colors, colors);
 }

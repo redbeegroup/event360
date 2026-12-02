@@ -83,4 +83,30 @@ void main() {
     await tester.pumpWidget(const Directionality(textDirection: TextDirection.ltr, child: Center(child: TablePicture(shape: TableShape.rect, places: 4, placeColors: [Colors.red], label: '11'))));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('table picture label at 2x text stays inside the table and does not overflow', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+        child: const Scaffold(body: Center(child: TablePicture(shape: TableShape.rect, places: 4, placeColors: [Colors.red], label: 'Table 11', size: 160, semanticsLabel: 'Table 11, 4 places'))),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(TablePicture)), const Size(160, 160));
+    expect(find.bySemanticsLabel('Table 11, 4 places'), findsOneWidget);
+  });
+
+  testWidgets('table picture repaints when a colour changes inside the same list', (tester) async {
+    const size = 120.0;
+    final colors = [const Color(0xFFCC0000), const Color(0xFFCC0000), const Color(0xFFCC0000), const Color(0xFFCC0000)];
+    Future<Color> at(int i) async {
+      final d = await render(tester, TablePicture(shape: TableShape.rect, places: 4, placeColors: colors, size: size));
+      final p = const Offset(size / 2, size / 2) + tablePlaceOffsets(TableShape.rect, 4)[i] * tablePictureScale(TableShape.rect, 4, size);
+      return pixel(d, size.toInt(), p.dx.round(), p.dy.round());
+    }
+
+    expect(await at(1), const Color(0xFFCC0000));
+    colors[1] = const Color(0xFF0000CC);
+    expect(await at(1), const Color(0xFF0000CC));
+  });
 }

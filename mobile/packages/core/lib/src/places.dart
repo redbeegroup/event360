@@ -141,8 +141,9 @@ class PlacesView {
   /// Texts the admin allows per place (0: texting is off) and how many of today's the host has left.
   final int textsPerPlace, textsLeftToday;
 
-  /// Places the host has sent (including opened and arrived); given-away places count as neither.
-  int get sentCount => places.where((p) => p.state == PlaceState.sent || p.state == PlaceState.opened || p.state == PlaceState.arrived).length;
+  /// Places the host has sent (including opened, and arrived ones that had a guest); the host's own checked-in place, given-away places
+  /// and places not sent count as not sent.
+  int get sentCount => places.where((p) => p.state == PlaceState.sent || p.state == PlaceState.opened || (p.state == PlaceState.arrived && p.phone != null)).length;
 
   /// Places the host still holds or has sent (not given away).
   int get total => places.where((p) => p.state != PlaceState.givenAway).length;
