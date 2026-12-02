@@ -61,6 +61,7 @@ run('Apps catch-up: door staff groups and the post-reported link', () => {
     CR = await accept(ci.body.inviteUrl, 'Door Aung');
   });
 
+  afterEach(() => jest.restoreAllMocks());
   afterAll(() => app?.close());
 
   /** A published free event with two ticket types, three tickets (A, A, B), a volunteer token and a crew account. */
@@ -179,16 +180,14 @@ run('Apps catch-up: door staff groups and the post-reported link', () => {
       expect(keys(t)).toEqual(withExtra(MANIFEST_TICKET_KEYS, 'groupIds'));
       expect(t.groupIds).toEqual([]);
     }
-    // no group queries at all while the guide is off
-    const spy = jest.spyOn(prisma.ticketGroup, 'findMany');
-    const spy2 = jest.spyOn(prisma.ticketTypeGroup, 'findMany');
-    const spy3 = jest.spyOn(prisma.eventGroup, 'findMany');
+    // no group queries at all while the guide is off: scan, search, sync, manifest, undo
+    const spies = [jest.spyOn(prisma.ticketGroup, 'findMany'), jest.spyOn(prisma.ticketTypeGroup, 'findMany'), jest.spyOn(prisma.eventGroup, 'findMany')];
+    await http.post(crew(ev.eventId, 'scan')).set(CR).send({ qr: ev.a[1].qr }).expect(200);
+    await http.get(crew(ev.eventId, 'search')).query({ q: ev.a[1].id.slice(0, 8) }).set(CR).expect(200);
+    await http.post(crew(ev.eventId, 'sync')).set(ev.V).send({ scans: [{ clientId: 'a', qr: ev.a[0].qr }, { clientId: 'b', ticketId: ev.b.id, method: 'MANUAL' }] }).expect(200);
     await http.get(crew(ev.eventId, 'manifest')).set(CR).expect(200);
     await http.post(crew(ev.eventId, `tickets/${t1.id}/undo`)).set(CR).expect(200);
-    expect(spy).not.toHaveBeenCalled();
-    expect(spy2).not.toHaveBeenCalled();
-    expect(spy3).not.toHaveBeenCalled();
-    jest.restoreAllMocks();
+    for (const sp of spies) expect(sp).not.toHaveBeenCalled();
   });
 
   it('event-code token gets group names and nothing more', async () => {
@@ -219,6 +218,80 @@ run('Apps catch-up: door staff groups and the post-reported link', () => {
     expect(m.sc.ticket.groups).toEqual(v.sc.ticket.groups);
     expect(m.man.groups).toEqual(v.man.groups);
     expect(keys(m.man.tickets[0])).toEqual(keys(v.man.tickets[0]));
+  });
+
+  it('sync computes groups once for the whole batch, keeping order and duplicate handling', async () => {
+    const ev = await mkEvent('SyncBatch', true);
+    const g1 = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'One', sortOrder: 0 } });
+    const g2 = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'Two', sortOrder: 1 } });
+    await prisma.ticketTypeGroup.create({ data: { ticketTypeId: ev.ttA, groupId: g1.id } });
+    const [t1, t2] = ev.a;
+    await prisma.ticket.update({ where: { id: t2.id }, data: { groupsOverridden: true } });
+    await prisma.ticketGroup.create({ data: { ticketId: t2.id, groupId: g2.id } });
+    const now = Date.now();
+    const at = (s: number) => new Date(now - s * 1000).toISOString();
+    const scansOf = (n: number) => {
+      const out: any[] = [];
+      for (let i = 0; i < n; i++) {
+        const t = [t1, t2, ev.b][i % 3];
+        out.push({ clientId: `c${i}`, ...(i % 2 ? { qr: t.qr } : { ticketId: t.id, method: 'MANUAL' }), scannedAt: at(100 - i) });
+      }
+      return out;
+    };
+    const queries = () => [prisma.ticketGroup, prisma.ticketTypeGroup, prisma.eventGroup];
+    const count = async (n: number) => {
+      jest.restoreAllMocks();
+      const spies = queries().map((m) => jest.spyOn(m, 'findMany'));
+      const r = await http.post(crew(ev.eventId, 'sync')).set(ev.V).send({ scans: scansOf(n).reverse() }).expect(200);
+      return { calls: spies.reduce((a, sp) => a + sp.mock.calls.length, 0), body: r.body };
+    };
+    const small = await count(3);
+    // undo all so the large batch starts fresh again
+    for (const t of [t1, t2, ev.b]) await http.post(crew(ev.eventId, `tickets/${t.id}/undo`)).set(CR).expect(200);
+    const big = await count(21);
+    expect(small.calls).toBeLessThanOrEqual(2);
+    expect(big.calls).toBe(small.calls);
+    // results in the order the scans happened (oldest first), first of each ticket accepted, the rest duplicates
+    const r = big.body.results;
+    expect(r.map((x: any) => x.clientId)).toEqual(scansOf(21).map((x) => x.clientId));
+    r.forEach((x: any, i: number) => expect(x.result).toBe(i < 3 ? 'ACCEPTED' : 'ALREADY_CHECKED_IN'));
+    const want: Record<string, any[]> = { [t1.id]: [g(g1)], [t2.id]: [g(g2)], [ev.b.id]: [] };
+    for (const x of r) expect(x.ticket.groups).toEqual(want[x.ticket.id]);
+  });
+
+  it('another event\'s tickets and groups never reach door staff', async () => {
+    const ev = await mkEvent('Mine', true);
+    const other = await mkEvent('Theirs', true);
+    const secret = await prisma.eventGroup.create({ data: { eventId: other.eventId, name: 'Secret' } });
+    const own = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'Own' } });
+    await prisma.ticketTypeGroup.create({ data: { ticketTypeId: other.ttA, groupId: secret.id } });
+    // Stray links (the write routes never make them): a foreign group on this event's type and on a hand-set ticket
+    await prisma.ticketTypeGroup.create({ data: { ticketTypeId: ev.ttA, groupId: own.id } });
+    await prisma.ticketTypeGroup.create({ data: { ticketTypeId: ev.ttA, groupId: secret.id } });
+    const [t1, t2] = ev.a;
+    await prisma.ticket.update({ where: { id: t2.id }, data: { groupsOverridden: true } });
+    await prisma.ticketGroup.createMany({ data: [{ ticketId: t2.id, groupId: own.id }, { ticketId: t2.id, groupId: secret.id }] });
+    const foreign = other.a[0];
+    // WRONG_EVENT: no ticket, nothing of the other event
+    const w = await http.post(crew(ev.eventId, 'scan')).set(ev.V).send({ qr: foreign.qr }).expect(200);
+    expect(w.body.result).toBe('WRONG_EVENT');
+    expect(w.body.ticket).toBeNull();
+    expect(JSON.stringify(w.body)).not.toMatch(/Secret|groups/);
+    // another event's ticket by id: sync says INVALID with no ticket; manual check-in is a 404
+    const sy = await http.post(crew(ev.eventId, 'sync')).set(ev.V).send({ scans: [{ clientId: 'f', ticketId: foreign.id, method: 'MANUAL' }] }).expect(200);
+    expect(sy.body.results[0]).toMatchObject({ clientId: 'f', result: 'INVALID', ticket: null });
+    await http.post(crew(ev.eventId, `tickets/${foreign.id}/checkin`)).set(ev.V).send({}).expect(404);
+    expect((await prisma.ticket.findUniqueOrThrow({ where: { id: foreign.id } })).status).toBe('VALID');
+    // only this event's groups are ever shown, on every path
+    const s1 = await http.post(crew(ev.eventId, 'scan')).set(ev.V).send({ qr: t1.qr }).expect(200);
+    expect(s1.body.ticket.groups).toEqual([g(own)]);
+    const found = (await http.get(crew(ev.eventId, 'search')).query({ q: t2.id.slice(0, 8) }).set(CR).expect(200)).body[0];
+    expect(found.groups).toEqual([g(own)]);
+    const man = (await http.get(crew(ev.eventId, 'manifest')).set(CR).expect(200)).body;
+    expect(man.groups.map((x: any) => x.id)).toEqual([own.id]);
+    for (const t of man.tickets) expect(t.groupIds).toEqual(t.id === ev.b.id ? [] : [own.id]);
+    const sy2 = await http.post(crew(ev.eventId, 'sync')).set(ev.V).send({ scans: [{ clientId: 'k', qr: t2.qr }] }).expect(200);
+    expect(sy2.body.results[0].ticket.groups).toEqual([g(own)]);
   });
 
   it('post reported links to the event\'s posts', async () => {

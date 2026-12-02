@@ -33,19 +33,21 @@ export function toInfoCardDto(r: Pick<EventInfoCard, 'id' | 'kind' | 'icon' | 't
 
 /**
  * The groups each ticket shows: its own links when an organizer set them by hand (groupsOverridden), else its
- * ticket type's. Two queries for any number of tickets. Ordered by the group's sortOrder, then name.
+ * ticket type's. Two queries for any number of tickets. Ordered by the group's sortOrder, then name. Given `eventId`,
+ * only that event's groups are ever returned (the write routes already enforce it; this keeps a stray link from showing).
  */
 export async function effectiveGroups(
   prisma: Pick<PrismaService, 'ticketGroup' | 'ticketTypeGroup'>,
   tickets: { id: string; ticketTypeId: string; groupsOverridden: boolean }[],
+  eventId?: string,
 ): Promise<Map<string, GroupDto[]>> {
   const out = new Map<string, GroupDto[]>();
   if (!tickets.length) return out;
   const overriddenIds = tickets.filter((t) => t.groupsOverridden).map((t) => t.id);
   const typeIds = [...new Set(tickets.filter((t) => !t.groupsOverridden).map((t) => t.ticketTypeId))];
   const [own, typed] = await Promise.all([
-    overriddenIds.length ? prisma.ticketGroup.findMany({ where: { ticketId: { in: overriddenIds } }, select: { ticketId: true, group: true } }) : [],
-    typeIds.length ? prisma.ticketTypeGroup.findMany({ where: { ticketTypeId: { in: typeIds } }, select: { ticketTypeId: true, group: true } }) : [],
+    overriddenIds.length ? prisma.ticketGroup.findMany({ where: { ticketId: { in: overriddenIds }, ...(eventId ? { group: { eventId } } : {}) }, select: { ticketId: true, group: true } }) : [],
+    typeIds.length ? prisma.ticketTypeGroup.findMany({ where: { ticketTypeId: { in: typeIds }, ...(eventId ? { group: { eventId } } : {}) }, select: { ticketTypeId: true, group: true } }) : [],
   ]);
   const sort = (a: EventGroup, b: EventGroup) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
   const byTicket = new Map<string, EventGroup[]>();
