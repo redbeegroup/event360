@@ -199,9 +199,12 @@ class StaffPeopleNotifier extends AsyncNotifier<StaffPeopleState> {
     try {
       final r = await _pages(cur.items, cur.next, cur.q);
       if (gen != _gen || !_mine) return;
-      _set(StaffPeopleState(items: r.items, next: r.next, q: cur.q));
+      // The rows shown may have changed while this page was loading (a person removed or restored): add the new rows to what is
+      // shown now, not to the list this request started from.
+      final now = ownedValue(state, k)?.items ?? cur.items;
+      _set(StaffPeopleState(items: [...now, ...r.items.skip(cur.items.length)], next: r.next, q: cur.q));
     } catch (e) {
-      if (gen == _gen && _mine) _set(cur.copyWith(loadingMore: false, moreError: e));
+      if (gen == _gen && _mine) _set((ownedValue(state, k) ?? cur).copyWith(loadingMore: false, moreError: e));
     }
   }
 
@@ -287,9 +290,11 @@ class StaffPostsNotifier extends AsyncNotifier<StaffPostsState> {
     try {
       final r = await _pages(cur.items, cur.next);
       if (gen != _gen || !_mine) return;
-      _set(StaffPostsState(items: r.items, next: r.next));
+      // As for people: keep whatever changed on screen while the page was loading.
+      final now = ownedValue(state, k)?.items ?? cur.items;
+      _set(StaffPostsState(items: [...now, ...r.items.skip(cur.items.length)], next: r.next));
     } catch (e) {
-      if (gen == _gen && _mine) _set(cur.copyWith(loadingMore: false, moreError: e));
+      if (gen == _gen && _mine) _set((ownedValue(state, k) ?? cur).copyWith(loadingMore: false, moreError: e));
     }
   }
 

@@ -906,6 +906,32 @@ void main() {
     });
   });
 
+  testWidgets('a page that arrives after an action keeps the action: a restored row does not come back', (tester) async {
+    final api = await open(tester, setup: (a) {
+      a.peoplePageSize = 1;
+      final by = {for (final r in a.people) r['userId'] as String: r};
+      a.people
+        ..clear()
+        ..addAll([for (final i in ['u3', 'u1', 'u2', 'u4']) by[i]!]);
+    });
+    expect(find.byKey(const Key('communityRemovedRow-u3')), findsOneWidget);
+    final gate = Completer<void>();
+    api.peopleGate = gate;
+    await tester.tap(find.byKey(const Key('communityLoadMore')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('communityRestore-u3')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('communityRemovedRow-u3')), findsNothing, reason: 'restored: the row leaves at once');
+    gate.complete();
+    await tester.pumpAndSettle();
+    // The fake pages by offset, so which neighbour arrives depends on the restore; what matters is that one was added.
+    final added = find.byKey(const Key('communityRow-u1')).evaluate().length + find.byKey(const Key('communityRow-u2')).evaluate().length;
+    expect(added, 1, reason: 'the page that was loading is added');
+    expect(find.byKey(const Key('communityRemovedRow-u3')), findsNothing, reason: 'and does not bring the restored row back');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('pulling down also refreshes the event settings', () {
     Future<void> pull(WidgetTester t) async {
       await t.fling(find.byKey(const Key('communityList')), const Offset(0, 400), 1000);
