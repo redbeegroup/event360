@@ -29,7 +29,7 @@ export default async function VenuePage({ params }: { params: Promise<{ id: stri
   // Start from the open draft, else the newest published version (saving then creates the next draft).
   const start = m.versions.find((v) => !v.publishedAt) ?? m.versions[0];
   const initial = start ? (await api<{ layout: Layout }>(`/admin/seat-maps/${id}/versions/${start.version}`)).layout : EMPTY;
-  const labels = Object.fromEntries(Object.entries(tr).filter(([k, v]) => k.startsWith('sm') && typeof v === 'string')) as Record<string, string>;
+  const labels = Object.fromEntries(Object.entries(tr).filter(([k, v]) => (k.startsWith('sm') || k.startsWith('tb')) && typeof v === 'string')) as Record<string, string>;
   const save = saveSeatDraftAction.bind(null, id);
   const imp = importSeatLayoutAction.bind(null, id);
   const publish = publishSeatMapAction.bind(null, id);

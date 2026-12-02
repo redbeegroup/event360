@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from 'react';
 import type { FormState } from '../actions';
-import { expandSeats, validateLayout, type Layout, type LayoutRow, type LayoutSection, type SeatAttr } from '../lib/seat-layout';
+import { expandSeats, SEAT_SPACING, TABLE_MAX_PLACES, TABLE_MIN_PLACES, TABLE_PLACE_GAP, validateLayout, type Layout, type LayoutRow, type LayoutSection, type LayoutTable, type SeatAttr, type TableShape } from '../lib/seat-layout';
 import { SeatMapView } from './SeatMapView';
 
 type Labels = Record<string, string>;
@@ -35,6 +35,32 @@ function buildRows(rows: number, perRow: number, start: number, dir: 'LTR' | 'RT
   }));
 }
 
+/** How far a table and its places reach from its centre; mirrors the overlap rule in seat-layout (+9 margin). */
+function reachOf(shape: TableShape, places: number): number {
+  if (shape === 'ROUND') return Math.max(SEAT_SPACING, (places * SEAT_SPACING) / (2 * Math.PI)) + 9;
+  return Math.hypot((Math.ceil(places / 2) * SEAT_SPACING) / 2, SEAT_SPACING / 2 + TABLE_PLACE_GAP) + 9;
+}
+
+/**
+ * Lays `count` tables out as a grid, `columns` per row, labelled start, start+1, ...
+ * Spacing is twice the largest reach plus 24, so no two tables of the grid overlap. Positions are relative to the
+ * section origin; the first table sits one reach in from it.
+ */
+export function buildTables(count: number, places: number, shape: TableShape, start: number, columns: number): LayoutTable[] {
+  const n = Math.max(0, Math.floor(count));
+  const cols = Math.max(1, Math.floor(columns));
+  const p = Math.min(TABLE_MAX_PLACES, Math.max(TABLE_MIN_PLACES, Math.floor(places)));
+  const reach = reachOf(shape, p);
+  const pitch = 2 * reach + 24;
+  return Array.from({ length: n }, (_, i) => ({
+    label: String(start + i),
+    shape,
+    places: p,
+    x: Math.round(reach + (i % cols) * pitch),
+    y: Math.round(reach + Math.floor(i / cols) * pitch),
+  }));
+}
+
 /** Index of the seat after which a gap sits (0 = none). */
 const gapIndexes = (row: LayoutRow) => row.seats.flatMap((s, idx) => (idx > 0 && (s.gapBefore ?? 0) > 0 ? [idx] : []));
 const gapAfterOf = (row: LayoutRow) => gapIndexes(row)[0] ?? 0;
@@ -52,6 +78,9 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const [ns, setNs] = useState({ key: '', name: '', rows: '5', perRow: '10', start: '1', dir: 'LTR', parity: 'ALL' });
   // new standing section form
   const [nt, setNt] = useState({ key: '', name: '', capacity: '200', w: '300', h: '120' });
+  // new tables section form
+  const [nb, setNb] = useState({ key: '', name: '', nameMy: '', count: '12', places: '10', shape: 'ROUND', start: '1', columns: '4' });
+  const [pickedTable, setPickedTable] = useState<string | null>(null);
 
   const check = useMemo(() => validateLayout(layout), [layout]);
   const lastValid = useRef<Layout | null>(null);
@@ -75,7 +104,9 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
       if (s) fn(s);
     });
 
-  const nextY = () => layout.sections.reduce((m, s) => Math.max(m, s.y + (s.kind === 'STANDING' ? (s.h ?? 100) : (s.rows?.length ?? 0) * 24)), 140) + 60;
+  const sectionHeight = (s: LayoutSection) =>
+    s.kind === 'STANDING' ? (s.h ?? 100) : s.kind === 'TABLES' ? (s.tables ?? []).reduce((m, t) => Math.max(m, t.y + reachOf(t.shape, t.places)), 0) : (s.rows?.length ?? 0) * 24;
+  const nextY = () => layout.sections.reduce((m, s) => Math.max(m, s.y + sectionHeight(s)), 140) + 60;
   const uniqueKey = (wanted: string) => {
     let k = wanted.trim().replace(/:/g, '') || `S${layout.sections.length + 1}`;
     const taken = new Set(layout.sections.map((s) => s.key));
@@ -100,6 +131,27 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     });
     setActiveKey(key);
   };
+  const addTables = () => {
+    const key = uniqueKey(nb.key);
+    const tables = buildTables(Math.max(1, numOr(nb.count, 1)!), numOr(nb.places, 10)!, nb.shape as TableShape, numOr(nb.start, 1)!, numOr(nb.columns, 1)!);
+    edit((l) => {
+      const sec: LayoutSection = { key, name: nb.name.trim() || key, kind: 'TABLES', x: 120, y: nextY(), tables };
+      if (nb.nameMy.trim()) sec.nameMy = nb.nameMy.trim();
+      l.sections.push(sec);
+    });
+    setActiveKey(key);
+    setPickedTable(null);
+  };
+  const editTable = (sec: string, ti: number, fn: (t: LayoutTable) => void) =>
+    editSection(sec, (s) => {
+      if (s.tables?.[ti]) fn(s.tables[ti]);
+    });
+  const removeTable = (sec: string, ti: number) => {
+    editSection(sec, (s) => {
+      s.tables?.splice(ti, 1);
+    });
+    setPickedTable(null);
+  };
   const removeSection = (key: string) => {
     edit((l) => {
       l.sections = l.sections.filter((s) => s.key !== key);
@@ -107,6 +159,10 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     setActiveKey(null);
   };
 
+  const pickTable = (secKey: string, label: string) => {
+    setActiveKey(secKey);
+    setPickedTable(label);
+  };
   const setSectionKey = (oldKey: string, newKey: string) => {
     editSection(oldKey, (s) => {
       s.key = newKey;
@@ -235,7 +291,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
           <div className="col" style={{ display: 'grid', gap: 6 }}>
             {layout.sections.map((s) => (
               <button key={s.key} type="button" className={s.key === activeKey ? '' : 'secondary'} onClick={() => setActiveKey(s.key)} style={{ textAlign: 'left', justifyContent: 'flex-start' }}>
-                {s.key} · {s.name} {s.kind === 'STANDING' ? `(${L.smStanding})` : ''}
+                {s.key} · {s.name} {s.kind === 'STANDING' ? `(${L.smStanding})` : s.kind === 'TABLES' ? `(${L.tbTables})` : ''}
               </button>
             ))}
           </div>
@@ -281,6 +337,27 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
         </details>
 
         <details className="card">
+          <summary>{L.tbAddTables}</summary>
+          <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div className="field"><label>{L.smKey}</label><input value={nb.key} onChange={(e) => setNb({ ...nb, key: e.target.value })} /></div>
+            <div className="field"><label>{L.smSectionName}</label><input value={nb.name} onChange={(e) => setNb({ ...nb, name: e.target.value })} /></div>
+            <div className="field"><label>{L.smSectionNameMy}</label><input value={nb.nameMy} onChange={(e) => setNb({ ...nb, nameMy: e.target.value })} /></div>
+            <div className="field"><label>{L.tbCount}</label><input type="number" min={1} value={nb.count} onChange={(e) => setNb({ ...nb, count: e.target.value })} /></div>
+            <div className="field"><label>{L.tbPlacesEach}</label><input type="number" min={TABLE_MIN_PLACES} max={TABLE_MAX_PLACES} value={nb.places} onChange={(e) => setNb({ ...nb, places: e.target.value })} /></div>
+            <div className="field">
+              <label>{L.tbShape}</label>
+              <select value={nb.shape} onChange={(e) => setNb({ ...nb, shape: e.target.value })}>
+                <option value="ROUND">{L.tbRound}</option>
+                <option value="RECT">{L.tbRect}</option>
+              </select>
+            </div>
+            <div className="field"><label>{L.tbNumberFrom}</label><input type="number" value={nb.start} onChange={(e) => setNb({ ...nb, start: e.target.value })} /></div>
+            <div className="field"><label>{L.tbColumns}</label><input type="number" min={1} value={nb.columns} onChange={(e) => setNb({ ...nb, columns: e.target.value })} /></div>
+          </div>
+          <button type="button" onClick={addTables}>{L.smAdd}</button>
+        </details>
+
+        <details className="card">
           <summary>{L.smCanvas} / {L.smStage}</summary>
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <div className="field"><label>{L.smWidth}</label><input type="number" value={layout.width} onChange={(e) => edit((l) => { l.width = Math.max(1, numOr(e.target.value, 1)!); })} /></div>
@@ -314,7 +391,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
               <div className="field"><label>{L.smRotation}</label><input type="number" value={active.rotation ?? 0} onChange={(e) => editSection(active.key, (s) => { s.rotation = numOr(e.target.value, 0); })} /></div>
               {active.kind === 'SEATED' ? (
                 <div className="field"><label>{L.smCurve}</label><input type="number" step="0.01" value={active.curve ?? 0} onChange={(e) => editSection(active.key, (s) => { s.curve = numOr(e.target.value, 0); })} /></div>
-              ) : (
+              ) : active.kind === 'TABLES' ? null : (
                 <>
                   <div className="field"><label>{L.smCapacity}</label><input type="number" min={1} value={active.capacity ?? 0} onChange={(e) => editSection(active.key, (s) => { s.capacity = numOr(e.target.value, 0); })} /></div>
                   <div className="field"><label>{L.smWidth}</label><input type="number" value={active.w ?? 0} onChange={(e) => editSection(active.key, (s) => { s.w = numOr(e.target.value, 0); })} /></div>
@@ -337,6 +414,33 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {active.kind === 'TABLES' && (
+              <div data-testid="table-list" style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                {(active.tables ?? []).map((t, ti) => {
+                  const num = (label: string, value: number, set: (x: LayoutTable, v: string) => void, extra?: { min?: number; max?: number }) => (
+                    <div className="field" style={{ margin: 0 }}>
+                      <label>{label}</label>
+                      <input type="number" aria-label={label} value={value} {...extra} onChange={(e) => editTable(active.key, ti, (x) => set(x, e.target.value))} />
+                    </div>
+                  );
+                  return (
+                    <div key={ti} data-table={t.label} style={{ border: '1px solid #ddd9ec', borderRadius: 8, padding: 8, background: t.label === pickedTable ? 'rgba(108,43,217,0.12)' : undefined }}>
+                      <div className="grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label>{L.tbTableLabel}</label>
+                          <input aria-label={L.tbTableLabel} value={t.label} onFocus={() => setPickedTable(t.label)} onChange={(e) => { const old = t.label; editTable(active.key, ti, (x) => { x.label = e.target.value; }); if (pickedTable === old) setPickedTable(e.target.value); }} />
+                        </div>
+                        {num(L.tbPlaces, t.places, (x, v) => { x.places = numOr(v, x.places)!; }, { min: TABLE_MIN_PLACES, max: TABLE_MAX_PLACES })}
+                        {num('X', t.x, (x, v) => { x.x = numOr(v, 0)!; })}
+                        {num('Y', t.y, (x, v) => { x.y = numOr(v, 0)!; })}
+                        {num(L.smRotation, t.rotation ?? 0, (x, v) => { x.rotation = numOr(v, 0); })}
+                      </div>
+                      <button type="button" className="secondary" style={{ marginTop: 6 }} onClick={() => removeTable(active.key, ti)}>{L.tbRemoveTable}</button>
+                    </div>
+                  );
+                })}
               </div>
             )}
             <button type="button" className="danger" style={{ marginTop: 8 }} onClick={() => removeSection(active.key)}>{L.smRemoveSection}</button>
@@ -378,7 +482,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
             <span style={{ color: '#1d6fd8' }}>● {L.smWheelchair}</span>
           </div>
           {lastValid.current && (
-            <SeatMapView layout={lastValid.current} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            <SeatMapView layout={lastValid.current} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
           )}
         </div>
 

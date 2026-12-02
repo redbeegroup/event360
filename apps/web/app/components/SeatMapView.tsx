@@ -316,20 +316,6 @@ export function SeatMapView({
               onClick={onSectionClick ? () => onSectionClick(sec.key) : undefined}
             />
           )}
-          <text
-            x={sec.x}
-            y={sec.kind === 'STANDING' ? sec.y + (sec.h ?? 100) / 2 : sec.y - 14}
-            dx={sec.kind === 'STANDING' ? (sec.w ?? 200) / 2 : 0}
-            textAnchor={sec.kind === 'STANDING' ? 'middle' : 'start'}
-            fontSize={14}
-            fontWeight={600}
-            fill="#3a3550"
-            style={onSectionClick ? { cursor: 'pointer' } : undefined}
-            onClick={onSectionClick ? () => onSectionClick(sec.key) : undefined}
-          >
-            {sec.name}
-            {sec.kind === 'STANDING' && sec.capacity ? ` (${sec.capacity})` : ''}
-          </text>
         </g>
       ))}
       {tables.map((t) => {
@@ -353,6 +339,25 @@ export function SeatMapView({
           </g>
         );
       })}
+      {/* Section titles come after tables so a table at the section origin cannot hide or block them */}
+      {layout.sections.map((sec) => (
+        <g key={`title-${sec.key}`}>
+          <text
+            x={sec.x}
+            y={sec.kind === 'STANDING' ? sec.y + (sec.h ?? 100) / 2 : sec.y - 14}
+            dx={sec.kind === 'STANDING' ? (sec.w ?? 200) / 2 : 0}
+            textAnchor={sec.kind === 'STANDING' ? 'middle' : 'start'}
+            fontSize={14}
+            fontWeight={600}
+            fill="#3a3550"
+            style={onSectionClick ? { cursor: 'pointer' } : undefined}
+            onClick={onSectionClick ? () => onSectionClick(sec.key) : undefined}
+          >
+            {sec.name}
+            {sec.kind === 'STANDING' && sec.capacity ? ` (${sec.capacity})` : ''}
+          </text>
+        </g>
+      ))}
       {withRows &&
         rowLabels.map((r) => (
           <text
