@@ -6,8 +6,13 @@ export function priceLabel(e: EventCard, lang: Lang) {
   const t = dict(lang);
   if (e.soldOut) return { text: t.soldOut, cls: 'out' };
   if (e.isFree) return { text: t.free, cls: 'free' };
-  if (e.minPriceMmk === 0) return { text: t.freeAvailable, cls: 'free' };
-  return { text: e.minPriceMmk != null ? t.from(fmtMmk(e.minPriceMmk, lang)) : '', cls: '' };
+  // A table price is never shown as a per-seat "From" price: per-seat types set it, table-only events say "per table".
+  const seat = e.ticketTypes.filter((tt) => tt.unit !== 'TABLE');
+  const onlyTables = seat.length === 0 && e.ticketTypes.length > 0;
+  const min = e.ticketTypes.length ? Math.min(...(onlyTables ? e.ticketTypes : seat).map((tt) => tt.priceMmk)) : e.minPriceMmk;
+  if (min === 0) return { text: t.freeAvailable, cls: 'free' };
+  if (min == null) return { text: '', cls: '' };
+  return { text: onlyTables ? t.pricePerTable(fmtMmk(min, lang)) : t.from(fmtMmk(min, lang)), cls: '' };
 }
 
 export function place(e: EventCard, lang: Lang) {
