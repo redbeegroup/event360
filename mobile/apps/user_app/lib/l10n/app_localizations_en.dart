@@ -1414,4 +1414,200 @@ class L10nEn extends L10n {
   String tablesFrom(String price) {
     return 'Tables from $price';
   }
+
+  @override
+  String shYourPlaces(String sent, String total) {
+    return 'Your places · $sent of $total sent';
+  }
+
+  @override
+  String get shMyPlaces => 'My places';
+
+  @override
+  String shFromHost(String host) {
+    return 'From $host\'s places';
+  }
+
+  @override
+  String get shSendPlaces => 'Send places';
+
+  @override
+  String get shStateNotSent => 'Not sent';
+
+  @override
+  String get shStateSent => 'Sent';
+
+  @override
+  String get shStateOpened => 'Opened';
+
+  @override
+  String get shStateArrived => 'Arrived';
+
+  @override
+  String get shStateGivenAway => 'Given away';
+
+  @override
+  String shPlaceNumber(String n) {
+    return 'Place $n';
+  }
+
+  @override
+  String get shTakeBack => 'Take back';
+
+  @override
+  String get shTakeBackTitle => 'Take this place back?';
+
+  @override
+  String get shTakeBackBody =>
+      'Your guest will no longer be able to use it. You can send it to someone else afterwards.';
+
+  @override
+  String get shSendElse => 'Send to someone else';
+
+  @override
+  String get shSendElseBody => 'Your current guest will lose this place.';
+
+  @override
+  String get shGiveAway => 'Give away fully';
+
+  @override
+  String get shGiveAwayTitle => 'Give this place away fully?';
+
+  @override
+  String get shGiveAwayBody =>
+      'It will belong to your guest for good. You won\'t be able to take it back, and it will no longer be yours to send. This can\'t be undone.';
+
+  @override
+  String get shGiveAwayConfirm => 'Give away';
+
+  @override
+  String get shNameOptional => 'Name (optional)';
+
+  @override
+  String get shPasteNumbers => 'Paste numbers';
+
+  @override
+  String get shPasteTitle => 'Paste phone numbers';
+
+  @override
+  String get shPasteHint => 'One number per line, or separated by commas';
+
+  @override
+  String get shPasteApply => 'Fill the rows';
+
+  @override
+  String get shChoosePlaces => 'Choose the places to send';
+
+  @override
+  String get shGuestsHeading => 'Who gets each place';
+
+  @override
+  String shAlsoText(String n) {
+    return 'Also text guests who don\'t have the app ($n left)';
+  }
+
+  @override
+  String get shSentTitle => 'Places sent';
+
+  @override
+  String get shSentBody =>
+      'Share a message so your guests know where to find their places.';
+
+  @override
+  String get shShareMessage => 'Share message';
+
+  @override
+  String get shClose => 'Close';
+
+  @override
+  String shMessageOne(String event, String link) {
+    return 'I\'ve sent you a place for $event. Sign in to Event 360 with this phone number to see your ticket: $link';
+  }
+
+  @override
+  String shMessageMany(String event, String count, String link) {
+    return 'I\'ve sent $count places for $event. Sign in to Event 360 with the phone number I used to see your ticket: $link';
+  }
+
+  @override
+  String shTableSemantics(String label, String n) {
+    return 'Table $label, $n places';
+  }
+
+  @override
+  String get shNoPlaces => 'You have no places to show for this event.';
+
+  @override
+  String get shTakenBack => 'Place taken back';
+
+  @override
+  String get shSentElse => 'Place sent';
+
+  @override
+  String get shGivenAway => 'Place given away';
+
+  @override
+  String get shErrInvalidPhone =>
+      'Check the phone number. It should be a Myanmar mobile number starting with 09.';
+
+  @override
+  String get shErrOwnNumber =>
+      'That\'s your own number. Enter your guest\'s number.';
+
+  @override
+  String get shErrDuplicate =>
+      'A place was listed twice. Each place can be sent once.';
+
+  @override
+  String get shErrNotFound =>
+      'We couldn\'t find that place. Refresh and try again.';
+
+  @override
+  String get shErrNotSendable => 'This place can\'t be sent right now.';
+
+  @override
+  String get shErrChanged =>
+      'This place just changed. Refresh to see where it stands now.';
+
+  @override
+  String get shErrEnded =>
+      'This event has ended, so places can no longer be changed.';
+
+  @override
+  String get shErrCheckedIn =>
+      'This guest has already arrived, so the place can\'t be taken back or changed.';
+
+  @override
+  String get shErrHosted =>
+      'This place was sent to you, so it can\'t be passed on or cancelled.';
+
+  @override
+  String get shErrGuestTicket =>
+      'Complimentary tickets can\'t be given away fully.';
+
+  @override
+  String get shErrTransfersOff =>
+      'The organizer has turned off passing tickets on, so this place can\'t be given away.';
+
+  @override
+  String get shErrCutoff =>
+      'It\'s too close to the event to give this place away.';
+
+  @override
+  String get shErrTransferLimit =>
+      'This ticket has already been passed on as many times as allowed.';
+
+  @override
+  String get shErrSame => 'That guest already has this place.';
+
+  @override
+  String get shErrPlacesLimit =>
+      'You\'ve reached today\'s limit for sending places. Try again tomorrow.';
+
+  @override
+  String get shErrTextsLimit =>
+      'You\'ve used today\'s text messages. Untick the text option, or try again tomorrow.';
+
+  @override
+  String get shErrFailed => 'That didn\'t work. Try again.';
 }

@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/format.dart';
+import '../app/community_providers.dart';
 import '../app/guide_providers.dart';
+import '../app/places_providers.dart';
 import '../app/providers.dart';
 import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
@@ -26,6 +28,8 @@ class TicketsScreen extends ConsumerWidget {
     // The saved copy is on screen while the live list is on its way (it changes together with the list, so watching it is enough).
     final updating = ref.read(myTicketsProvider.notifier).updating;
     final today = ref.watch(todayEventsProvider);
+    // The host's places (memory only, tagged to the signed-in person); none while loading or when they cannot be loaded.
+    final places = ownedPlaces(ref.watch(myPlacesProvider), ref.watch(communityUserProvider)) ?? const <PlacesEvent>[];
     final pending = (ref.watch(pendingOrdersProvider).value ?? const <Order>[]).where((o) => o.isOpen).toList();
 
     Widget body;
@@ -36,29 +40,41 @@ class TicketsScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(myTicketsProvider)),
         data: (list) {
-          if (list.isEmpty && pending.isEmpty) {
+          final byEvent = <String, List<MyTicket>>{};
+          for (final x in list) {
+            byEvent.putIfAbsent(x.eventId, () => []).add(x);
+          }
+          // An event where every place was sent has no ticket of the host's own: it still gets a group, so My places and the guide stay reachable.
+          final placesOnly = places.where((p) => p.places > 0 && !byEvent.containsKey(p.eventId)).toList();
+          if (list.isEmpty && pending.isEmpty && placesOnly.isEmpty) {
             return Column(children: [
               const OfferBanner(),
               Expanded(child: MessageView(icon: Icons.confirmation_number_outlined, message: t.noTickets, actionLabel: t.explore, onAction: () => context.go('/explore'))),
             ]);
           }
           final now = ref.watch(nowProvider)();
-          final byEvent = <String, List<MyTicket>>{};
-          for (final x in list) {
-            byEvent.putIfAbsent(x.eventId, () => []).add(x);
-          }
-          final groups = byEvent.values.toList();
-          DateTime endOf(List<MyTicket> g) => g.map((x) => x.endsAt).reduce((a, b) => a.isAfter(b) ? a : b);
+          final entries = [
+            for (final g in byEvent.values)
+              _Entry(
+                eventId: g.first.eventId,
+                startsAt: g.first.startsAt,
+                endsAt: g.map((x) => x.endsAt).reduce((a, b) => a.isAfter(b) ? a : b),
+                cancelled: g.first.eventStatus == 'CANCELLED',
+                tickets: g,
+                places: places.where((p) => p.eventId == g.first.eventId && p.places > 0).firstOrNull,
+              ),
+            for (final p in placesOnly) _Entry(eventId: p.eventId, startsAt: p.startsAt, endsAt: p.endsAt, cancelled: p.status == 'CANCELLED', places: p),
+          ];
           // A cancelled event never happens, so it is Past from the start.
-          bool isPast(List<MyTicket> g) => g.first.eventStatus == 'CANCELLED' || !endOf(g).isAfter(now);
-          final upcoming = groups.where((g) => !isPast(g)).toList()..sort((a, b) {
-              final c = a.first.startsAt.compareTo(b.first.startsAt);
-              return c != 0 ? c : a.first.eventId.compareTo(b.first.eventId);
+          bool isPast(_Entry g) => g.cancelled || !g.endsAt.isAfter(now);
+          final upcoming = entries.where((g) => !isPast(g)).toList()..sort((a, b) {
+              final c = a.startsAt.compareTo(b.startsAt);
+              return c != 0 ? c : a.eventId.compareTo(b.eventId);
             });
-          final past = groups.where(isPast).toList()
+          final past = entries.where(isPast).toList()
             ..sort((a, b) {
-              final c = endOf(b).compareTo(endOf(a)); // most recent first
-              return c != 0 ? c : a.first.eventId.compareTo(b.first.eventId);
+              final c = b.endsAt.compareTo(a.endsAt); // most recent first
+              return c != 0 ? c : a.eventId.compareTo(b.eventId);
             });
           return RefreshIndicator(
             onRefresh: () async {
@@ -80,9 +96,9 @@ class TicketsScreen extends ConsumerWidget {
               if (pending.isNotEmpty) _Header(t.pendingPayments),
               for (final o in pending) _PendingTile(order: o),
               if (upcoming.isNotEmpty) _Header(t.upcomingTickets),
-              for (final g in upcoming) _EventGroup(tickets: g, now: now),
+              for (final g in upcoming) g.tickets == null ? _PlacesOnlyGroup(event: g.places!, now: now) : _EventGroup(tickets: g.tickets!, now: now, places: g.places),
               if (past.isNotEmpty) _Header(t.past),
-              for (final g in past) _EventGroup(tickets: g, now: now, dim: true),
+              for (final g in past) g.tickets == null ? _PlacesOnlyGroup(event: g.places!, now: now, dim: true) : _EventGroup(tickets: g.tickets!, now: now, dim: true, places: g.places),
             ]),
           );
         },
@@ -90,6 +106,16 @@ class TicketsScreen extends ConsumerWidget {
     }
     return Scaffold(appBar: AppBar(title: Text(t.myTickets)), body: body);
   }
+}
+
+/// One event of the list: the host's tickets for it, or only their places (every place sent).
+class _Entry {
+  const _Entry({required this.eventId, required this.startsAt, required this.endsAt, required this.cancelled, this.tickets, this.places});
+  final String eventId;
+  final DateTime startsAt, endsAt;
+  final bool cancelled;
+  final List<MyTicket>? tickets;
+  final PlacesEvent? places;
 }
 
 class _Header extends StatelessWidget {
@@ -104,10 +130,13 @@ class _Header extends StatelessWidget {
 
 /// One event: a header (cover, title, date, guide link) and a row per ticket held for it.
 class _EventGroup extends ConsumerWidget {
-  const _EventGroup({required this.tickets, required this.now, this.dim = false});
+  const _EventGroup({required this.tickets, required this.now, this.dim = false, this.places});
   final List<MyTicket> tickets;
   final DateTime now;
   final bool dim;
+
+  /// The host's places at this event, when they have some: a card "Your places · 6 of 10 sent" closes the group.
+  final PlacesEvent? places;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -168,6 +197,85 @@ class _EventGroup extends ConsumerWidget {
             )),
           dimmed(_TicketRow(ticket: x.ticket)),
         ],
+        if (places != null) ...[const Divider(height: 1), dimmed(_PlacesCard(event: places!))],
+      ]),
+    );
+  }
+}
+
+/// "Your places · 6 of 10 sent": opens My places for the event.
+class _PlacesCard extends ConsumerWidget {
+  const _PlacesCard({required this.event});
+  final PlacesEvent event;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    final lang = ref.watch(langProvider);
+    return InkWell(
+      key: Key('placesCard-${event.eventId}'),
+      onTap: () => context.push('/event/${event.eventId}/places'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(children: [
+          const Icon(Icons.event_seat_outlined),
+          const SizedBox(width: 12),
+          Expanded(child: Text(t.shYourPlaces(formatCount(event.sent, lang), formatCount(event.places, lang)), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700))),
+          const Icon(Icons.chevron_right),
+        ]),
+      ),
+    );
+  }
+}
+
+/// An event where the host sent every place: a header (cover, title, date, guide link) and the places card.
+class _PlacesOnlyGroup extends ConsumerWidget {
+  const _PlacesOnlyGroup({required this.event, required this.now, this.dim = false});
+  final PlacesEvent event;
+  final DateTime now;
+  final bool dim;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    final lang = ref.watch(langProvider);
+    final theme = Theme.of(context);
+    final cancelled = event.status == 'CANCELLED';
+    final hasGuide = !cancelled && guideLinkVisible(endsAt: event.endsAt, now: now);
+    Widget dimmed(Widget child) => Opacity(opacity: dim ? 0.6 : 1, child: child);
+    return Card(
+      key: Key('ticketGroup-${event.eventId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            dimmed(ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox(width: 64, height: 64, child: EventCover(url: event.coverImageUrl, aspectRatio: 1)))),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                dimmed(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(pickLang(lang, event.title, event.titleMy), maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 2),
+                  Text(formatEventDate(event.startsAt, lang), style: theme.textTheme.bodySmall),
+                  if (cancelled) Text(t.eventCancelled, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.error)),
+                ])),
+                if (hasGuide)
+                  TextButton.icon(
+                    key: Key('groupGuideLink-${event.eventId}'),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () => context.push('/event/${event.eventId}/guide'),
+                    iconAlignment: IconAlignment.end,
+                    icon: const Icon(Icons.chevron_right, size: 18),
+                    label: Text(t.eventGuide),
+                  ),
+              ]),
+            ),
+          ]),
+        ),
+        const Divider(height: 1),
+        dimmed(_PlacesCard(event: event)),
       ]),
     );
   }

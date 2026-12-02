@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../app/community_providers.dart';
 import '../app/format.dart';
 import '../app/guide_providers.dart';
+import '../app/places_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/community_section.dart';
@@ -204,13 +205,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final id = widget.eventId;
-    final access = guideAccessOf(
-      session: ref.watch(sessionProvider),
-      tickets: ref.watch(myTicketsProvider),
-      idOrSlug: id,
-      ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
-      ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
-    );
+    final access = guideAccessFor(ref, id);
 
     Widget scaffold(Widget body, {List<Widget> actions = const []}) => Scaffold(appBar: AppBar(title: Text(t.eventGuide), actions: actions), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
@@ -247,6 +242,10 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
         return scaffold(MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: _refresh));
       }
       return loading();
+    }
+    // A host with every place sent has no ticket: with nothing saved and no connection there is nothing to show yet.
+    if (data.event == null && access.tickets.isEmpty) {
+      return scaffold(MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: _refresh));
     }
     final g = GuideContext(
       eventId: id,

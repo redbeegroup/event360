@@ -2478,6 +2478,336 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Tables from {price}'**
   String tablesFrom(String price);
+
+  /// No description provided for @shYourPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Your places · {sent} of {total} sent'**
+  String shYourPlaces(String sent, String total);
+
+  /// No description provided for @shMyPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'My places'**
+  String get shMyPlaces;
+
+  /// No description provided for @shFromHost.
+  ///
+  /// In en, this message translates to:
+  /// **'From {host}\'s places'**
+  String shFromHost(String host);
+
+  /// No description provided for @shSendPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Send places'**
+  String get shSendPlaces;
+
+  /// No description provided for @shStateNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent'**
+  String get shStateNotSent;
+
+  /// No description provided for @shStateSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get shStateSent;
+
+  /// No description provided for @shStateOpened.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened'**
+  String get shStateOpened;
+
+  /// No description provided for @shStateArrived.
+  ///
+  /// In en, this message translates to:
+  /// **'Arrived'**
+  String get shStateArrived;
+
+  /// No description provided for @shStateGivenAway.
+  ///
+  /// In en, this message translates to:
+  /// **'Given away'**
+  String get shStateGivenAway;
+
+  /// No description provided for @shPlaceNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Place {n}'**
+  String shPlaceNumber(String n);
+
+  /// No description provided for @shTakeBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Take back'**
+  String get shTakeBack;
+
+  /// No description provided for @shTakeBackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Take this place back?'**
+  String get shTakeBackTitle;
+
+  /// No description provided for @shTakeBackBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your guest will no longer be able to use it. You can send it to someone else afterwards.'**
+  String get shTakeBackBody;
+
+  /// No description provided for @shSendElse.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to someone else'**
+  String get shSendElse;
+
+  /// No description provided for @shSendElseBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your current guest will lose this place.'**
+  String get shSendElseBody;
+
+  /// No description provided for @shGiveAway.
+  ///
+  /// In en, this message translates to:
+  /// **'Give away fully'**
+  String get shGiveAway;
+
+  /// No description provided for @shGiveAwayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Give this place away fully?'**
+  String get shGiveAwayTitle;
+
+  /// No description provided for @shGiveAwayBody.
+  ///
+  /// In en, this message translates to:
+  /// **'It will belong to your guest for good. You won\'t be able to take it back, and it will no longer be yours to send. This can\'t be undone.'**
+  String get shGiveAwayBody;
+
+  /// No description provided for @shGiveAwayConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Give away'**
+  String get shGiveAwayConfirm;
+
+  /// No description provided for @shNameOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Name (optional)'**
+  String get shNameOptional;
+
+  /// No description provided for @shPasteNumbers.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste numbers'**
+  String get shPasteNumbers;
+
+  /// No description provided for @shPasteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste phone numbers'**
+  String get shPasteTitle;
+
+  /// No description provided for @shPasteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'One number per line, or separated by commas'**
+  String get shPasteHint;
+
+  /// No description provided for @shPasteApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill the rows'**
+  String get shPasteApply;
+
+  /// No description provided for @shChoosePlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the places to send'**
+  String get shChoosePlaces;
+
+  /// No description provided for @shGuestsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Who gets each place'**
+  String get shGuestsHeading;
+
+  /// No description provided for @shAlsoText.
+  ///
+  /// In en, this message translates to:
+  /// **'Also text guests who don\'t have the app ({n} left)'**
+  String shAlsoText(String n);
+
+  /// No description provided for @shSentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Places sent'**
+  String get shSentTitle;
+
+  /// No description provided for @shSentBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Share a message so your guests know where to find their places.'**
+  String get shSentBody;
+
+  /// No description provided for @shShareMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Share message'**
+  String get shShareMessage;
+
+  /// No description provided for @shClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get shClose;
+
+  /// No description provided for @shMessageOne.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve sent you a place for {event}. Sign in to Event 360 with this phone number to see your ticket: {link}'**
+  String shMessageOne(String event, String link);
+
+  /// No description provided for @shMessageMany.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve sent {count} places for {event}. Sign in to Event 360 with the phone number I used to see your ticket: {link}'**
+  String shMessageMany(String event, String count, String link);
+
+  /// No description provided for @shTableSemantics.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label}, {n} places'**
+  String shTableSemantics(String label, String n);
+
+  /// No description provided for @shNoPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'You have no places to show for this event.'**
+  String get shNoPlaces;
+
+  /// No description provided for @shTakenBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Place taken back'**
+  String get shTakenBack;
+
+  /// No description provided for @shSentElse.
+  ///
+  /// In en, this message translates to:
+  /// **'Place sent'**
+  String get shSentElse;
+
+  /// No description provided for @shGivenAway.
+  ///
+  /// In en, this message translates to:
+  /// **'Place given away'**
+  String get shGivenAway;
+
+  /// No description provided for @shErrInvalidPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the phone number. It should be a Myanmar mobile number starting with 09.'**
+  String get shErrInvalidPhone;
+
+  /// No description provided for @shErrOwnNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'That\'s your own number. Enter your guest\'s number.'**
+  String get shErrOwnNumber;
+
+  /// No description provided for @shErrDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'A place was listed twice. Each place can be sent once.'**
+  String get shErrDuplicate;
+
+  /// No description provided for @shErrNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t find that place. Refresh and try again.'**
+  String get shErrNotFound;
+
+  /// No description provided for @shErrNotSendable.
+  ///
+  /// In en, this message translates to:
+  /// **'This place can\'t be sent right now.'**
+  String get shErrNotSendable;
+
+  /// No description provided for @shErrChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This place just changed. Refresh to see where it stands now.'**
+  String get shErrChanged;
+
+  /// No description provided for @shErrEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'This event has ended, so places can no longer be changed.'**
+  String get shErrEnded;
+
+  /// No description provided for @shErrCheckedIn.
+  ///
+  /// In en, this message translates to:
+  /// **'This guest has already arrived, so the place can\'t be taken back or changed.'**
+  String get shErrCheckedIn;
+
+  /// No description provided for @shErrHosted.
+  ///
+  /// In en, this message translates to:
+  /// **'This place was sent to you, so it can\'t be passed on or cancelled.'**
+  String get shErrHosted;
+
+  /// No description provided for @shErrGuestTicket.
+  ///
+  /// In en, this message translates to:
+  /// **'Complimentary tickets can\'t be given away fully.'**
+  String get shErrGuestTicket;
+
+  /// No description provided for @shErrTransfersOff.
+  ///
+  /// In en, this message translates to:
+  /// **'The organizer has turned off passing tickets on, so this place can\'t be given away.'**
+  String get shErrTransfersOff;
+
+  /// No description provided for @shErrCutoff.
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s too close to the event to give this place away.'**
+  String get shErrCutoff;
+
+  /// No description provided for @shErrTransferLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'This ticket has already been passed on as many times as allowed.'**
+  String get shErrTransferLimit;
+
+  /// No description provided for @shErrSame.
+  ///
+  /// In en, this message translates to:
+  /// **'That guest already has this place.'**
+  String get shErrSame;
+
+  /// No description provided for @shErrPlacesLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve reached today\'s limit for sending places. Try again tomorrow.'**
+  String get shErrPlacesLimit;
+
+  /// No description provided for @shErrTextsLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve used today\'s text messages. Untick the text option, or try again tomorrow.'**
+  String get shErrTextsLimit;
+
+  /// No description provided for @shErrFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'That didn\'t work. Try again.'**
+  String get shErrFailed;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

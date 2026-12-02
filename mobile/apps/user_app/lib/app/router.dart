@@ -18,6 +18,8 @@ import '../screens/my_profile_screen.dart';
 import '../screens/needs_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/organizer_screen.dart';
+import '../screens/places_screen.dart';
+import '../screens/send_places_screen.dart';
 import '../screens/person_screen.dart';
 import '../screens/seat_picker_screen.dart';
 import '../screens/profile_screen.dart';
@@ -30,7 +32,14 @@ import '../widgets/guide_background.dart';
 import '../widgets/guide_gate.dart';
 import '../widgets/waitlist_offer.dart';
 import 'guide_providers.dart';
+import 'places_providers.dart';
 import 'providers.dart';
+
+/// Sends a signed-out visitor to sign in, then back to [state]'s page.
+String? _signedInOnly(Ref ref, GoRouterState state) {
+  final session = ref.read(sessionProvider);
+  return session.hasValue && session.value == null && !session.isLoading ? '/login?from=${Uri.encodeQueryComponent(state.uri.toString())}' : null;
+}
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -49,15 +58,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/event/:id', builder: (_, s) => EventDetailScreen(idOrSlug: s.pathParameters['id']!)),
       GoRoute(path: '/event/:id/seats', builder: (_, s) => SeatPickerScreen(idOrSlug: s.pathParameters['id']!, offerEntryId: s.uri.queryParameters['offer'])),
+      // The host's places: signed-in people only (the places need a connection and show other people's names).
+      GoRoute(
+        path: '/event/:id/places',
+        redirect: (context, state) => _signedInOnly(ref, state),
+        builder: (_, s) => PlacesScreen(eventId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/event/:id/places/send',
+        redirect: (context, state) => _signedInOnly(ref, state),
+        builder: (_, s) => SendPlacesScreen(eventId: s.pathParameters['id']!, ticketIds: (s.uri.queryParameters['t'] ?? '').split(',').where((x) => x.isNotEmpty).toList()),
+      ),
       GoRoute(
         path: '/event/:id/guide',
         // Only for a signed-in holder of a VALID or CHECKED_IN ticket for this event (the screen enforces it again once the ticket list has loaded).
         redirect: (context, state) {
           final id = state.pathParameters['id']!;
-          final session = ref.read(sessionProvider);
-          final tickets = ref.read(myTicketsProvider);
-          final notifier = ref.read(myTicketsProvider.notifier);
-          final a = guideAccessOf(session: session, tickets: tickets, idOrSlug: id, ticketsOwner: notifier.owner, ticketsEarly: notifier.updating).access;
+          final a = guideAccessForRef(ref, id).access;
           return switch (a) {
             GuideAccess.signedOut => '/login?from=${Uri.encodeQueryComponent('/event/$id/guide')}',
             GuideAccess.noTicket => '/event/$id',

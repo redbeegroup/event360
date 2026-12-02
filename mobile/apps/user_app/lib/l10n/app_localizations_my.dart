@@ -1363,4 +1363,201 @@ class L10nMy extends L10n {
   String tablesFrom(String price) {
     return 'စားပွဲ $price မှ';
   }
+
+  @override
+  String shYourPlaces(String sent, String total) {
+    return 'သင့်နေရာများ · $total နေရာအနက် $sent နေရာ ပို့ပြီး';
+  }
+
+  @override
+  String get shMyPlaces => 'ကျွန်ုပ်၏ နေရာများ';
+
+  @override
+  String shFromHost(String host) {
+    return '$host ၏ နေရာများမှ';
+  }
+
+  @override
+  String get shSendPlaces => 'နေရာများ ပို့မည်';
+
+  @override
+  String get shStateNotSent => 'မပို့ရသေး';
+
+  @override
+  String get shStateSent => 'ပို့ပြီး';
+
+  @override
+  String get shStateOpened => 'ဖွင့်ကြည့်ပြီး';
+
+  @override
+  String get shStateArrived => 'ရောက်ရှိပြီး';
+
+  @override
+  String get shStateGivenAway => 'လွှဲပေးပြီး';
+
+  @override
+  String shPlaceNumber(String n) {
+    return 'နေရာ $n';
+  }
+
+  @override
+  String get shTakeBack => 'ပြန်ယူမည်';
+
+  @override
+  String get shTakeBackTitle => 'ဤနေရာကို ပြန်ယူမလား။';
+
+  @override
+  String get shTakeBackBody =>
+      'သင့်ဧည့်သည်သည် ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ ထို့နောက် အခြားသူထံ ပို့နိုင်ပါသည်။';
+
+  @override
+  String get shSendElse => 'အခြားသူထံ ပို့မည်';
+
+  @override
+  String get shSendElseBody =>
+      'လက်ရှိဧည့်သည်သည် ဤနေရာကို ဆုံးရှုံးမည်ဖြစ်ပါသည်။';
+
+  @override
+  String get shGiveAway => 'အပြီးအပိုင် လွှဲပေးမည်';
+
+  @override
+  String get shGiveAwayTitle => 'ဤနေရာကို အပြီးအပိုင် လွှဲပေးမလား။';
+
+  @override
+  String get shGiveAwayBody =>
+      'ဤနေရာသည် သင့်ဧည့်သည်၏ ပိုင်ဆိုင်မှု အပြီးအပိုင် ဖြစ်သွားမည်ဖြစ်ပြီး ပြန်မယူနိုင်တော့ပါ။ ပြန်ပြင်၍ မရပါ။';
+
+  @override
+  String get shGiveAwayConfirm => 'လွှဲပေးမည်';
+
+  @override
+  String get shNameOptional => 'အမည် (မဖြည့်လည်းရ)';
+
+  @override
+  String get shPasteNumbers => 'နံပါတ်များ ကူးထည့်မည်';
+
+  @override
+  String get shPasteTitle => 'ဖုန်းနံပါတ်များ ကူးထည့်ပါ';
+
+  @override
+  String get shPasteHint =>
+      'တစ်ကြောင်းလျှင် တစ်နံပါတ်၊ သို့မဟုတ် ကော်မာခြား၍ ထည့်ပါ';
+
+  @override
+  String get shPasteApply => 'အကွက်များ ဖြည့်မည်';
+
+  @override
+  String get shChoosePlaces => 'ပို့လိုသော နေရာများကို ရွေးပါ';
+
+  @override
+  String get shGuestsHeading => 'နေရာတစ်ခုစီ ဘယ်သူ့ဆီ ပို့မလဲ';
+
+  @override
+  String shAlsoText(String n) {
+    return 'အက်ပ်မရှိသော ဧည့်သည်များကိုလည်း စာတိုပို့မည် ($n ကျန်)';
+  }
+
+  @override
+  String get shSentTitle => 'နေရာများ ပို့ပြီးပါပြီ';
+
+  @override
+  String get shSentBody =>
+      'ဧည့်သည်များ မိမိတို့နေရာကို ရှာတွေ့စေရန် မက်ဆေ့ချ် မျှဝေပါ။';
+
+  @override
+  String get shShareMessage => 'မက်ဆေ့ချ် မျှဝေမည်';
+
+  @override
+  String get shClose => 'ပိတ်မည်';
+
+  @override
+  String shMessageOne(String event, String link) {
+    return '$event အတွက် နေရာတစ်ခု ပို့ထားပါသည်။ ဤဖုန်းနံပါတ်ဖြင့် Event 360 သို့ ဝင်ပြီး လက်မှတ်ကို ကြည့်ပါ။ $link';
+  }
+
+  @override
+  String shMessageMany(String event, String count, String link) {
+    return '$event အတွက် နေရာ $count ခု ပို့ထားပါသည်။ ကျွန်ုပ်ထည့်ခဲ့သော ဖုန်းနံပါတ်ဖြင့် Event 360 သို့ ဝင်ပြီး မိမိလက်မှတ်ကို ကြည့်ပါ။ $link';
+  }
+
+  @override
+  String shTableSemantics(String label, String n) {
+    return 'စားပွဲ $label၊ နေရာ $n ခု';
+  }
+
+  @override
+  String get shNoPlaces => 'ဤပွဲအတွက် ပြသရန် နေရာ မရှိပါ။';
+
+  @override
+  String get shTakenBack => 'နေရာကို ပြန်ယူပြီးပါပြီ';
+
+  @override
+  String get shSentElse => 'နေရာကို ပို့ပြီးပါပြီ';
+
+  @override
+  String get shGivenAway => 'နေရာကို လွှဲပေးပြီးပါပြီ';
+
+  @override
+  String get shErrInvalidPhone =>
+      'ဖုန်းနံပါတ်ကို စစ်ဆေးပါ။ 09 ဖြင့် စသော မြန်မာမိုဘိုင်းနံပါတ် ဖြစ်ရပါမည်။';
+
+  @override
+  String get shErrOwnNumber =>
+      'ထိုနံပါတ်သည် သင့်ကိုယ်ပိုင်နံပါတ် ဖြစ်နေပါသည်။ ဧည့်သည်၏ နံပါတ်ကို ထည့်ပါ။';
+
+  @override
+  String get shErrDuplicate =>
+      'နေရာတစ်ခုကို နှစ်ကြိမ် ထည့်ထားပါသည်။ တစ်ခုကို တစ်ကြိမ်သာ ပို့နိုင်ပါသည်။';
+
+  @override
+  String get shErrNotFound =>
+      'ထိုနေရာကို မတွေ့ပါ။ ပြန်လည်ရယူပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get shErrNotSendable => 'ဤနေရာကို ယခု မပို့နိုင်ပါ။';
+
+  @override
+  String get shErrChanged =>
+      'ဤနေရာ ယခုပင် ပြောင်းလဲသွားပါသည်။ လက်ရှိအခြေအနေကြည့်ရန် ပြန်လည်ရယူပါ။';
+
+  @override
+  String get shErrEnded =>
+      'ဤပွဲ ပြီးဆုံးသွားပြီဖြစ်သဖြင့် နေရာများကို ပြောင်း၍ မရတော့ပါ။';
+
+  @override
+  String get shErrCheckedIn =>
+      'ဤဧည့်သည် ရောက်ရှိပြီးဖြစ်သဖြင့် နေရာကို ပြန်ယူ၍ သို့မဟုတ် ပြောင်း၍ မရတော့ပါ။';
+
+  @override
+  String get shErrHosted =>
+      'ဤနေရာကို သင့်ထံ ပို့ထားခြင်းဖြစ်သဖြင့် ဆက်လက်လွှဲပေး၍ သို့မဟုတ် ပယ်ဖျက်၍ မရပါ။';
+
+  @override
+  String get shErrGuestTicket =>
+      'အခမဲ့ဧည့်သည်လက်မှတ်များကို အပြီးအပိုင် လွှဲပေး၍ မရပါ။';
+
+  @override
+  String get shErrTransfersOff =>
+      'စီစဉ်သူက လက်မှတ်လွှဲပေးခြင်းကို ပိတ်ထားသဖြင့် ဤနေရာကို လွှဲပေး၍ မရပါ။';
+
+  @override
+  String get shErrCutoff => 'ပွဲနီးလာသဖြင့် ဤနေရာကို လွှဲပေး၍ မရတော့ပါ။';
+
+  @override
+  String get shErrTransferLimit =>
+      'ဤလက်မှတ်ကို ခွင့်ပြုထားသလောက် လွှဲပေးပြီးဖြစ်ပါသည်။';
+
+  @override
+  String get shErrSame => 'ထိုဧည့်သည်တွင် ဤနေရာ ရှိပြီးသား ဖြစ်ပါသည်။';
+
+  @override
+  String get shErrPlacesLimit =>
+      'ယနေ့ နေရာပို့နိုင်သော ကန့်သတ်ချက် ပြည့်သွားပါပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get shErrTextsLimit =>
+      'ယနေ့ စာတိုပို့နိုင်သော အရေအတွက် ကုန်သွားပါပြီ။ စာတိုရွေးချယ်မှုကို ဖြုတ်ပါ၊ သို့မဟုတ် မနက်ဖြန် ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get shErrFailed => 'မအောင်မြင်ပါ။ ထပ်ကြိုးစားပါ။';
 }

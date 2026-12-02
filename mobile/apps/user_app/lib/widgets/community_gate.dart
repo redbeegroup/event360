@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../app/community_providers.dart';
 import '../app/guide_providers.dart';
+import '../app/places_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import 'package:event360_ui/event360_ui.dart';
@@ -43,13 +44,7 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final id = widget.eventId;
-    final access = guideAccessOf(
-      session: ref.watch(sessionProvider),
-      tickets: ref.watch(myTicketsProvider),
-      idOrSlug: id,
-      ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
-      ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
-    );
+    final access = guideAccessFor(ref, id);
     Widget scaffold(Widget body) => Scaffold(appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(widget.title)), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 

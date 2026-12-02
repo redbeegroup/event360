@@ -5,19 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/guide_providers.dart';
+import '../app/places_providers.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 
 /// Where a signed-out or ticketless viewer of a guide page is sent; used by the router for `/event/:id/guide/...`.
 String? guideRedirect(Ref ref, String id, String from) {
-  final notifier = ref.read(myTicketsProvider.notifier);
-  final a = guideAccessOf(
-    session: ref.read(sessionProvider),
-    tickets: ref.read(myTicketsProvider),
-    idOrSlug: id,
-    ticketsOwner: notifier.owner,
-    ticketsEarly: notifier.updating,
-  ).access;
+  final a = guideAccessForRef(ref, id).access;
   return switch (a) {
     GuideAccess.signedOut => '/login?from=${Uri.encodeQueryComponent(from)}',
     GuideAccess.noTicket => '/event/$id',
@@ -54,13 +48,7 @@ class _GuideGateState extends ConsumerState<GuideGate> {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final id = widget.eventId;
-    final access = guideAccessOf(
-      session: ref.watch(sessionProvider),
-      tickets: ref.watch(myTicketsProvider),
-      idOrSlug: id,
-      ticketsOwner: ref.read(myTicketsProvider.notifier).owner,
-      ticketsEarly: ref.read(myTicketsProvider.notifier).updating,
-    );
+    final access = guideAccessFor(ref, id);
     Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(t.eventGuide)), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 

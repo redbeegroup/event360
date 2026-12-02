@@ -10,6 +10,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app/format.dart';
+import '../app/places_providers.dart';
 import '../app/providers.dart';
 import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
@@ -34,6 +35,18 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
   void dispose() {
     if (!kIsWeb) ScreenBrightness.instance.resetApplicationScreenBrightness().catchError((_) {});
     super.dispose();
+  }
+
+  /// Tells the server the guest has seen a place a host sent: once per session, never blocking the QR, failures ignored (offline etc.;
+  /// a failed call is tried again the next time the ticket is opened).
+  Future<void> _opened(String id) async {
+    final done = ref.read(openedTicketsProvider);
+    if (!done.add(id)) return;
+    try {
+      await ref.read(apiProvider).ticketOpened(id);
+    } catch (_) {
+      done.remove(id);
+    }
   }
 
   Future<void> _transfer(MyTicket ticket) async {
@@ -102,6 +115,12 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
         : tickets.value?.where((x) => x.id == widget.ticketId).firstOrNull;
     // A ticket missing from the saved copy may be in the live list: wait for it.
     final waiting = tickets.isLoading || notifier.updating;
+    if (ticket != null && ticket.isHosted && ticket.status == 'VALID') {
+      final id = ticket.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _opened(id);
+      });
+    }
     const onNavy = Colors.white;
 
     // Outline pill for the navy page: white text and a 60% white border (the mockup's secondary buttons)
@@ -211,6 +230,14 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                           color: E360Colors.muted,
                         ),
                       ),
+                      if (x.isHosted) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          t.shFromHost(x.hostName!),
+                          key: const Key('ticketHost'),
+                          style: theme.textTheme.bodyMedium?.copyWith(color: E360Colors.ink, fontWeight: FontWeight.w700),
+                        ),
+                      ],
                       if (x.groups.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         GroupChips(key: const Key('ticketScreenGroups'), groups: x.groups, lang: lang, textColor: E360Colors.ink),
@@ -463,7 +490,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                 );
               },
             ),
-          if (x.canTransfer)
+          if (x.canTransfer && !x.isHosted)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: OutlinedButton.icon(
@@ -474,7 +501,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                 label: Text(t.transferTicket),
               ),
             ),
-          if (x.canCancel)
+          if (x.canCancel && !x.isHosted)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: TextButton.icon(

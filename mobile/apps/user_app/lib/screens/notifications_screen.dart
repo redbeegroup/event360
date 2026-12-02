@@ -8,7 +8,8 @@ import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 
-IconData _icon(String kind) => switch (kind) {
+/// The icon of an inbox item by its kind.
+IconData notificationIcon(String kind) => switch (kind) {
       'ticket_confirmed' => Icons.confirmation_number_outlined,
       'event_reminder' => Icons.alarm,
       'event_changed' => Icons.edit_calendar_outlined,
@@ -17,6 +18,8 @@ IconData _icon(String kind) => switch (kind) {
       'order_refunded' => Icons.currency_exchange,
       'announcement' => Icons.campaign_outlined,
       'ticket_received' => Icons.redeem,
+      'place_received' => Icons.event_seat_outlined,
+      'place_taken_back' => Icons.undo,
       _ => Icons.notifications_none,
     };
 
@@ -84,7 +87,7 @@ class NotificationsScreen extends ConsumerWidget {
                     return ListTile(
                       key: Key('notif-${n.id}'),
                       tileColor: n.unread ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5) : null,
-                      leading: CircleAvatar(backgroundColor: theme.colorScheme.primaryContainer, foregroundColor: theme.colorScheme.onPrimaryContainer, child: Icon(_icon(n.kind))),
+                      leading: CircleAvatar(backgroundColor: theme.colorScheme.primaryContainer, foregroundColor: theme.colorScheme.onPrimaryContainer, child: Icon(notificationIcon(n.kind))),
                       title: Text(pickLang(lang, n.title, n.titleMy), style: theme.textTheme.titleSmall?.copyWith(fontWeight: n.unread ? FontWeight.w700 : FontWeight.w500)),
                       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(pickLang(lang, n.body, n.bodyMy)),

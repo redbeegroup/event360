@@ -197,13 +197,16 @@ bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.st
 /// is still being reloaded for a new session) is never trusted. A refresh for the same user, and the offline copy of their list, are.
 /// [ticketsEarly] ([MyTicketsNotifier.updating]) marks the saved copy shown before the live answer: its owner was proven without the
 /// network (the stored token), so it opens the guide even while the session check is still pending. It never sends anyone away: a
-/// ticket missing from it may be in the live list, so that waits for the answer.
+/// ticket missing from it may be in the live list, so that waits for the answer. [places] (the host's own list, [PlacesEvent]) lets a
+/// host with every place sent in without a ticket; [placesPending] says that list is still on its way.
 ({GuideAccess access, List<MyTicket> tickets}) guideAccessOf({
   required AsyncValue<Me?> session,
   required AsyncValue<List<MyTicket>> tickets,
   required String idOrSlug,
   required String? ticketsOwner,
   bool ticketsEarly = false,
+  List<PlacesEvent> places = const [],
+  bool placesPending = false,
 }) {
   const loading = (access: GuideAccess.loading, tickets: <MyTicket>[]);
   final early = ticketsEarly && ticketsOwner != null && ticketsOwner.isNotEmpty && tickets.hasValue && !tickets.isLoading && !tickets.hasError;
@@ -218,7 +221,12 @@ bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.st
     if (ticketsOwner == null || ticketsOwner != session.value?.id) return loading;
   }
   final usable = tickets.value!.where((t) => isUsableTicket(t, idOrSlug)).toList();
-  if (usable.isEmpty) return ticketsEarly ? loading : (access: GuideAccess.noTicket, tickets: const []);
+  if (usable.isEmpty) {
+    // A host who sent every place has no ticket of their own for the event, and keeps the guide ([places] is the host's own list).
+    if (places.any((p) => p.places > 0 && (p.eventId == idOrSlug || p.slug == idOrSlug))) return (access: GuideAccess.allowed, tickets: const []);
+    if (placesPending) return loading;
+    return ticketsEarly ? loading : (access: GuideAccess.noTicket, tickets: const []);
+  }
   return (access: GuideAccess.allowed, tickets: usable);
 }
 
