@@ -1,8 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { maskPhone } from '../../common/util';
 import { linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { PrismaService } from '../prisma/prisma.service';
 import { placeTotals } from '../seating/place-totals';
+import { LIVE_SQL } from '../tickets/hosting';
 import { FcmClient } from './fcm';
 import { PushSettingsService } from './settings.service';
 import { SmsService } from './sms.service';
@@ -102,22 +104,43 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return tracked;
   }
 
-  /** Users holding a ticket that still counts for this event. */
+  /**
+   * The ticket holders of an event: everyone holding or hosting (a place they sent) a ticket that still counts
+   * (VALID or CHECKED_IN), each once.
+   */
   async holders(eventId: string): Promise<string[]> {
-    const rows = await this.prisma.ticket.findMany({
-      where: { ticketType: { eventId }, status: { in: ['VALID', 'CHECKED_IN'] } },
-      select: { holderUserId: true },
-      distinct: ['holderUserId'],
-    });
-    return rows.map((r) => r.holderUserId);
+    return (await this.holderAudience(eventId)).ids;
+  }
+
+  /**
+   * `holders`, and which of them may get an event text (decision 13): not someone whose every live ticket of the
+   * event is held from a host and who never signed in (no refresh token: an account that exists only because a host
+   * typed the number). Holders outright (also after an ordinary transfer) and hosts are texted as before.
+   */
+  async holderAudience(eventId: string): Promise<{ ids: string[]; textIds: string[] }> {
+    const rows = await this.prisma.$queryRaw<{ id: string; text: boolean }[]>`
+      SELECT p.id::text AS id, (bool_or(p.own) OR EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = p.id)) AS text
+      FROM (
+        SELECT t.holder_user_id AS id, t.host_user_id IS NULL AS own
+          FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
+          WHERE tt.event_id = ${eventId}::uuid AND ${LIVE_SQL(Prisma.raw('t'))}
+        UNION ALL
+        SELECT t.host_user_id, true
+          FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
+          WHERE tt.event_id = ${eventId}::uuid AND ${LIVE_SQL(Prisma.raw('t'))} AND t.host_user_id IS NOT NULL
+      ) p
+      GROUP BY p.id
+      ORDER BY p.id`;
+    return { ids: rows.map((r) => r.id), textIds: rows.filter((r) => r.text).map((r) => r.id) };
   }
 
   toUsers(userIds: string[], n: NoticeText) {
     return this.background(this.deliver([...new Set(userIds)], n));
   }
 
+  /** Every holder and host once; a notice with a text goes by SMS only to `holderAudience`'s `textIds`. */
   toEventHolders(eventId: string, n: NoticeText) {
-    return this.background(this.holders(eventId).then((ids) => this.deliver(ids, n)));
+    return this.background(this.holderAudience(eventId).then((a) => this.deliver(a.ids, n, { smsUserIds: a.textIds })));
   }
 
   /** The inbox row for one user; also used by callers that store the notice inside their own transaction. */
@@ -135,20 +158,26 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Returns how many users got the notice. */
-  async deliver(userIds: string[], n: NoticeText): Promise<number> {
+  /**
+   * Returns how many users got the notice. `smsUserIds`: when the notice has a text, only these of `userIds` get
+   * it (default: all of them).
+   */
+  async deliver(userIds: string[], n: NoticeText, opts?: { smsUserIds?: string[] }): Promise<number> {
     if (!userIds.length) return 0;
     for (let i = 0; i < userIds.length; i += 1000) {
       await this.prisma.notification.createMany({ data: userIds.slice(i, i + 1000).map((userId) => this.inboxRow(userId, n)) });
     }
-    await this.pushAndSms(userIds, n);
+    await this.pushAndSms(userIds, n, opts?.smsUserIds);
     return userIds.length;
   }
 
   /** Push (and SMS, when the notice has a text) without an inbox row: for notices whose row is already stored. Never throws. */
-  async pushAndSms(userIds: string[], n: NoticeText) {
+  async pushAndSms(userIds: string[], n: NoticeText, smsUserIds?: string[]) {
     await this.pushTo(userIds, n).catch((e) => this.logger.warn(`push: ${(e as Error).message}`));
-    if (n.sms) await this.smsTo(userIds, n.sms).catch((e) => this.logger.warn(`sms: ${(e as Error).message}`));
+    if (!n.sms) return;
+    const allowed = smsUserIds ? new Set(smsUserIds) : null;
+    const to = allowed ? userIds.filter((id) => allowed.has(id)) : userIds;
+    if (to.length) await this.smsTo(to, n.sms).catch((e) => this.logger.warn(`sms: ${(e as Error).message}`));
   }
 
   private async pushTo(userIds: string[], n: NoticeText) {
@@ -330,6 +359,52 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       link: '/tickets',
       eventId: o.event.id,
     });
+  }
+
+  /**
+   * Places that stopped working (a refunded order, a removed guest ticket): every holder and host of them except
+   * `exceptUserIds` (a refund's buyer, who gets `order_refunded`), once per person and event. Inbox and push only,
+   * never SMS. Read after the commit: a REFUNDED or VOID ticket never changes hands again.
+   */
+  placesStopped(ticketIds: string[], exceptUserIds: string[], cause: 'refund' | 'removed') {
+    if (!ticketIds.length) return;
+    void this.background(this.buildPlacesStopped(ticketIds, exceptUserIds, cause));
+  }
+
+  private async buildPlacesStopped(ticketIds: string[], exceptUserIds: string[], cause: 'refund' | 'removed') {
+    const tickets = await this.prisma.ticket.findMany({
+      where: { id: { in: ticketIds } },
+      select: { holderUserId: true, hostUserId: true, ticketType: { select: { event: { select: { id: true, title: true, titleMy: true, organization: { select: { name: true } } } } } } },
+    });
+    const skip = new Set(exceptUserIds);
+    const byEvent = new Map<string, { e: (typeof tickets)[number]['ticketType']['event']; people: Set<string> }>();
+    for (const t of tickets) {
+      const e = t.ticketType.event;
+      const g = byEvent.get(e.id) ?? { e, people: new Set<string>() };
+      byEvent.set(e.id, g);
+      for (const id of [t.holderUserId, t.hostUserId]) if (id && !skip.has(id)) g.people.add(id);
+    }
+    for (const { e, people } of byEvent.values()) {
+      if (!people.size) continue;
+      const title = e.title;
+      const titleMy = e.titleMy || e.title;
+      const org = e.organization.name;
+      await this.deliver([...people], {
+        kind: 'ticket_cancelled',
+        title: 'Ticket cancelled',
+        titleMy: 'လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ',
+        body:
+          cause === 'refund'
+            ? `A place at ${title} was cancelled: its order was refunded. It no longer works; contact the organizer with any questions.`
+            : `${org} cancelled a guest ticket at ${title}. It no longer works; contact the organizer with any questions.`,
+        bodyMy:
+          cause === 'refund'
+            ? `${titleMy} ရှိ နေရာတစ်ခု၏ အော်ဒါကို ငွေပြန်အမ်းလိုက်သဖြင့် ၎င်းကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။`
+            : `${org} က ${titleMy} ရှိ ဧည့်သည်လက်မှတ်တစ်စောင်ကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။`,
+        link: '/tickets',
+        eventId: e.id,
+      });
+    }
   }
 
   orderRefunded(orderId: string) {

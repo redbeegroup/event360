@@ -5,6 +5,7 @@ import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
 import { toInfoCardDto } from '../events/conference-groups';
 import { PrismaService } from '../prisma/prisma.service';
+import { heldOrHosted } from '../tickets/hosting';
 import { NotifyService } from './notify.service';
 import { PushSettingsService } from './settings.service';
 
@@ -52,13 +53,13 @@ export const ANNOUNCEMENTS_PER_DAY = 3;
 export class InboxController {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Announcements for one event, for a user who holds a VALID or CHECKED_IN ticket for it. */
+  /** Announcements for one event, for a user who holds or hosts (sent) a VALID or CHECKED_IN ticket for it. */
   @Get('events/:eventId/announcements')
   async eventAnnouncements(@CurrentUser() u: AuthUser, @Param('eventId', ParseUUIDPipe) eventId: string) {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
     if (!event) throw new NotFoundException('Event not found');
     const held = await this.prisma.ticket.findFirst({
-      where: { holderUserId: u.sub, ticketType: { eventId }, status: { in: ['VALID', 'CHECKED_IN'] } },
+      where: { ...heldOrHosted(u.sub), ticketType: { eventId } },
       select: { id: true },
     });
     if (!held) throw new ForbiddenException('You do not hold a ticket for this event');
@@ -77,7 +78,7 @@ export class InboxController {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, conferenceGuide: true } });
     if (!event) throw new NotFoundException('Event not found');
     const held = await this.prisma.ticket.findFirst({
-      where: { holderUserId: u.sub, ticketType: { eventId }, status: { in: ['VALID', 'CHECKED_IN'] } },
+      where: { ...heldOrHosted(u.sub), ticketType: { eventId } },
       select: { id: true },
     });
     if (!held) throw new ForbiddenException('You do not hold a ticket for this event');

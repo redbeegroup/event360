@@ -22,6 +22,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LiveChannel, VodAsset } from '@prisma/client';
+import { heldOrHosted } from '../tickets/hosting';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { Readable } from 'stream';
 import type { AuthUser } from '../../common/auth';
@@ -489,12 +490,12 @@ export class StreamingService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Ticket holders (VALID or CHECKED_IN), organizer staff and platform admins may watch. */
+  /** Ticket holders and hosts (VALID or CHECKED_IN), organizer staff and platform admins may watch. */
   private async assertEntitled(u: AuthUser, eventId: string, organizationId: string) {
     if (u.typ === 'crew') throw new ForbiddenException();
     if (u.roles?.includes('PLATFORM_ADMIN')) return;
     const [ticket, member] = await Promise.all([
-      this.prisma.ticket.findFirst({ where: { holderUserId: u.sub, status: { in: ['VALID', 'CHECKED_IN'] }, ticketType: { eventId } } }),
+      this.prisma.ticket.findFirst({ where: { ...heldOrHosted(u.sub), ticketType: { eventId } }, select: { id: true } }),
       this.prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId, userId: u.sub } } }),
     ]);
     if (!ticket && !member) throw new ForbiddenException('You need a ticket for this event to watch');

@@ -12,6 +12,7 @@ import { tableKeyOf, tableKeyOfSeatKey, TableInfo } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { listByDefaultIfDue } from '../community/listing';
 import { TicketTokenService } from './ticket-token.service';
+import { countedFor } from './hosting';
 import { reserveFreed } from '../waitlist/waitlist-stock';
 import { effectiveGroups } from '../events/conference-groups';
 
@@ -49,7 +50,8 @@ export class TicketsService {
       // Seated event: share-lock the event row so seat assignments can't change during this registration
       if (e.seatMapVersionId) await shareLockEvent(tx, eventId);
       // Guest tickets and direct sales do not count toward the per-person limit (decision 11)
-      const already = await tx.ticket.count({ where: { holderUserId: userId, ticketTypeId, isComplimentary: false, status: { in: ['VALID', 'CHECKED_IN'] }, order: { channel: { not: 'DIRECT' } } } });
+      // A place sent to a guest still counts for its host, never for the guest (counted owner)
+      const already = await tx.ticket.count({ where: { ...countedFor(userId), ticketTypeId, isComplimentary: false, order: { channel: { not: 'DIRECT' } } } });
       if (already + quantity > tt.maxPerOrder) {
         throw new ConflictException(`You already hold ${already} ticket(s); the limit is ${tt.maxPerOrder} per person`);
       }

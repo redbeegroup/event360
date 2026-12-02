@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { countedFor } from '../tickets/hosting';
 import { NotifyService, when } from '../notifications/notify.service';
 import { SmsService } from '../notifications/sms.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -151,7 +152,7 @@ export class WaitlistService {
         : c.quota - c.sold - c.held - c.offered;
       if (open > 0) throw new ConflictException({ message: 'These tickets are not sold out: you can buy them now', reasonCode: 'NOT_SOLD_OUT' });
       // The per-person limit, as at checkout: what the buyer holds or is paying for, plus what they wait for
-      const held = await tx.ticket.count({ where: { holderUserId: userId, ticketTypeId, isComplimentary: false, status: { in: ['VALID', 'CHECKED_IN'] }, order: { channel: { not: 'DIRECT' } } } });
+      const held = await tx.ticket.count({ where: { ...countedFor(userId), ticketTypeId, isComplimentary: false, order: { channel: { not: 'DIRECT' } } } });
       const pending = await tx.orderItem.aggregate({
         _sum: { quantity: true },
         where: { ticketTypeId, order: { userId, status: 'PENDING_PAYMENT', holdExpiresAt: { gt: now } } },

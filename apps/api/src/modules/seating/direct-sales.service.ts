@@ -257,12 +257,13 @@ export class DirectSalesService {
       if (o.tickets.some((t) => t.status === 'CHECKED_IN')) throw checkedIn();
       const keys = o.items.flatMap((i) => i.seatKeys);
       await assertWholeTables(tx, eventId, keys); // a whole table goes back (or stays held) as one
-      // The holders are the ones this statement voids: a transfer that committed before it is seen here (its new
-      // holder is told); one that comes after waits for this row lock and then finds the ticket VOID
-      const voided = await tx.$queryRaw<{ holder: string }[]>`
+      // The holders (and hosts of places sent to guests) are the ones this statement voids: a transfer or send that
+      // committed before it is seen here (its new holder is told); one that comes after waits for this row lock and
+      // then finds the ticket VOID
+      const voided = await tx.$queryRaw<{ holder: string; host: string | null }[]>`
         UPDATE tickets SET status = 'VOID', qr_version = qr_version + 1
         WHERE order_id = ${orderId}::uuid AND status = 'VALID'
-        RETURNING holder_user_id::text AS holder`;
+        RETURNING holder_user_id::text AS holder, host_user_id::text AS host`;
       // A gate check-in that committed meanwhile must win (and undoes the whole cancel)
       if (await tx.ticket.count({ where: { orderId, status: { not: 'VOID' } } })) throw checkedIn();
       let typeIds: string[];
@@ -295,9 +296,9 @@ export class DirectSalesService {
       await tx.auditLog.create({
         data: { actorId, action: 'direct_sale.cancel', entityType: 'order', entityId: orderId, data: { organizationId: orgId, eventId, outcome, feeMmk: mmk(ds.feeMmk), places: keys.length, ...(asAdmin ? { byPlatformAdmin: true } : {}) } },
       });
-      return [...new Set(voided.map((t) => t.holder))];
+      return [...new Set(voided.flatMap((t) => (t.host ? [t.holder, t.host] : [t.holder])))];
     }, SEATED_TX);
-    // Everyone holding one of its tickets now (after transfers too) is told
+    // Everyone holding or hosting one of its tickets now (after transfers and sends too) is told, once
     void this.notify.directSaleCancelled(orderId, holders);
     void this.notify.checkSales(eventId, false);
     return this.view(orderId);

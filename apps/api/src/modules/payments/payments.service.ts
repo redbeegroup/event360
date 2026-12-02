@@ -11,7 +11,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { OrderStatus, PaymentProviderCode, Prisma } from '@prisma/client';
+import { Prisma, type OrderStatus, type PaymentProviderCode } from '@prisma/client';
+import { COUNTED_FOR_SQL } from '../tickets/hosting';
 import { createHmac, randomUUID } from 'crypto';
 import { maskPhone, mmk } from '../../common/util';
 import { normalizeMyanmarPhone } from '../auth/phone';
@@ -54,7 +55,8 @@ type IssueItem = { ticketTypeId: string; quantity: number; seatKeys?: string[] }
 const byTypeId = <T>(rows: T[], id: (r: T) => string): T[] => [...rows].sort((a, b) => (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
 
 /**
- * What one person already has of a type: their live tickets (not guest tickets, not from a direct sale: decision 11)
+ * What one person already has of a type: the live tickets counted for them (held outright, or sent to a guest and
+ * hosted; not guest tickets, not from a direct sale: decision 11)
  * plus their unexpired pending checkouts.
  * One statement, so one snapshot: an earlier order settling meanwhile (its hold turning into tickets) is counted
  * exactly once, never zero times as two separate counts could.
@@ -63,8 +65,8 @@ async function ownedOrPending(tx: Prisma.TransactionClient, userId: string, tick
   const [r] = await tx.$queryRaw<{ n: number }[]>`
     SELECT (
       (SELECT count(*) FROM tickets t JOIN orders d ON d.id = t.order_id
-         WHERE t.holder_user_id = ${userId}::uuid AND t.ticket_type_id = ${ticketTypeId}::uuid
-           AND NOT t.is_complimentary AND t.status IN ('VALID', 'CHECKED_IN') AND d.channel <> 'DIRECT')
+         WHERE ${COUNTED_FOR_SQL(Prisma.raw('t'), userId)} AND t.ticket_type_id = ${ticketTypeId}::uuid
+           AND NOT t.is_complimentary AND d.channel <> 'DIRECT')
       + COALESCE((SELECT sum(i.quantity) FROM order_items i JOIN orders o ON o.id = i.order_id
          WHERE i.ticket_type_id = ${ticketTypeId}::uuid AND o.user_id = ${userId}::uuid AND o.status = 'PENDING_PAYMENT'
            AND o.hold_expires_at > ${now}), 0)
@@ -1021,7 +1023,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   /** Whole-order refund: tickets stop working now; the money goes back via the provider, or by hand. */
   async refundOrder(orderId: string, reason: string, actorId: string) {
-    const refundIds = await this.prisma.$transaction(async (tx) => {
+    const { refundIds, stopped, buyerId } = await this.prisma.$transaction(async (tx) => {
       const seatedIn = await this.seatedEvent(tx, orderId);
       if (seatedIn) await shareLockEvent(tx, seatedIn.eventId);
       const n = await tx.order.updateMany({ where: { id: orderId, status: 'PAID' }, data: { status: 'REFUNDED', needsReview: false } });
@@ -1060,10 +1062,12 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         ids.push(r.id);
       }
       await tx.auditLog.create({ data: { actorId, action: 'order.refund', entityType: 'order', entityId: orderId, data: { reason, tickets: live.length } } });
-      return ids;
+      return { refundIds: ids, stopped: live.map((t) => t.id), buyerId: order.userId };
     }, await this.seatedTx(orderId));
     for (const id of refundIds) await this.sendRefund(id);
     void this.notify.orderRefunded(orderId);
+    // Everyone else holding or hosting one of its places (a guest, a transfer's receiver) is told the place stopped
+    this.notify.placesStopped(stopped, [buyerId], 'refund');
     return this.adminOrder(orderId);
   }
 

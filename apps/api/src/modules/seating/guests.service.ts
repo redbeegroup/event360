@@ -192,7 +192,7 @@ export class GuestsService {
    * checked in stops it).
    */
   async revoke(orgId: string, eventId: string, ticketId: string, wholeTable = false) {
-    await this.prisma.$transaction(async (tx) => {
+    const revoked = await this.prisma.$transaction(async (tx) => {
       await this.lockedEvent(tx, orgId, eventId);
       const t = await tx.ticket.findFirst({ where: { id: ticketId, isComplimentary: true, ticketType: { eventId } } });
       if (!t) throw new NotFoundException({ message: 'Guest ticket not found', reasonCode: 'GUEST_TICKET_NOT_FOUND' });
@@ -240,7 +240,10 @@ export class GuestsService {
       if (!live) await tx.order.update({ where: { id: t.orderId }, data: { status: 'CANCELLED' } });
       const types = new Set([...group.map((g) => g.ticketTypeId), ...back.flatMap((r) => [r.old_type, r.new_type])].filter((x): x is string => !!x));
       await this.seats.recountTicketTypes(tx, eventId, [...types]);
+      return group.map((g) => g.id);
     });
+    // Its holder and, for a place its guest sent on, the host: inbox and push, never SMS
+    this.notify.placesStopped(revoked, [], 'removed');
     return { ok: true };
   }
 

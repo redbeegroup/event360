@@ -22,7 +22,8 @@ import {
 import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import { ProfileService } from './profile.service';
 import type { ContactDto } from './profile.dto';
-import { communityWindow, hasRealName, READABLE_AFTER_END_MS, SURE_NAME_SQL, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
+import { communityWindow, hasRealName, READABLE_AFTER_END_MS, SURE_NAME_SQL, visiblePeopleWhere } from './visibility';
+import { heldOrHosted } from '../tickets/hosting';
 
 type Ev = { id: string; status: string; endsAt: Date; community: boolean; needsLeads: boolean; companiesPublic: boolean; attendeeListMode: 'OPT_IN' | 'DEFAULT_LISTED' };
 type Access = Ev & { readable: boolean; postingOpen: boolean };
@@ -116,7 +117,7 @@ export class CommunityService {
     });
     if (!e) throw new NotFoundException('Event not found');
     const held = await this.prisma.ticket.findFirst({
-      where: { holderUserId: userId, ticketType: { eventId }, status: { in: [...USABLE_TICKET_STATUSES] } },
+      where: { ...heldOrHosted(userId), ticketType: { eventId } },
       select: { id: true },
     });
     if (!held) throw new ForbiddenException('You do not hold a ticket for this event');
@@ -224,7 +225,7 @@ export class CommunityService {
 
   /**
    * "Where I am listed": the caller's own listing state at each event where the community is open to them (the
-   * holder rule of `access`: a VALID or CHECKED_IN ticket, community on, the window readable). Only the caller's own
+   * holder rule of `access`: a VALID or CHECKED_IN ticket held or hosted, community on, the window readable). Only the caller's own
    * row is read; nothing about anyone else. Not ended first (soonest start), then ended (latest end first).
    */
   async myListings(userId: string): Promise<{ items: MyListingDto[] }> {
@@ -234,7 +235,7 @@ export class CommunityService {
         community: true,
         status: { not: 'CANCELLED' },
         endsAt: { gt: new Date(now.getTime() - READABLE_AFTER_END_MS) },
-        ticketTypes: { some: { tickets: { some: { holderUserId: userId, status: { in: [...USABLE_TICKET_STATUSES] } } } } },
+        ticketTypes: { some: { tickets: { some: heldOrHosted(userId) } } },
       },
       select: { id: true, title: true, titleMy: true, startsAt: true, endsAt: true, status: true },
     });

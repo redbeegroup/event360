@@ -1213,3 +1213,6 @@
 "placeTakenBackBody","{host} took back the place they sent you at {event}.","{host} က {event} တွင် သင့်ထံ ပေးပို့ထားသော နေရာကို ပြန်ယူလိုက်ပါသည်။","api_inbox"
 "placeReleasedTitle","The place is now yours","ဤနေရာသည် ယခု သင့်ပိုင် ဖြစ်ပါပြီ","api_inbox"
 "placeReleasedBody","The place {host} sent you at {event} is now yours.","{host} ပေးပို့ထားသော {event} ရှိ နေရာသည် ယခု သင့်ပိုင် ဖြစ်ပါပြီ။","api_inbox"
+"placesStoppedTitle","Ticket cancelled","လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ","api_inbox"
+"placesStoppedRefundBody","A place at {event} was cancelled: its order was refunded. It no longer works; contact the organizer with any questions.","{event} ရှိ နေရာတစ်ခု၏ အော်ဒါကို ငွေပြန်အမ်းလိုက်သဖြင့် ၎င်းကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
+"placesStoppedRemovedBody","{org} cancelled a guest ticket at {event}. It no longer works; contact the organizer with any questions.","{org} က {event} ရှိ ဧည့်သည်လက်မှတ်တစ်စောင်ကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
