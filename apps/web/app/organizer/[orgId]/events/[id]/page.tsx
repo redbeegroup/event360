@@ -86,7 +86,7 @@ interface Attendee {
   shareName?: string | null;
   guestOf?: string;
   ticketType: { name: string };
-  holder: { displayName: string | null; phone: string | null };
+  holder: { displayName: string | null; phone: string | null; maskedPhone?: string | null };
   /** Conference guide only (switch on) */
   groups?: { id: string; name: string; nameMy: string | null; color: string | null }[];
   groupsOverridden?: boolean;
@@ -965,7 +965,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                     {a.holder.displayName || a.shareName || a.guestName || '—'}
                     {a.guestOf && <div className="muted small">{tr.shGuestOf.replace('{name}', a.guestOf)}</div>}
                   </td>
-                  <td>{a.holder.phone ?? '—'}</td>
+                  <td>{a.holder.phone ?? a.holder.maskedPhone ?? '—'}</td>
                   <td>
                     {a.ticketType.name}
                     {a.isComplimentary && <> <span className="badge">{tr.compTag}</span></>}
