@@ -166,6 +166,7 @@ export class OrgToolsService {
       include: {
         ticketType: { select: { name: true, unit: true } },
         holder: { select: { displayName: true, phone: true } },
+        host: { select: { displayName: true, phone: true } },
         order: { select: { id: true, status: true, channel: true, createdAt: true, discountMmk: true, groupDiscountBp: true, promoCode: { select: { code: true } }, items: { select: { ticketTypeId: true, unitPriceMmk: true } } } },
         checkins: { where: { undoneAt: null, isDuplicate: false }, orderBy: { scannedAt: 'asc' }, take: 1 },
       },
@@ -177,12 +178,16 @@ export class OrgToolsService {
     };
     const fmt = (d?: Date | null) => (d ? new Date(d.getTime() + TZ_OFFSET_MS).toISOString().slice(0, 16).replace('T', ' ') : '');
     const guide = e.conferenceGuide;
-    const header = ['ticket', 'holder', 'phone', 'ticket_type', 'price_mmk', 'status', 'order', 'order_status', 'promo_code', 'discount', 'purchased_at_mmt', 'checked_in_at_mmt', 'gate', 'transfers', 'complimentary', 'seat', ...(guide ? ['groups'] : [])];
+    // Places a host sent: a trailing guest_of column (the host), only when the event has one; otherwise today's file
+    const hosting = tickets.some((t) => t.hostUserId);
+    const header = ['ticket', 'holder', 'phone', 'ticket_type', 'price_mmk', 'status', 'order', 'order_status', 'promo_code', 'discount', 'purchased_at_mmt', 'checked_in_at_mmt', 'gate', 'transfers', 'complimentary', 'seat', ...(guide ? ['groups'] : []), ...(hosting ? ['guest_of'] : [])];
+    const guestOf = (t: (typeof tickets)[number]) => (t.hostUserId && t.host ? t.host.displayName || (t.isComplimentary && t.guestName) || maskPhone(t.host.phone) || '' : '');
     const groups = guide ? await effectiveGroups(this.prisma, tickets) : null;
     const lines = tickets.map((t) =>
       [
         t.id.slice(0, 8).toUpperCase(),
-        t.holder.displayName ?? '',
+        // A sent place: the guest's profile name, else the name the host typed (the phone is masked for every row)
+        (t.hostUserId ? t.holder.displayName || t.shareName : t.holder.displayName) ?? '',
         maskPhone(t.holder.phone) ?? '',
         t.ticketType.name,
         // The price charged, frozen on the order; empty for a place at a whole table (its price is the table's, not the
@@ -204,6 +209,7 @@ export class OrgToolsService {
         t.isComplimentary ? 'yes' : '',
         t.seatLabel ?? '',
         ...(groups ? [(groups.get(t.id) ?? []).map((g) => g.name).join('; ')] : []),
+        ...(hosting ? [guestOf(t)] : []),
       ]
         .map(esc)
         .join(','),

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import type { Event, EventStatus, Prisma } from '@prisma/client';
-import { makeSlug, mmk } from '../../common/util';
+import { makeSlug, maskPhone, mmk } from '../../common/util';
 import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { MicroCache, publicCacheMs } from '../../common/micro-cache';
@@ -626,7 +626,7 @@ export class EventsService implements OnModuleDestroy {
       if (!(await this.prisma.eventGroup.count({ where: { id: group, eventId } }))) throw new BadRequestException('Unknown group');
     }
     const guide = !!ev?.conferenceGuide;
-    const rows = await this.prisma.ticket.findMany({
+    const all = await this.prisma.ticket.findMany({
       where: { ticketType: { event: { id: eventId, organizationId } } },
       orderBy: { createdAt: 'asc' },
       select: {
@@ -640,10 +640,25 @@ export class EventsService implements OnModuleDestroy {
         ticketType: { select: { id: true, name: true } },
         holder: { select: { id: true, displayName: true, phone: true } },
         ...(guide ? { ticketTypeId: true, groupsOverridden: true } : {}),
+        hostUserId: true,
+        shareName: true,
+        host: { select: { displayName: true, phone: true } },
       },
     });
+    // A place a host sent: the name the host typed, who sent it, and the guest's number masked (the host typed it; the
+    // organizer never had it). Every other row exactly as before.
+    const rows = all.map(({ hostUserId, shareName, host, ...r }) =>
+      hostUserId && host
+        ? {
+            ...r,
+            holder: { ...r.holder, phone: maskPhone(r.holder.phone) },
+            shareName,
+            guestOf: host.displayName || (r.isComplimentary && r.guestName) || maskPhone(host.phone) || '',
+          }
+        : r,
+    );
     if (!guide) return rows;
-    const groups = await effectiveGroups(this.prisma, rows as { id: string; ticketTypeId: string; groupsOverridden: boolean }[]);
+    const groups = await effectiveGroups(this.prisma, rows as unknown as { id: string; ticketTypeId: string; groupsOverridden: boolean }[]);
     const out = rows.map(({ ticketTypeId: _t, groupsOverridden, ...r }: any) => ({ ...r, groups: groups.get(r.id) ?? [], groupsOverridden }));
     return group === undefined ? out : out.filter((r) => r.groups.some((g: { id: string }) => g.id === group));
   }

@@ -1,11 +1,13 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { CheckinMethod, Event, OrgRole, Prisma, TicketStatus } from '@prisma/client';
+import { Prisma, type CheckinMethod, type Event, type OrgRole, type TicketStatus } from '@prisma/client';
 import { createHash, randomInt } from 'crypto';
 import type { AuthUser } from '../../common/auth';
 import { MediaService } from '../media/media.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveGroups, toGroupDto, type GroupDto } from '../events/conference-groups';
+import { EventSeatsService } from '../seating/event-seats.service';
+import { tableKeyOf } from '../seating/tables';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 
 /** Roles that may scan tickets for their organization's events. */
@@ -34,6 +36,9 @@ export const normalizeCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g
 
 const ticketInclude = {
   holder: { select: { displayName: true, phone: true } },
+  // A sent place: who sent it (the door shows them) and the seat row it sits on (its table)
+  host: { select: { displayName: true, phone: true } },
+  eventSeat: { select: { sectionKey: true, rowLabel: true } },
   ticketType: { select: { id: true, name: true, nameMy: true, eventId: true } },
   checkins: {
     where: { isDuplicate: false, undoneAt: null },
@@ -44,6 +49,9 @@ const ticketInclude = {
 } satisfies Prisma.TicketInclude;
 type TicketRow = Prisma.TicketGetPayload<{ include: typeof ticketInclude }>;
 
+/** The table of a place at a table, as the door sees it: its live places (VALID or CHECKED_IN) and how many arrived. */
+export type DoorTable = { key: string; label: string; labelMy: string; arrived: number; places: number };
+
 @Injectable()
 export class CheckinService {
   constructor(
@@ -51,6 +59,7 @@ export class CheckinService {
     private readonly tokens: TicketTokenService,
     private readonly jwt: JwtService,
     private readonly media: MediaService,
+    private readonly seating: EventSeatsService,
   ) {}
 
   // ───────────── access ─────────────
@@ -170,10 +179,72 @@ export class CheckinService {
     return 'Guest';
   }
 
+  private static masked(phone: string | null) {
+    return phone ? `•••• ${phone.slice(-4)}` : 'Guest';
+  }
+
+  /**
+   * The name of a sent place's guest: their profile name, else the name the host typed, else the masked number (for a
+   * guest ticket sent on, never the organizer's original guest name).
+   */
+  private hostedName(t: { shareName: string | null; holder: { displayName: string | null; phone: string | null } }) {
+    return t.holder.displayName || t.shareName || CheckinService.masked(t.holder.phone);
+  }
+
+  /** Who sent a place: their profile name, else (a guest ticket sent on) the guest the organizer named, else masked. */
+  private hostName(t: TicketRow) {
+    const h = t.host!;
+    return h.displayName || (t.isComplimentary && t.guestName) || CheckinService.masked(h.phone);
+  }
+
   /** Holder line shown to door staff; guest tickets read "<guest> · Complimentary · <label>". */
   private holderLine(t: TicketRow) {
-    const name = t.isComplimentary && t.guestName ? t.guestName : this.holderName(t.holder);
+    const name = t.hostUserId ? this.hostedName(t) : t.isComplimentary && t.guestName ? t.guestName : this.holderName(t.holder);
     return t.isComplimentary ? [name, 'Complimentary', t.compLabel].filter(Boolean).join(' · ') : name;
+  }
+
+  /**
+   * The tables of `tickets` that sit at a table of the event's map (whole or by the seat), by key, with their counts.
+   * No query when none is seated; otherwise the event's map (cached) and one grouped count over the tables' seat rows
+   * (event_seats (event_id, section_key, row_label) index), however many tickets.
+   */
+  private async tablesOf(eventId: string, tickets: TicketRow[]): Promise<{ byTicket: Map<string, string>; tables: Map<string, DoorTable> }> {
+    const byTicket = new Map<string, string>();
+    const tables = new Map<string, DoorTable>();
+    const seated = tickets.filter((t) => t.eventSeat);
+    if (!seated.length) return { byTicket, tables };
+    const outlines = await this.seating.tableOutlinesOfEvent(eventId);
+    if (!outlines.length) return { byTicket, tables };
+    const outlineOf = new Map(outlines.map((o) => [o.key, o]));
+    const wanted = new Map<string, { sectionKey: string; rowLabel: string }>();
+    for (const t of seated) {
+      const key = tableKeyOf(t.eventSeat!);
+      if (!outlineOf.has(key)) continue;
+      byTicket.set(t.id, key);
+      wanted.set(key, t.eventSeat!);
+    }
+    if (!wanted.size) return { byTicket, tables };
+    const rows = await this.prisma.$queryRaw<{ section_key: string; row_label: string; places: number; arrived: number }[]>`
+      SELECT s.section_key, s.row_label,
+        COUNT(*) FILTER (WHERE t.status IN ('VALID', 'CHECKED_IN'))::int AS places,
+        COUNT(*) FILTER (WHERE t.status = 'CHECKED_IN')::int AS arrived
+      FROM event_seats s JOIN tickets t ON t.id = s.ticket_id
+      WHERE s.event_id = ${eventId}::uuid AND (s.section_key, s.row_label) IN (${Prisma.join([...wanted.values()].map((w) => Prisma.sql`(${w.sectionKey}, ${w.rowLabel})`))})
+      GROUP BY s.section_key, s.row_label`;
+    const counts = new Map(rows.map((r) => [tableKeyOf({ sectionKey: r.section_key, rowLabel: r.row_label }), r]));
+    for (const key of wanted.keys()) {
+      const o = outlineOf.get(key)!;
+      const c = counts.get(key);
+      // The map has no Myanmar name for a table: its label (a number or letter) in both languages
+      tables.set(key, { key, label: o.label, labelMy: o.label, arrived: c?.arrived ?? 0, places: c?.places ?? 0 });
+    }
+    return { byTicket, tables };
+  }
+
+  /** The door table of each ticket at a table (by ticket id). */
+  private async doorTables(eventId: string, tickets: TicketRow[]): Promise<Map<string, DoorTable>> {
+    const { byTicket, tables } = await this.tablesOf(eventId, tickets);
+    return new Map([...byTicket].map(([id, key]) => [id, tables.get(key)!]));
   }
 
   /**
@@ -186,10 +257,12 @@ export class CheckinService {
 
   /** `known`: groups already computed for a batch (sync), so a view costs no query. */
   private async viewOf(t: TicketRow, guide: boolean, known?: Map<string, GroupDto[]>) {
-    return this.ticketView(t, (known ?? (await this.groupsFor(guide, [t]))).get(t.id) ?? []);
+    const [groups, tables] = await Promise.all([known ?? this.groupsFor(guide, [t]), this.doorTables(t.ticketType.eventId, [t])]);
+    return this.ticketView(t, groups.get(t.id) ?? [], tables.get(t.id));
   }
 
-  private ticketView(t: TicketRow, groups: GroupDto[]) {
+  /** `table` only for a place at a table, `hostName` only for a sent place: other tickets read exactly as before. */
+  private ticketView(t: TicketRow, groups: GroupDto[], table?: DoorTable) {
     const last = t.checkins[0];
     return {
       id: t.id,
@@ -206,6 +279,8 @@ export class CheckinService {
           ? { at: last.scannedAt, gate: last.gate, by: last.crewUser?.displayName ?? last.crewUser?.email ?? last.crewSession?.deviceName ?? null }
           : null,
       groups,
+      ...(table ? { table } : {}),
+      ...(t.hostUserId && t.host ? { hostName: this.hostName(t) } : {}),
     };
   }
 
@@ -340,13 +415,14 @@ export class CheckinService {
       WHERE tt.event_id = ${eventId}::uuid AND (
         u.display_name ILIKE ${'%' + term + '%'}
         OR t.guest_name ILIKE ${'%' + term + '%'}
+        OR t.share_name ILIKE ${'%' + term + '%'}
         OR (${digits.length >= 3} AND u.phone LIKE ${'%' + digits + '%'})
         OR (${code !== null} AND t.id::text LIKE ${(code ?? '') + '%'})
       )
       ORDER BY t.created_at LIMIT 20`;
     const tickets = await this.prisma.ticket.findMany({ where: { id: { in: rows.map((r) => r.id) } }, include: ticketInclude });
-    const groups = await this.groupsFor(guide, tickets, eventId);
-    return tickets.map((t) => this.ticketView(t, groups.get(t.id) ?? []));
+    const [groups, tables] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.doorTables(eventId, tickets)]);
+    return tickets.map((t) => this.ticketView(t, groups.get(t.id) ?? [], tables.get(t.id)));
   }
 
   /** Everything a device needs to check tickets without the network. */
@@ -356,7 +432,9 @@ export class CheckinService {
       this.prisma.ticket.findMany({ where: { ticketType: { eventId } }, include: ticketInclude }),
       guide ? this.prisma.eventGroup.findMany({ where: { eventId } }) : [],
     ]);
-    const groups = await this.groupsFor(guide, tickets, eventId);
+    const [groups, { byTicket, tables }] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.tablesOf(eventId, tickets)]);
+    // Tables only for an event whose tickets sit at tables; an offline device counts arrivals from the tickets
+    const tableList = [...tables.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })).map(({ key, label, labelMy, places }) => ({ key, label, labelMy, places }));
     return {
       eventId,
       generatedAt: new Date(),
@@ -365,8 +443,10 @@ export class CheckinService {
       groups: [...eventGroups].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)).map(toGroupDto),
       tickets: tickets.map((t) => {
         const v = this.ticketView(t, []);
-        return { id: t.id, code: v.code, tt: t.ticketTypeId, v: t.qrVersion, status: t.status, holderName: v.holderName, phoneLast4: v.phoneLast4, seat: v.seat, seatMy: v.seatMy, checkedInAt: v.checkedIn?.at ?? null, groupIds: (groups.get(t.id) ?? []).map((x) => x.id) };
+        const tableKey = byTicket.get(t.id);
+        return { id: t.id, code: v.code, tt: t.ticketTypeId, v: t.qrVersion, status: t.status, holderName: v.holderName, phoneLast4: v.phoneLast4, seat: v.seat, seatMy: v.seatMy, checkedInAt: v.checkedIn?.at ?? null, groupIds: (groups.get(t.id) ?? []).map((x) => x.id), ...(tableKey ? { tableKey } : {}) };
       }),
+      ...(tableList.length ? { tables: tableList } : {}),
     };
   }
 
@@ -406,7 +486,7 @@ export class CheckinService {
           id: c.ticketId,
           code: c.ticketId.slice(0, 8).toUpperCase(),
           status: c.ticket.status,
-          holderName: this.holderName(c.ticket.holder),
+          holderName: c.ticket.hostUserId ? this.hostedName(c.ticket) : this.holderName(c.ticket.holder),
           ticketType: c.ticket.ticketType,
         },
       })),

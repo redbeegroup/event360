@@ -5,6 +5,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsISO8601, IsOptional, IsString, IsUUID, Length, MaxLength, ValidateNested } from 'class-validator';
 import { Auth, AuthUser, CrewAuth, CurrentUser } from '../../common/auth';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
+import { SeatingModule } from '../seating/seating.module';
 import { TicketsModule } from '../tickets/tickets.module';
 import { CheckinService } from './checkin.service';
 
@@ -163,7 +164,7 @@ export class OrgCheckinController {
 }
 
 @Module({
-  imports: [TicketsModule],
+  imports: [TicketsModule, SeatingModule],
   controllers: [CrewController, OrgCheckinController],
   providers: [CheckinService],
 })

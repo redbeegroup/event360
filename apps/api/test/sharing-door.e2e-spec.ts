@@ -1,0 +1,240 @@
+/**
+ * Table ticket sharing, read side: what door staff are shown (the table count, the name line of a sent place, its
+ * host, search by the typed name, table keys in the offline list) and what organizers see (the typed name, "guest
+ * of", a masked number for a hosted guest). Real PostgreSQL; assertions only on this suite's own rows. Skipped when
+ * DATABASE_URL is not set.
+ */
+import { maskPhone } from '../src/common/util';
+import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
+import { SmsService } from '../src/modules/notifications/sms.service';
+import { TicketTokenService } from '../src/modules/tickets/ticket-token.service';
+import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
+import { uniquePhone } from './unique-phone';
+
+const run = process.env.DATABASE_URL ? describe : describe.skip;
+jest.setTimeout(180_000);
+
+/** The keys of a door ticket view and of a manifest ticket as they were before sharing. */
+const VIEW_KEYS = ['id', 'code', 'status', 'holderName', 'phoneLast4', 'seat', 'seatMy', 'isComplimentary', 'ticketType', 'checkedIn', 'groups'];
+const MANIFEST_KEYS = ['eventId', 'generatedAt', 'publicKey', 'ticketTypes', 'groups', 'tickets'];
+const MANIFEST_TICKET_KEYS = ['id', 'code', 'tt', 'v', 'status', 'holderName', 'phoneLast4', 'seat', 'seatMy', 'checkedInAt', 'groupIds'];
+const CSV_HEADER = 'ticket,holder,phone,ticket_type,price_mmk,status,order,order_status,promo_code,discount,purchased_at_mmt,checked_in_at_mmt,gate,transfers,complimentary,seat';
+
+run('Sharing: door and organizer views', () => {
+  let ctx: SharingCtx;
+  beforeAll(async () => {
+    ctx = await bootSharing();
+    // SMS off for these sends (no text is asked); never a real send
+    const sms = ctx.app.get(SmsService);
+    jest.spyOn(sms, 'send').mockImplementation(async () => ({ messageId: 'm', status: 'Accepted', network: 'MPT' }));
+  });
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await ctx?.close();
+  });
+
+  const crew = (eventId: string) => `/v1/crew/events/${eventId}`;
+  const org = (eventId: string) => `/v1/organizations/${ctx.orgId}/events/${eventId}`;
+  const places = (eventId: string) => `/v1/me/events/${eventId}/places`;
+  const send = (h: H, eventId: string, list: { ticketId: string; phone: string; name?: string }[]) =>
+    ctx.http.post(`${places(eventId)}/send`).set(h.h).send({ places: list }).expect(200);
+  const named = (h: H, name: string) => ctx.prisma.user.update({ where: { id: h.user.id }, data: { displayName: name } });
+  const qrOf = async (ticketId: string) => {
+    const t = await ctx.prisma.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: { ticketType: { select: { eventId: true } } } });
+    return ctx.app.get(TicketTokenService).sign({ tid: t.id, eid: t.ticketType.eventId, tt: t.ticketTypeId, v: t.qrVersion });
+  };
+  const scan = async (eventId: string, ticketId: string) => (await ctx.http.post(`${crew(eventId)}/scan`).set(ctx.C).send({ qr: await qrOf(ticketId) }).expect(200)).body;
+  const search = async (eventId: string, q: string, h: Record<string, string> = ctx.C) => (await ctx.http.get(`${crew(eventId)}/search`).query({ q }).set(h).expect(200)).body as any[];
+  const code = (id: string) => id.slice(0, 8);
+  /** A direct sale of `seats` to a new buyer; its ticket ids. */
+  const directSale = async (eventId: string, seats: string[]) => {
+    const r = await ctx.http.post(`${org(eventId)}/seating/direct-sales`).set(ctx.O).send({ seats, phone: uniquePhone(), buyerName: 'Walk In', amountMmk: 10_000, method: 'CASH' }).expect(201);
+    return (await ctx.prisma.ticket.findMany({ where: { orderId: r.body.orderId as string } })).map((t) => t.id);
+  };
+  const last4 = (phone: string) => normalizeMyanmarPhone(phone)!.slice(-4);
+
+  it('scan shows the table count', async () => {
+    const T = await ctx.tableEvent();
+    for (const id of T.places.slice(0, 4)) expect((await scan(T.eventId, id)).result).toBe('ACCEPTED');
+    const fifth = await scan(T.eventId, T.places[4]);
+    expect(fifth.result).toBe('ACCEPTED');
+    expect(fifth.ticket.table).toEqual({ key: 'T:12', label: '12', labelMy: '12', arrived: 5, places: 10 });
+
+    // Lookup and undo agree
+    const [found] = await search(T.eventId, code(T.places[4]));
+    expect(found.table).toEqual(fifth.ticket.table);
+    const undo = (await ctx.http.post(`${crew(T.eventId)}/tickets/${T.places[4]}/undo`).set(ctx.C).expect(200)).body;
+    expect(undo.ticket.table).toEqual({ key: 'T:12', label: '12', labelMy: '12', arrived: 4, places: 10 });
+    // A repeat scan answers the same count
+    const again = await scan(T.eventId, T.places[0]);
+    expect(again.result).toBe('ALREADY_CHECKED_IN');
+    expect(again.ticket.table.arrived).toBe(4);
+
+    // A table sold by the seat counts its live places; a row seat has no table
+    const [vip] = await directSale(T.eventId, ['V:A:1']);
+    const v = await scan(T.eventId, vip);
+    expect(v.ticket.table).toEqual({ key: 'V:A', label: 'A', labelMy: 'A', arrived: 1, places: 1 });
+    const [row] = await directSale(T.eventId, ['S:1:1']);
+    const r = await scan(T.eventId, row);
+    expect(r.result).toBe('ACCEPTED');
+    expect('table' in r.ticket).toBe(false);
+    expect(Object.keys(r.ticket)).toEqual(VIEW_KEYS);
+  });
+
+  it("the door's name line for a sent place", async () => {
+    const T = await ctx.tableEvent();
+    await named(T.host, `Host ${ctx.tag}`);
+    const [G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login()];
+    await named(G2, `Profile ${ctx.tag}`);
+    await send(T.host, T.eventId, [
+      { ticketId: T.places[0], phone: G1.phone, name: `Typed ${ctx.tag}` },
+      { ticketId: T.places[1], phone: G2.phone, name: 'Not shown' },
+      { ticketId: T.places[2], phone: G3.phone },
+    ]);
+    const a = await scan(T.eventId, T.places[0]);
+    expect(a.result).toBe('ACCEPTED');
+    expect(a.ticket.holderName).toBe(`Typed ${ctx.tag}`);
+    expect(a.ticket.hostName).toBe(`Host ${ctx.tag}`);
+    expect(a.ticket.phoneLast4).toBe(last4(G1.phone)); // the door keeps today's data
+    expect(Object.keys(a.ticket)).toEqual([...VIEW_KEYS, 'table', 'hostName']);
+    const b = await scan(T.eventId, T.places[1]);
+    expect(b.ticket.holderName).toBe(`Profile ${ctx.tag}`);
+    expect(b.ticket.hostName).toBe(`Host ${ctx.tag}`);
+    const c = await scan(T.eventId, T.places[2]);
+    expect(c.ticket.holderName).toBe(`•••• ${last4(G3.phone)}`);
+
+    // An unsent place: today's keys plus its table only; an event without tables: today's keys exactly
+    const own = await scan(T.eventId, T.places[3]);
+    expect(own.ticket.holderName).toBe(`Host ${ctx.tag}`);
+    expect(Object.keys(own.ticket)).toEqual([...VIEW_KEYS, 'table']);
+    const free = await ctx.freeEvent(4);
+    const B = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 1 }).expect(201);
+    const [bt] = await ctx.prisma.ticket.findMany({ where: { holderUserId: B.user.id, ticketType: { eventId: free.eventId } } });
+    expect(Object.keys((await scan(free.eventId, bt.id)).ticket)).toEqual(VIEW_KEYS);
+
+    // A host with no profile name: masked
+    const T2 = await ctx.tableEvent();
+    const G4 = await ctx.login();
+    await send(T2.host, T2.eventId, [{ ticketId: T2.places[0], phone: G4.phone, name: 'Ko Ko' }]);
+    expect((await scan(T2.eventId, T2.places[0])).ticket.hostName).toBe(`•••• ${last4(T2.host.phone)}`);
+
+    // A guest ticket sent on: the typed name, " · Complimentary · <label>"; host = the guest the organizer named
+    const CG = await ctx.login();
+    const comp = await ctx.compTable(CG.phone);
+    const G5 = await ctx.login();
+    await send(CG, comp.eventId, [{ ticketId: comp.places[0], phone: G5.phone, name: `Comp typed ${ctx.tag}` }]);
+    const d = await scan(comp.eventId, comp.places[0]);
+    expect(d.ticket.holderName).toBe(`Comp typed ${ctx.tag} · Complimentary · VIP`);
+    expect(d.ticket.hostName).toBe('Daw Mya');
+    const plain = await scan(comp.eventId, comp.places[1]);
+    expect(plain.ticket.holderName).toBe('Daw Mya · Complimentary · VIP');
+    expect('hostName' in plain.ticket).toBe(false);
+
+    // Recent check-ins use the same name for a sent place
+    const stats = (await ctx.http.get(`${crew(T.eventId)}/stats`).set(ctx.C).expect(200)).body;
+    const recent = (id: string) => stats.recent.find((x: any) => x.ticket.id === id).ticket.holderName;
+    expect(recent(T.places[0])).toBe(`Typed ${ctx.tag}`);
+    expect(recent(T.places[2])).toBe(`•••• ${last4(G3.phone)}`);
+
+    // Volunteer devices (event code) get exactly what invited crew get
+    const cc = await ctx.http.post(`${org(T.eventId)}/crew-codes`).set(ctx.O).send({ label: 'Volunteers' }).expect(201);
+    const red = await ctx.http.post('/v1/crew/redeem').send({ code: cc.body.code, deviceName: 'Phone' }).expect(200);
+    const V = { Authorization: `Bearer ${red.body.accessToken}` };
+    expect(await search(T.eventId, code(T.places[0]), V)).toEqual(await search(T.eventId, code(T.places[0])));
+  });
+
+  it('door search finds the typed name', async () => {
+    const T = await ctx.tableEvent();
+    const G = await ctx.login();
+    await send(T.host, T.eventId, [{ ticketId: T.places[5], phone: G.phone, name: `Mg Searchable ${ctx.tag}` }]);
+    const found = await search(T.eventId, `searchable ${ctx.tag}`);
+    expect(found.map((x) => x.id)).toEqual([T.places[5]]);
+    expect(found[0].holderName).toBe(`Mg Searchable ${ctx.tag}`);
+    // Never a full number
+    expect(JSON.stringify(found)).not.toContain(normalizeMyanmarPhone(G.phone)!.slice(3));
+    expect(JSON.stringify(found)).not.toContain(normalizeMyanmarPhone(T.host.phone)!.slice(3));
+    // Today's limits
+    expect(await search(T.eventId, 'S')).toEqual([]);
+  });
+
+  it('manifest carries table keys', async () => {
+    const T = await ctx.tableEvent();
+    const [row] = await directSale(T.eventId, ['S:1:2']);
+    await scan(T.eventId, T.places[0]);
+    const m = (await ctx.http.get(`${crew(T.eventId)}/manifest`).set(ctx.C).expect(200)).body;
+    expect(Object.keys(m)).toEqual([...MANIFEST_KEYS, 'tables']);
+    expect(m.tables).toEqual([{ key: 'T:12', label: '12', labelMy: '12', places: 10 }]);
+    for (const id of T.places) {
+      const t = m.tickets.find((x: any) => x.id === id);
+      expect(Object.keys(t)).toEqual([...MANIFEST_TICKET_KEYS, 'tableKey']);
+      expect(t.tableKey).toBe('T:12');
+    }
+    expect(Object.keys(m.tickets.find((x: any) => x.id === row))).toEqual(MANIFEST_TICKET_KEYS);
+
+    // An event without tables: the manifest as before
+    const free = await ctx.freeEvent(4);
+    const B = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 2 }).expect(201);
+    const f = (await ctx.http.get(`${crew(free.eventId)}/manifest`).set(ctx.C).expect(200)).body;
+    expect(Object.keys(f)).toEqual(MANIFEST_KEYS);
+    expect(f.tickets).toHaveLength(2);
+    for (const t of f.tickets) expect(Object.keys(t)).toEqual(MANIFEST_TICKET_KEYS);
+  });
+
+  it("organizers see a hosted guest's number masked", async () => {
+    const T = await ctx.tableEvent();
+    await named(T.host, `Host Org ${ctx.tag}`);
+    const G = await ctx.login();
+    await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G.phone, name: `Ma Typed ${ctx.tag}` }]);
+    const gPhone = normalizeMyanmarPhone(G.phone)!;
+    const hPhone = normalizeMyanmarPhone(T.host.phone)!;
+
+    // Attendees: the hosted row masked with the typed name and its host; the host's own rows as today
+    const att = (await ctx.http.get(`${org(T.eventId)}/attendees`).set(ctx.O).expect(200)).body as any[];
+    const hosted = att.find((r) => r.id === T.places[0]);
+    expect(hosted.holder.phone).toBe(maskPhone(gPhone));
+    expect(hosted.shareName).toBe(`Ma Typed ${ctx.tag}`);
+    expect(hosted.guestOf).toBe(`Host Org ${ctx.tag}`);
+    const own = att.find((r) => r.id === T.places[1]);
+    expect(own.holder.phone).toBe(hPhone);
+    expect('shareName' in own || 'guestOf' in own).toBe(false);
+    expect(JSON.stringify(att)).not.toContain(gPhone);
+
+    // CSV: holder = the typed name, a trailing guest_of column
+    const csv = (await ctx.http.get(`${org(T.eventId)}/attendees.csv`).set(ctx.O).expect(200)).text as string;
+    const lines = csv.replace(/^﻿/, '').split('\r\n');
+    expect(lines[0]).toBe(`${CSV_HEADER},guest_of`);
+    const line = lines.find((l) => l.startsWith(`"${code(T.places[0]).toUpperCase()}"`))!;
+    expect(line.startsWith(`"${code(T.places[0]).toUpperCase()}","Ma Typed ${ctx.tag}","${maskPhone(gPhone)}"`)).toBe(true);
+    expect(line.endsWith(`,"Host Org ${ctx.tag}"`)).toBe(true);
+    expect(lines.find((l) => l.startsWith(`"${code(T.places[1]).toUpperCase()}"`))!.endsWith(',""')).toBe(true);
+    expect(csv).not.toContain(gPhone);
+
+    // An event without sharing: today's header
+    const free = await ctx.freeEvent(4);
+    const B = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 1 }).expect(201);
+    const plain = (await ctx.http.get(`${org(free.eventId)}/attendees.csv`).set(ctx.O).expect(200)).text as string;
+    expect(plain.replace(/^﻿/, '').split('\r\n')[0]).toBe(CSV_HEADER);
+    const plainAtt = (await ctx.http.get(`${org(free.eventId)}/attendees`).set(ctx.O).expect(200)).body as any[];
+    expect(Object.keys(plainAtt[0])).toEqual(['id', 'status', 'createdAt', 'seatLabel', 'seatLabelMy', 'isComplimentary', 'guestName', 'ticketType', 'holder']);
+
+    // Guest tickets: a sent comp shows the typed name, its host, a masked number; print data the typed name
+    const CG = await ctx.login();
+    const comp = await ctx.compTable(CG.phone);
+    const G2 = await ctx.login();
+    await send(CG, comp.eventId, [{ ticketId: comp.places[0], phone: G2.phone, name: `Comp Typed ${ctx.tag}` }]);
+    const guests = (await ctx.http.get(`${org(comp.eventId)}/seating/guests`).set(ctx.O).expect(200)).body as any[];
+    const sent = guests.find((g) => g.id === comp.places[0]);
+    expect(sent.guestName).toBe(`Comp Typed ${ctx.tag}`);
+    expect(sent.hostName).toBe('Daw Mya');
+    expect(sent.phone).toBe(maskPhone(normalizeMyanmarPhone(G2.phone)));
+    const kept = guests.find((g) => g.id === comp.places[1]);
+    expect(kept.guestName).toBe('Daw Mya');
+    expect('hostName' in kept).toBe(false);
+    const print = (await ctx.http.get(`${org(comp.eventId)}/seating/comps/print`).query({ ids: comp.places.slice(0, 2).join(',') }).set(ctx.O).expect(200)).body;
+    expect(print.tickets.find((t: any) => t.id === comp.places[0]).guestName).toBe(`Comp Typed ${ctx.tag}`);
+    expect(print.tickets.find((t: any) => t.id === comp.places[1]).guestName).toBe('Daw Mya');
+  });
+});

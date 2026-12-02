@@ -156,7 +156,7 @@ export class GuestsService {
     const rows = await this.prisma.ticket.findMany({
       where: { isComplimentary: true, ticketType: { eventId } },
       orderBy: [{ createdAt: 'asc' }, { seatKey: 'asc' }],
-      include: { holder: { select: { phone: true } } },
+      include: { holder: { select: { phone: true } }, host: { select: { displayName: true, phone: true } } },
     });
     const places = await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: rows.flatMap((t) => (t.seatKey ? [t.seatKey] : [])) } }, select: { seatKey: true, sectionKey: true, rowLabel: true } });
     const placeOf = new Map(places.map((p) => [p.seatKey, p]));
@@ -164,10 +164,13 @@ export class GuestsService {
       const p = seatKey ? placeOf.get(seatKey) : undefined;
       return p && tables.has(tableKeyOf(p)) ? { tableKey: tableKeyOf(p) } : {};
     };
+    // A guest ticket its guest sent on: the name they typed and who sent it (the guest the organizer named); the
+    // holder's number is masked for every row
     return rows.map((t) => ({
       id: t.id,
       ...tableOf(t.seatKey),
-      guestName: t.guestName,
+      guestName: t.hostUserId ? t.shareName : t.guestName,
+      ...(t.hostUserId && t.host ? { hostName: t.guestName || t.host.displayName || maskPhone(t.host.phone) || '' } : {}),
       phone: maskPhone(t.holder.phone),
       seatKey: t.seatKey,
       seatLabel: t.seatLabel,
@@ -267,7 +270,7 @@ export class GuestsService {
     const venueMy = e.venue ? [e.venue.nameMy || e.venue.name, e.venue.city].filter(Boolean).join(', ') : '';
     const tickets = rows.map((t) => ({
       id: t.id,
-      guestName: t.guestName ?? '',
+      guestName: (t.hostUserId ? t.shareName : t.guestName) ?? '', // a sent place: the name its host typed
       phoneHint: maskPhone(t.holder.phone) ?? '',
       seatLabel: t.seatLabel ?? '',
       seatLabelMy: t.seatLabelMy,
