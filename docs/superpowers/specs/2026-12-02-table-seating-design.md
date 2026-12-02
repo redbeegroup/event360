@@ -23,7 +23,7 @@ Two follow-up projects build on it and are **not** in this design:
 
 - Anything from projects 2 and 3.
 - Organizers drawing their own maps (maps stay drawn by the platform admin, as today).
-- Commission, invoicing or limits on direct sales (decided: no charge, record only).
+- Invoicing organizers, reminders about money owed, or limits on direct sales.
 - Waiting lists for whole tables; merging or splitting tables; moving a buyer to another table.
 - Minimum-spend or deposit tables.
 
@@ -32,7 +32,11 @@ Two follow-up projects build on it and are **not** in this design:
 - Part of a whole-only table sold, held, refunded or returned to sale on its own, by any route (app, direct sale,
   guest tickets, refund, cancel, waiting list, late payment).
 - Two buyers ending up with the same place, or a table sold online and directly at the same time.
-- A direct sale entering the money Event 360 owes the organizer, the commission, or online revenue figures.
+- The amount of a direct sale entering online revenue, or the money Event 360 owes the organizer. (Only its
+  fee, where the admin has set one, touches the organizer's balance and the commission, on its own line.)
+- A direct-sale fee that the organizer can lower by typing a smaller amount, a fee charged to an organizer the
+  admin has not switched on, or a fee the organizer did not see before saving.
+- A fee kept after its direct sale is cancelled, or charged twice.
 - A direct sale or its cancel done by anyone but an owner or manager, or left out of the audit log.
 - An installed older app crashing, drawing a wrong map, or selecting the wrong seat at an event with tables.
 - Existing maps, events and tickets (rows, standing) changing in any way.
@@ -42,7 +46,10 @@ Two follow-up projects build on it and are **not** in this design:
 
 - Each table is "whole table only" or "sold by the seat", chosen by the organizer per table.
 - Tables are sold both in the app and directly by the organizer.
-- Direct sales carry no charge; they are recorded and counted per organizer in the admin reports.
+- Direct sales are counted per organizer in the admin reports.
+- **The Event 360 admin decides per organizer whether direct sales are free or charged** (changed by the owner
+  after the first draft, which had them always free). A charged organizer pays a percentage, set per organizer
+  by the admin, **of the listed price** of the seats or table — not of the amount the organizer types.
 
 Calls made by the designer, for the owner to correct:
 - Maps with tables are drawn by the admin; the editor gets an "add tables" tool. Organizers don't draw.
@@ -137,8 +144,8 @@ Calls made by the designer, for the owner to correct:
   rule validation and the "sold without seats" guard learn the `TABLES` kind.
 - **Discounts.** Whole tables are left out of both the group-discount threshold and the amount the group
   discount is taken from. The promo preview groups table places exactly as checkout does.
-- **Direct sales.** Order status and channel are chosen so that every revenue, commission, payout, dashboard and
-  daily-notice query leaves them out (each such query is listed and tested); allowed on any event that is not
+- **Direct sales.** Order status and channel are chosen so that every revenue, payout, dashboard and
+  daily-notice query leaves their amounts out (the fee reaches balances only through its own ledger entry) (each such query is listed and tested); allowed on any event that is not
   cancelled or ended, inside or outside the sales window; order limits do not apply; 0 Ks is allowed; a cancel
   that keeps the seats on hold labels the hold "Direct sale cancelled"; everyone holding a ticket of a cancelled
   direct sale (after transfers too) is told by inbox and push; the admin refund does not apply to them (there is
@@ -159,6 +166,20 @@ Calls made by the designer, for the owner to correct:
 - Reports: organizer sales and dashboard show direct sales on their own line ("Paid outside Event 360": count,
   places, amount), never inside online revenue, commission or the amount owed. Admin finance shows, per
   organizer, the number and amount of direct sales next to online sales.
+- **Fee.** `Organization.directSaleFeeBp` (default 0 = free), set only by the platform admin on the organizer's
+  admin page, audited; a change applies to direct sales recorded afterwards. The fee is that rate applied to the
+  listed price: the current price of each seat's ticket type (for a `TABLE` type, the table price per table),
+  whatever amount is typed; a free ticket type gives no fee. The seats must have a ticket type. The form shows
+  the listed price, the rate and the fee before saving (a check-only request), and the saved sale freezes them
+  on the order. When the fee is above zero it is written to the ledger: taken from what Event 360 owes the
+  organizer and added to commission, marked as a direct-sale fee. Cancelling the sale writes the reverse entry.
+- **Balance below zero.** If the fees exceed what the organizer is owed, the balance is negative and shows as
+  "Owes Event 360" on the admin finance page and on the organizer's payout page; later online sales pay it down
+  automatically; no payout is offered while it is negative. The admin can record a payment received from the
+  organizer (amount, reference), which raises the balance, as payouts are recorded today. Recording direct sales
+  is not blocked while money is owed.
+- Admin finance shows per organizer: direct-sale count, typed amount, listed price and fees, so an organizer who
+  always types low is visible.
 - Tickets from a direct sale are normal tickets (transferable, checked in as usual), not complimentary.
 
 ### Portal (`apps/web`)
@@ -192,7 +213,11 @@ Calls made by the designer, for the owner to correct:
   late payment after expiry re-claims the whole table or goes to review; by-the-seat table bought by two buyers;
   mixed order (row seats + table); limits count tables; group discount ignores whole tables; cancel of one place
   refused; guest hold/issue/revoke on a whole table; type change refused while held or sold; direct sale record,
-  list, cancel (both outcomes), cancel refused after check-in, roles, audit rows, no ledger rows, report lines;
+  list, cancel (both outcomes), cancel refused after check-in, roles, audit rows, report lines; no ledger rows for a free organizer; for a
+  charged one the fee on listed price (typed amount ignored, table type, free type, price step in force), the
+  check-only preview, ledger entry and its reversal on cancel, balance going negative and recovering through an
+  online sale, no payout while negative, admin records a payment received, rate change not touching earlier
+  sales, only the admin can set the rate;
   older-client refusal; every existing seating test unchanged.
 - Portal: typecheck, build, browser walk of editor, assignment, direct sale.
 - Flutter: painter/hit-test unit tests, picker widget tests (whole table select/unselect, by-the-seat, summary),
