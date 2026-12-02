@@ -11,6 +11,7 @@ import 'streams.dart';
 import 'models.dart';
 import 'notifications.dart';
 import 'orders.dart';
+import 'places.dart';
 import 'org.dart';
 import 'tls_error.dart';
 import 'token_store.dart';
@@ -419,6 +420,52 @@ class Event360Api {
   /// Sends a ticket to another phone number; returns the masked number it went to.
   Future<String> transferTicket(String ticketId, String phone) =>
       _call(() => _dio.post('/me/tickets/$ticketId/transfer', data: {'phone': phone}), (d) => (d as Map<String, dynamic>)['to'] as String);
+
+  // ───── Sharing a table's tickets (the host sends places to guests by phone number) ─────
+
+  /// Events where the caller hosts places or holds several outright.
+  Future<List<PlacesEvent>> myPlaces() => _call(
+        () => _dio.get('/me/places'),
+        (d) => (d as List).map((x) => PlacesEvent.fromJson(x as Map<String, dynamic>)).toList(),
+      );
+
+  /// The host's view of one event: each place and its state, plus the outlines of the tables they are at.
+  Future<PlacesView> eventPlaces(String eventId) => _call(
+        () => _dio.get('/me/events/${Uri.encodeComponent(eventId)}/places'),
+        (d) => PlacesView.fromJson(d as Map<String, dynamic>),
+      );
+
+  /// Sends places to guests by phone number (up to 24 at once); returns how many went. [alsoText] asks Event 360 to text a guest who has no push.
+  Future<int> sendPlaces(String eventId, List<PlaceToSend> places, {bool alsoText = false}) => _call(
+        () => _dio.post('/me/events/${Uri.encodeComponent(eventId)}/places/send', data: {
+          'places': [
+            for (final p in places) {'ticketId': p.ticketId, 'phone': p.phone, if (p.name != null) 'name': p.name},
+          ],
+          if (alsoText) 'alsoText': true,
+        }),
+        (d) => d is Map && d['places'] is num ? (d['places'] as num).toInt() : places.length,
+      );
+
+  /// Takes a sent place back (until its guest is checked in).
+  Future<void> takeBackPlace(String eventId, String ticketId) =>
+      _call(() => _dio.post('/me/events/${Uri.encodeComponent(eventId)}/places/${Uri.encodeComponent(ticketId)}/take-back'), (_) {});
+
+  /// Takes a sent place back and sends it to someone else.
+  Future<void> sendPlaceTo(String eventId, String ticketId, String phone, {String? name, bool alsoText = false}) => _call(
+        () => _dio.post('/me/events/${Uri.encodeComponent(eventId)}/places/${Uri.encodeComponent(ticketId)}/send-to', data: {
+          'phone': phone,
+          if (name != null) 'name': name,
+          if (alsoText) 'alsoText': true,
+        }),
+        (_) {},
+      );
+
+  /// Gives a sent place away fully: the guest owns it from now on and the host cannot take it back.
+  Future<void> releasePlace(String eventId, String ticketId) =>
+      _call(() => _dio.post('/me/events/${Uri.encodeComponent(eventId)}/places/${Uri.encodeComponent(ticketId)}/release'), (_) {});
+
+  /// Tells the server the holder of a place sent by a host has seen it. Callers ignore its errors.
+  Future<void> ticketOpened(String ticketId) => _call(() => _dio.post('/me/tickets/${Uri.encodeComponent(ticketId)}/opened'), (_) {});
 
   Future<Order> order(String id) => _call(() => _dio.get('/orders/$id'), (d) => Order.fromJson(d as Map<String, dynamic>));
 

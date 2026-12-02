@@ -240,6 +240,8 @@ class Attendee {
     this.phone,
     this.groups = const [],
     this.groupsOverridden = false,
+    this.shareName,
+    this.guestOf,
   });
   final String id, status;
   final DateTime createdAt;
@@ -251,6 +253,12 @@ class Attendee {
   /// rather than the ticket type giving them.
   final List<EventGroup> groups;
   final bool groupsOverridden;
+
+  /// For a place a host sent: the name the host typed, and the host's name ("guest of …"). Null for every other ticket.
+  final String? shareName, guestOf;
+
+  /// The phone number is shown masked ("0912•••123"), as for a guest of a host.
+  bool get phoneMasked => phone != null && phone!.contains('•');
 
   /// The holder's name, else the guest's, else the phone number, else ''.
   String get displayName {
@@ -279,6 +287,8 @@ class Attendee {
       ticketTypeName: (j['ticketType'] as Map<String, dynamic>?)?['name'] as String? ?? '',
       groups: _groups(j['groups']),
       groupsOverridden: j['groupsOverridden'] == true,
+      shareName: j['shareName'] is String ? j['shareName'] as String : null,
+      guestOf: j['guestOf'] is String ? j['guestOf'] as String : null,
     );
   }
 }
@@ -364,12 +374,19 @@ class GuestTicket {
     this.seatLabelMy,
     this.label,
     this.tableKey,
+    this.hostName,
   });
   final String id, guestName, phone, seatKey, status;
   final String? seatLabel, seatLabelMy, label;
 
   /// `"<section>:<table>"` when the ticket is for a place at a table.
   final String? tableKey;
+
+  /// The host who sent this guest ticket on to someone (the typed name is [guestName] then); null otherwise.
+  final String? hostName;
+
+  /// The phone number is shown masked (a host typed it).
+  bool get phoneMasked => phone.contains('•');
   final bool checkedIn;
   bool get canRevoke => status == 'VALID' && !checkedIn;
 
@@ -384,6 +401,7 @@ class GuestTicket {
         seatLabelMy: j['seatLabelMy'] as String?,
         label: j['label'] as String?,
         tableKey: j['tableKey'] as String?,
+        hostName: j['hostName'] is String ? j['hostName'] as String : null,
       );
 }
 

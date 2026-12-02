@@ -24,6 +24,9 @@ WholeTable _wholeTableFromJson(Object? v) {
 Map<String, dynamic>? _wholeTableToJson(WholeTable? t) =>
     t == null ? null : {'key': t.key, 'label': t.label, 'labelMy': t.labelMy, 'places': t.places, 'priceMmk': t.priceMmk};
 
+/// `host: { name }` of a ticket a host sent; anything else (absent, null, mis-shaped) is no host.
+String? _hostName(Object? v) => v is Map && v['name'] is String ? v['name'] as String : null;
+
 /// Picks the Myanmar text when the UI is Myanmar and it exists, else English.
 String pickLang(String lang, String? en, String? my) =>
     (lang == 'my' && my != null && my.isNotEmpty) ? my : (en ?? my ?? '');
@@ -701,6 +704,7 @@ class MyTicket {
     this.groups = const [],
     this.wholeTable,
     this.directSale = false,
+    this.hostName,
   });
 
   final String id;
@@ -749,6 +753,10 @@ class MyTicket {
   /// Recorded by the organizer as a direct sale: no price is shown for it.
   final bool directSale;
 
+  /// Set when a host sent this place to the holder (the host's name, or their masked number): the holder cannot pass it on or give it back.
+  final String? hostName;
+  bool get isHosted => hostName != null;
+
   bool get isCheckedIn => status == 'CHECKED_IN';
 
   String? seatText(String lang) => pickLang(lang, seatLabel, seatLabelMy).isEmpty ? null : pickLang(lang, seatLabel, seatLabelMy);
@@ -787,6 +795,7 @@ class MyTicket {
       groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
       wholeTable: j['wholeTable'] == null ? null : _wholeTableFromJson(j['wholeTable']),
       directSale: j['directSale'] as bool? ?? false,
+      hostName: _hostName(j['host']),
     );
   }
 
@@ -818,6 +827,7 @@ class MyTicket {
         'groups': groups.map((g) => g.toJson()).toList(),
         'wholeTable': _wholeTableToJson(wholeTable),
         'directSale': directSale,
+        'host': hostName == null ? null : {'name': hostName},
       };
 
   factory MyTicket.fromJson(Map<String, dynamic> j) => MyTicket(
@@ -848,6 +858,7 @@ class MyTicket {
         groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
         wholeTable: j['wholeTable'] == null ? null : _wholeTableFromJson(j['wholeTable']),
         directSale: j['directSale'] as bool? ?? false,
+        hostName: _hostName(j['host']),
       );
 }
 

@@ -82,6 +82,8 @@ class CrewTicket {
     this.seat,
     this.seatMy,
     this.groups = const [],
+    this.table,
+    this.hostName,
   });
 
   final String id;
@@ -100,6 +102,12 @@ class CrewTicket {
   /// The holder's groups, as labels only (empty when the event's conference guide is off or the server predates groups).
   final List<EventGroup> groups;
 
+  /// Set for a place at a table: the table and how many of its places have arrived (absent from servers without table sharing).
+  final ({String key, String label, String? labelMy, int arrived, int places})? table;
+
+  /// The host who sent this place to its holder, when it was sent.
+  final String? hostName;
+
   bool get isCheckedIn => status == 'CHECKED_IN';
 
   factory CrewTicket.fromJson(Map<String, dynamic> j) {
@@ -116,8 +124,16 @@ class CrewTicket {
       seat: j['seat'] as String?,
       seatMy: j['seatMy'] as String?,
       groups: _groups(j['groups']),
+      table: _crewTable(j['table']),
+      hostName: j['hostName'] is String ? j['hostName'] as String : null,
     );
   }
+}
+
+/// The table of a ticket at a table; a missing or mis-shaped one is no table, never a failed scan.
+({String key, String label, String? labelMy, int arrived, int places})? _crewTable(Object? v) {
+  if (v is! Map || v['key'] is! String || v['label'] is! String) return null;
+  return (key: v['key'] as String, label: v['label'] as String, labelMy: v['labelMy'] is String ? v['labelMy'] as String : null, arrived: v['arrived'] is num ? (v['arrived'] as num).toInt() : 0, places: v['places'] is num ? (v['places'] as num).toInt() : 0);
 }
 
 /// Groups are labels only: a missing, mis-shaped or nameless entry is skipped, never allowed to fail a scan, a lookup or the saved-manifest load.
@@ -163,7 +179,7 @@ class ScanOutcome {
 }
 
 class ManifestTicket {
-  ManifestTicket({required this.id, required this.code, required this.ticketTypeId, required this.version, required this.status, required this.holderName, this.phoneLast4, this.checkedInAt, this.seat, this.seatMy, this.groupIds = const []});
+  ManifestTicket({required this.id, required this.code, required this.ticketTypeId, required this.version, required this.status, required this.holderName, this.phoneLast4, this.checkedInAt, this.seat, this.seatMy, this.groupIds = const [], this.tableKey});
 
   final String id;
   final String code;
@@ -179,6 +195,9 @@ class ManifestTicket {
   /// Ids into [CrewManifest.groups]; absent in manifests saved by older versions.
   final List<String> groupIds;
 
+  /// `"<section>:<table>"` for a place at a table (key into [CrewManifest.tables]); absent in manifests saved by older versions.
+  final String? tableKey;
+
   factory ManifestTicket.fromJson(Map<String, dynamic> j) => ManifestTicket(
         id: j['id'] as String,
         code: j['code'] as String,
@@ -191,6 +210,7 @@ class ManifestTicket {
         seat: j['seat'] as String?,
         seatMy: j['seatMy'] as String?,
         groupIds: _ids(j['groupIds']),
+        tableKey: j['tableKey'] is String ? j['tableKey'] as String : null,
       );
 
   Map<String, dynamic> toJson() => {
@@ -205,12 +225,13 @@ class ManifestTicket {
         'seat': seat,
         'seatMy': seatMy,
         'groupIds': groupIds,
+        if (tableKey != null) 'tableKey': tableKey,
       };
 }
 
 /// Offline copy of an event's tickets plus the QR public key.
 class CrewManifest {
-  CrewManifest({required this.eventId, required this.generatedAt, required this.publicKey, required this.ticketTypes, required this.tickets, this.groups = const []});
+  CrewManifest({required this.eventId, required this.generatedAt, required this.publicKey, required this.ticketTypes, required this.tickets, this.groups = const [], this.tables = const {}});
 
   final String eventId;
   final DateTime generatedAt;
@@ -220,6 +241,9 @@ class CrewManifest {
 
   /// The event's groups, once; tickets point at them by id.
   final List<EventGroup> groups;
+
+  /// The tables the tickets sit at, by key (empty without tables and in manifests saved by older versions).
+  final Map<String, ({String label, String? labelMy, int places})> tables;
 
   /// A ticket's groups in the manifest's order; ids the manifest does not list are skipped.
   List<EventGroup> groupsOf(ManifestTicket t) => groups.where((g) => t.groupIds.contains(g.id)).toList();
@@ -233,6 +257,7 @@ class CrewManifest {
         },
         tickets: (j['tickets'] as List).map((t) => ManifestTicket.fromJson(t as Map<String, dynamic>)).toList(),
         groups: _groups(j['groups']),
+        tables: _manifestTables(j['tables']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -243,8 +268,18 @@ class CrewManifest {
           for (final e in ticketTypes.entries) {'id': e.key, 'name': e.value.name, 'nameMy': e.value.nameMy},
         ],
         'groups': [for (final g in groups) g.toJson()],
+        if (tables.isNotEmpty) 'tables': [for (final e in tables.entries) {'key': e.key, 'label': e.value.label, 'labelMy': e.value.labelMy, 'places': e.value.places}],
         'tickets': tickets.map((t) => t.toJson()).toList(),
       };
+}
+
+Map<String, ({String label, String? labelMy, int places})> _manifestTables(Object? v) {
+  if (v is! List) return const {};
+  return {
+    for (final t in v)
+      if (t is Map && t['key'] is String && t['label'] is String)
+        t['key'] as String: (label: t['label'] as String, labelMy: t['labelMy'] is String ? t['labelMy'] as String : null, places: t['places'] is num ? (t['places'] as num).toInt() : 0),
+  };
 }
 
 class CrewRecentScan {

@@ -14,5 +14,6 @@ export 'src/notifications.dart';
 export 'src/org.dart';
 export 'src/org_community.dart';
 export 'src/orders.dart';
+export 'src/places.dart';
 export 'src/pricing.dart';
 export 'src/token_store.dart';
