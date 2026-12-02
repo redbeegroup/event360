@@ -74,10 +74,10 @@ class _OverviewState extends ConsumerState<OverviewTab> {
       data: (d) {
         final tot = d.totals;
         Widget tile(String label, String value, {String? key}) => StatTile(label: label, value: value, valueKey: key == null ? null : Key(key));
-        Widget bar(String name, int value, int of) => Padding(
+        Widget bar(String name, int value, int of, {bool tables = false}) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [Expanded(child: Text(name)), Text('${formatAmount(value, lang)} / ${formatAmount(of, lang)}', style: theme.textTheme.bodySmall)]),
+                Row(children: [Expanded(child: Text(name)), Text(tables ? t.tablesOf(formatAmount(value, lang), formatAmount(of, lang)) : '${formatAmount(value, lang)} / ${formatAmount(of, lang)}', style: theme.textTheme.bodySmall)]),
                 const SizedBox(height: 4),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -108,7 +108,8 @@ class _OverviewState extends ConsumerState<OverviewTab> {
             ),
             const SizedBox(height: 8),
             Text(t.byTicketType, style: theme.textTheme.titleMedium),
-            for (final tt in d.ticketTypes) bar(tt.name, tt.sold, tt.quota),
+            for (final tt in d.ticketTypes) bar(tt.name, tt.sold, tt.quota, tables: tt.isTable),
+            if (d.directSales case final ds?) ...[const SizedBox(height: 8), DirectSalesCard(line: ds, lang: lang)],
             if (d.seatTotals case final st?) ...[
               const SizedBox(height: 12),
               Text(t.seatsTitle, style: theme.textTheme.titleMedium),
@@ -166,6 +167,34 @@ class _OverviewState extends ConsumerState<OverviewTab> {
           ]),
         );
       },
+    );
+  }
+}
+
+/// "Paid outside Event 360": sales the organizer recorded themselves, on a line of their own. The amount is what they typed; the card
+/// says it is not part of sales, commission or what Event 360 owes.
+class DirectSalesCard extends StatelessWidget {
+  const DirectSalesCard({super.key, required this.line, required this.lang});
+  final DirectSalesLine line;
+  final String lang;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final theme = Theme.of(context);
+    return Container(
+      key: const Key('directSalesCard'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: theme.colorScheme.outlineVariant)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(t.paidOutside, key: const Key('paidOutsideTitle'), style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(t.paidOutsideLine(line.count, formatAmount(line.count, lang), line.places, formatAmount(line.places, lang)), key: const Key('paidOutsideLine'), style: theme.textTheme.bodyMedium),
+        Text(formatMmk(line.amountMmk, lang), key: const Key('paidOutsideAmount'), style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(t.paidOutsideCaption, style: theme.textTheme.bodySmall),
+      ]),
     );
   }
 }

@@ -1854,6 +1854,363 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Community isn\'t available for this event.'**
   String get communityUnavailable;
+
+  /// No description provided for @seatsViewDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct sales'**
+  String get seatsViewDirect;
+
+  /// No description provided for @directSaleRecord.
+  ///
+  /// In en, this message translates to:
+  /// **'Record a direct sale'**
+  String get directSaleRecord;
+
+  /// No description provided for @directSaleHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'For seats or tables you sold outside Event 360. The buyer finds the tickets in the Event 360 app after signing in with this number. No SMS is sent.'**
+  String get directSaleHelp;
+
+  /// No description provided for @buyerPhoneField.
+  ///
+  /// In en, this message translates to:
+  /// **'Buyer phone'**
+  String get buyerPhoneField;
+
+  /// No description provided for @buyerNameField.
+  ///
+  /// In en, this message translates to:
+  /// **'Buyer name or company'**
+  String get buyerNameField;
+
+  /// No description provided for @amountPaidField.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount paid (MMK)'**
+  String get amountPaidField;
+
+  /// No description provided for @amountInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the amount in whole kyats, 0 or more'**
+  String get amountInvalid;
+
+  /// No description provided for @methodField.
+  ///
+  /// In en, this message translates to:
+  /// **'How was it paid?'**
+  String get methodField;
+
+  /// No description provided for @dsMethodBANK_TRANSFER.
+  ///
+  /// In en, this message translates to:
+  /// **'Bank transfer'**
+  String get dsMethodBANK_TRANSFER;
+
+  /// No description provided for @dsMethodCASH.
+  ///
+  /// In en, this message translates to:
+  /// **'Cash'**
+  String get dsMethodCASH;
+
+  /// No description provided for @dsMethodOTHER.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get dsMethodOTHER;
+
+  /// No description provided for @saleNoteField.
+  ///
+  /// In en, this message translates to:
+  /// **'Note (optional, e.g. invoice number)'**
+  String get saleNoteField;
+
+  /// No description provided for @directCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the fee'**
+  String get directCheck;
+
+  /// No description provided for @directCheckTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check before saving'**
+  String get directCheckTitle;
+
+  /// No description provided for @directListed.
+  ///
+  /// In en, this message translates to:
+  /// **'Listed price'**
+  String get directListed;
+
+  /// No description provided for @directRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Fee rate'**
+  String get directRate;
+
+  /// No description provided for @directRateValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{rate}% of the listed price'**
+  String directRateValue(String rate);
+
+  /// No description provided for @directFee.
+  ///
+  /// In en, this message translates to:
+  /// **'Fee to Event 360'**
+  String get directFee;
+
+  /// No description provided for @directNoFee.
+  ///
+  /// In en, this message translates to:
+  /// **'No fee for this sale'**
+  String get directNoFee;
+
+  /// No description provided for @directAmountTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount you recorded'**
+  String get directAmountTyped;
+
+  /// No description provided for @directFeeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'The fee is worked out from the listed price, not from the amount you recorded. It is taken from what Event 360 owes you.'**
+  String get directFeeNote;
+
+  /// No description provided for @directSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save direct sale'**
+  String get directSave;
+
+  /// No description provided for @directBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get directBack;
+
+  /// No description provided for @directFeeChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The fee changed since you checked it. Nothing was saved. Check the new fee and save again.'**
+  String get directFeeChanged;
+
+  /// No description provided for @directRecorded.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct sale saved'**
+  String get directRecorded;
+
+  /// No description provided for @directEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No direct sales yet'**
+  String get directEmpty;
+
+  /// No description provided for @directCancelSale.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel sale'**
+  String get directCancelSale;
+
+  /// No description provided for @directKeepSale.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the sale'**
+  String get directKeepSale;
+
+  /// No description provided for @directCancelAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel this sale? Its tickets stop working. What happens to the seats?'**
+  String get directCancelAsk;
+
+  /// No description provided for @directBackOnSale.
+  ///
+  /// In en, this message translates to:
+  /// **'Put the seats back on sale'**
+  String get directBackOnSale;
+
+  /// No description provided for @directKeepHold.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the seats on hold for me'**
+  String get directKeepHold;
+
+  /// No description provided for @directCancelDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Sale cancelled'**
+  String get directCancelDone;
+
+  /// No description provided for @directOutcomeOnSale.
+  ///
+  /// In en, this message translates to:
+  /// **'Seats back on sale'**
+  String get directOutcomeOnSale;
+
+  /// No description provided for @directOutcomeOnHold.
+  ///
+  /// In en, this message translates to:
+  /// **'Seats on hold'**
+  String get directOutcomeOnHold;
+
+  /// No description provided for @directRecordedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded by {name}'**
+  String directRecordedBy(String name);
+
+  /// No description provided for @directAmountLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded amount {amount}'**
+  String directAmountLine(String amount);
+
+  /// No description provided for @directFeeLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Fee {fee} on a listed price of {listed}'**
+  String directFeeLine(String fee, String listed);
+
+  /// No description provided for @directStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'This event has started, so a sale can no longer be cancelled here.'**
+  String get directStarted;
+
+  /// No description provided for @tableName.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label}'**
+  String tableName(String label);
+
+  /// No description provided for @tablesAndPlacesSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'{tables, plural, =1{1 table} other{{tablesText} tables}} · {places, plural, =1{1 place} other{{placesText} places}} selected'**
+  String tablesAndPlacesSelected(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  );
+
+  /// No description provided for @tablesAndPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'{tables, plural, =1{1 table} other{{tablesText} tables}} · {places, plural, =1{1 place} other{{placesText} places}}'**
+  String tablesAndPlaces(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  );
+
+  /// No description provided for @revokeWholeTable.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke whole table'**
+  String get revokeWholeTable;
+
+  /// No description provided for @revokeWholeConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke all {count} guest tickets of {table}?'**
+  String revokeWholeConfirm(String count, String table);
+
+  /// No description provided for @paidOutside.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid outside Event 360'**
+  String get paidOutside;
+
+  /// No description provided for @paidOutsideLine.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 sale} other{{countText} sales}} · {places, plural, =1{1 place} other{{placesText} places}}'**
+  String paidOutsideLine(
+    int count,
+    String countText,
+    int places,
+    String placesText,
+  );
+
+  /// No description provided for @paidOutsideCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Amounts as you recorded them. Not part of sales, commission or what Event 360 owes you.'**
+  String get paidOutsideCaption;
+
+  /// No description provided for @tablesOf.
+  ///
+  /// In en, this message translates to:
+  /// **'{sold} of {total} tables'**
+  String tablesOf(String sold, String total);
+
+  /// No description provided for @directFeesLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct sale fees'**
+  String get directFeesLabel;
+
+  /// No description provided for @receivedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Payments received from you'**
+  String get receivedLabel;
+
+  /// No description provided for @owesNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Later online sales pay this down automatically.'**
+  String get owesNote;
+
+  /// No description provided for @reasonWholeTable.
+  ///
+  /// In en, this message translates to:
+  /// **'A table is sold whole. Select all of it.'**
+  String get reasonWholeTable;
+
+  /// No description provided for @reasonTableInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'This table is held or sold, so it cannot be changed now.'**
+  String get reasonTableInUse;
+
+  /// No description provided for @reasonAlreadyCheckedIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Someone has already checked in with a ticket of this sale.'**
+  String get reasonAlreadyCheckedIn;
+
+  /// No description provided for @reasonFeeChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The fee changed. Check it again.'**
+  String get reasonFeeChanged;
+
+  /// No description provided for @reasonEventStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'This event has started, so the sale can no longer be cancelled.'**
+  String get reasonEventStarted;
+
+  /// No description provided for @reasonDirectCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'This sale was already cancelled.'**
+  String get reasonDirectCancelled;
+
+  /// No description provided for @reasonSeatHasNoType.
+  ///
+  /// In en, this message translates to:
+  /// **'Some of those seats have no ticket type yet.'**
+  String get reasonSeatHasNoType;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

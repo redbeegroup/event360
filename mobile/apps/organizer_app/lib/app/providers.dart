@@ -182,6 +182,12 @@ final groupAttendeesProvider = FutureProvider.autoDispose.family<List<Attendee>,
     retry: (_, __) => null);
 final orgSeatingProvider = FutureProvider.family<OrgSeating, EventKey>((ref, k) => ref.watch(apiProvider).orgSeating(k.orgId, k.eventId));
 final guestTicketsProvider = FutureProvider.family<List<GuestTicket>, EventKey>((ref, k) => ref.watch(apiProvider).guestTickets(k.orgId, k.eventId));
+/// The direct sales of an event (newest first). Dropped with the session and the organization (the key holds the organization).
+/// Only fetched while the Direct sales view is open; a failed refresh is reported at once.
+final directSalesProvider = FutureProvider.family<List<DirectSale>, EventKey>((ref, k) {
+  ref.watch(sessionEpochProvider);
+  return ref.watch(apiProvider).directSales(k.orgId, k.eventId);
+}, retry: (_, __) => null);
 final crewCodesProvider = FutureProvider.family<List<CrewCode>, EventKey>((ref, k) => ref.watch(apiProvider).crewCodes(k.orgId, k.eventId));
 final announcementsProvider = FutureProvider.family<Announcements, EventKey>((ref, k) => ref.watch(apiProvider).announcements(k.orgId, k.eventId));
 final promoCodesProvider = FutureProvider.family<List<PromoCodeInfo>, EventKey>((ref, k) => ref.watch(apiProvider).promoCodes(k.orgId, k.eventId));

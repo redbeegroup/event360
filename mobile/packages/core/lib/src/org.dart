@@ -77,19 +77,41 @@ class DashboardTotals {
 
 /// Seat counts for one ticket type of a seated event.
 class SeatCounts {
-  const SeatCounts({required this.available, required this.held, required this.guest, required this.sold, required this.comp, this.offered = 0});
+  const SeatCounts({required this.available, required this.held, required this.guest, required this.sold, required this.comp, this.offered = 0, this.tables});
   final int available, held, guest, sold, comp;
+
+  /// For a ticket type sold by the table: the same states counted in tables, and how many tables it has. Null for any other type
+  /// (and from an API that does not know tables).
+  final TableCounts? tables;
 
   /// Seats held for a live waitlist offer.
   final int offered;
   factory SeatCounts.fromJson(Map<String, dynamic> j) => SeatCounts(
-      available: _i(j['available']), held: _i(j['held']), guest: _i(j['guest']), sold: _i(j['sold']), comp: _i(j['comp']), offered: _i(j['offered']));
+      available: _i(j['available']), held: _i(j['held']), guest: _i(j['guest']), sold: _i(j['sold']), comp: _i(j['comp']), offered: _i(j['offered']), tables: _tables(j['tables']));
 }
 
+/// Tables of one ticket type by state; [total] is all the tables the type is on.
+typedef TableCounts = ({int available, int held, int guest, int sold, int comp, int total});
+
+TableCounts? _tables(Object? v) => v is Map<String, dynamic>
+    ? (available: _i(v['available']), held: _i(v['held']), guest: _i(v['guest']), sold: _i(v['sold']), comp: _i(v['comp']), total: _i(v['total']))
+    : null;
+
+/// "Paid outside Event 360": direct sales not cancelled, with the amounts as the organizer typed them (never revenue).
+typedef DirectSalesLine = ({int count, int places, int amountMmk});
+
+DirectSalesLine? _directLine(Object? v) =>
+    v is Map<String, dynamic> ? (count: _i(v['count']), places: _i(v['places']), amountMmk: _i(v['amountMmk'])) : null;
+
 class EventDashboard {
-  EventDashboard({required this.totals, required this.ticketTypes, required this.byGate, required this.daily});
+  EventDashboard({required this.totals, required this.ticketTypes, required this.byGate, required this.daily, this.directSales});
   final DashboardTotals totals;
-  final List<({String name, int sold, int quota, int priceMmk, SeatCounts? seats})> ticketTypes;
+
+  /// [isTable]: sold by the table, so [sold] and [quota] count tables, not places.
+  final List<({String name, int sold, int quota, int priceMmk, SeatCounts? seats, bool isTable})> ticketTypes;
+
+  /// Direct sales line; null when there are none.
+  final DirectSalesLine? directSales;
 
   /// Seat totals across ticket types; null for unseated events.
   SeatCounts? get seatTotals {
@@ -103,10 +125,11 @@ class EventDashboard {
   factory EventDashboard.fromJson(Map<String, dynamic> j) => EventDashboard(
         totals: DashboardTotals.fromJson(j['totals'] as Map<String, dynamic>),
         ticketTypes: [
-          for (final t in (j['ticketTypes'] as List).cast<Map<String, dynamic>>()) (name: t['name'] as String, sold: _i(t['sold']), quota: _i(t['quota']), priceMmk: _i(t['priceMmk']), seats: t['seats'] == null ? null : SeatCounts.fromJson(t['seats'] as Map<String, dynamic>)),
+          for (final t in (j['ticketTypes'] as List).cast<Map<String, dynamic>>()) (name: t['name'] as String, sold: _i(t['sold']), quota: _i(t['quota']), priceMmk: _i(t['priceMmk']), seats: t['seats'] == null ? null : SeatCounts.fromJson(t['seats'] as Map<String, dynamic>), isTable: t['unit'] == 'TABLE'),
         ],
         byGate: [for (final g in (j['checkinsByGate'] as List).cast<Map<String, dynamic>>()) (gate: g['gate'] as String, count: _i(g['count']))],
         daily: [for (final d in (j['daily'] as List).cast<Map<String, dynamic>>()) (day: d['day'] as String, orders: _i(d['orders']), revenueMmk: _i(d['revenueMmk']))],
+        directSales: _directLine(j['directSales']),
       );
 }
 
@@ -340,9 +363,13 @@ class GuestTicket {
     this.seatLabel,
     this.seatLabelMy,
     this.label,
+    this.tableKey,
   });
   final String id, guestName, phone, seatKey, status;
   final String? seatLabel, seatLabelMy, label;
+
+  /// `"<section>:<table>"` when the ticket is for a place at a table.
+  final String? tableKey;
   final bool checkedIn;
   bool get canRevoke => status == 'VALID' && !checkedIn;
 
@@ -356,6 +383,7 @@ class GuestTicket {
         seatLabel: j['seatLabel'] as String?,
         seatLabelMy: j['seatLabelMy'] as String?,
         label: j['label'] as String?,
+        tableKey: j['tableKey'] as String?,
       );
 }
 
@@ -398,8 +426,11 @@ class SeatsChanged implements Exception {
 }
 
 class SalesTicketType {
-  SalesTicketType({required this.id, required this.name, this.nameMy, required this.priceMmk, required this.basePriceMmk, this.nextPriceMmk, this.nextPriceAt, required this.quota, required this.sold, required this.revenueMmk});
+  SalesTicketType({required this.id, required this.name, this.nameMy, required this.priceMmk, required this.basePriceMmk, this.nextPriceMmk, this.nextPriceAt, required this.quota, required this.sold, required this.revenueMmk, this.isTable = false});
   final String id, name;
+
+  /// Sold by the table: the price is per table and [quota] and [sold] count tables.
+  final bool isTable;
 
   /// Myanmar name; null when the organizer did not set one.
   final String? nameMy;
@@ -419,13 +450,17 @@ class SalesTicketType {
       quota: _i(j['quota']),
       sold: _i(j['sold']),
       revenueMmk: _i(j['revenueMmk']),
+      isTable: j['unit'] == 'TABLE',
     );
   }
 }
 
 class EventSales {
-  EventSales({required this.types, required this.paidOrders, required this.grossMmk, required this.commissionMmk, required this.netMmk, required this.refundedOrders, required this.refundedMmk});
+  EventSales({required this.types, required this.paidOrders, required this.grossMmk, required this.commissionMmk, required this.netMmk, required this.refundedOrders, required this.refundedMmk, this.directSales});
   final List<SalesTicketType> types;
+
+  /// Sales recorded outside Event 360, on their own line; null when there are none. Never part of the figures above.
+  final DirectSalesLine? directSales;
   final int paidOrders, grossMmk, commissionMmk, netMmk, refundedOrders, refundedMmk;
 
   /// False for a free event, where money figures are not worth showing.
@@ -439,6 +474,7 @@ class EventSales {
         netMmk: _i(j['netMmk']),
         refundedOrders: _i(j['refundedOrders']),
         refundedMmk: _i(j['refundedMmk']),
+        directSales: _directLine(j['directSales']),
       );
 }
 
@@ -563,8 +599,14 @@ class PayoutRow {
 }
 
 class PayoutSummary {
-  PayoutSummary({required this.earnedMmk, required this.paidOutMmk, required this.owedMmk, required this.reconciled, required this.events, required this.payouts});
+  PayoutSummary({required this.earnedMmk, required this.paidOutMmk, required this.owedMmk, required this.reconciled, required this.events, required this.payouts, this.directSaleFeesMmk = 0, this.receivedMmk = 0, this.directSales});
   final int earnedMmk, paidOutMmk, owedMmk;
+
+  /// Fees taken for direct sales (already out of [owedMmk]) and payments Event 360 received from the organization (already in it).
+  final int directSaleFeesMmk, receivedMmk;
+
+  /// Live direct sales: their count, typed amounts, listed prices and fees; null when there are none.
+  final ({int count, int amountMmk, int listedPriceMmk, int feesMmk})? directSales;
   final bool reconciled;
   final List<PayoutEventRow> events;
   final List<PayoutRow> payouts;
@@ -575,5 +617,98 @@ class PayoutSummary {
         reconciled: j['reconciled'] as bool? ?? true,
         events: [for (final e in (j['events'] as List? ?? const []).cast<Map<String, dynamic>>()) PayoutEventRow.fromJson(e)],
         payouts: [for (final p in (j['payouts'] as List? ?? const []).cast<Map<String, dynamic>>()) PayoutRow.fromJson(p)],
+        directSaleFeesMmk: _i(j['directSaleFeesMmk']),
+        receivedMmk: _i(j['receivedMmk']),
+        directSales: j['directSales'] is Map<String, dynamic> ? _payoutDirect(j['directSales'] as Map<String, dynamic>) : null,
       );
+
+  static ({int count, int amountMmk, int listedPriceMmk, int feesMmk}) _payoutDirect(Map<String, dynamic> d) =>
+      (count: _i(d['count']), amountMmk: _i(d['amountMmk']), listedPriceMmk: _i(d['listedPriceMmk']), feesMmk: _i(d['feesMmk']));
+}
+
+/// What a direct sale would cost, from the check-only request: the listed price, the rate and the fee. Nothing is saved.
+class DirectSalePreview {
+  const DirectSalePreview({required this.places, required this.tables, required this.listedPriceMmk, required this.feeBp, required this.feeMmk});
+  final int places, tables, listedPriceMmk, feeBp, feeMmk;
+  factory DirectSalePreview.fromJson(Map<String, dynamic> j) => DirectSalePreview(
+        places: _i(j['places']),
+        tables: _i(j['tables']),
+        listedPriceMmk: _i(j['listedPriceMmk']),
+        feeBp: _i(j['feeBp']),
+        feeMmk: _i(j['feeMmk']),
+      );
+}
+
+/// Thrown by a direct-sale save when the fee changed since the check (409 `FEE_CHANGED`); nothing was saved. [preview] holds the
+/// new figures when the server sent them (null: check again).
+class FeeChanged implements Exception {
+  const FeeChanged(this.message, this.preview);
+  final String message;
+  final DirectSalePreview? preview;
+  @override
+  String toString() => message;
+}
+
+/// A sale of seats or tables made outside Event 360. [amountMmk] is what the organizer typed; it is never revenue. The buyer's
+/// phone is masked by the server.
+class DirectSale {
+  const DirectSale({
+    required this.orderId,
+    required this.status,
+    required this.buyerName,
+    required this.buyerPhone,
+    required this.method,
+    this.note,
+    required this.places,
+    required this.tables,
+    required this.amountMmk,
+    required this.listedPriceMmk,
+    required this.feeBp,
+    required this.feeMmk,
+    this.seats = const [],
+    this.recordedBy,
+    required this.createdAt,
+    this.cancelledAt,
+    this.cancelOutcome,
+  });
+
+  /// CONFIRMED | CANCELLED
+  final String orderId, status, buyerName, buyerPhone;
+
+  /// BANK_TRANSFER | CASH | OTHER
+  final String method;
+  final String? note;
+  final int places, tables, amountMmk, listedPriceMmk, feeBp, feeMmk;
+  final List<({String seatKey, String label, String? labelMy})> seats;
+  final String? recordedBy;
+  final DateTime createdAt;
+  final DateTime? cancelledAt;
+
+  /// ON_SALE | ON_HOLD, once cancelled.
+  final String? cancelOutcome;
+  bool get isCancelled => status == 'CANCELLED' || cancelledAt != null;
+
+  factory DirectSale.fromJson(Map<String, dynamic> j) {
+    final buyer = j['buyer'] as Map<String, dynamic>? ?? const {};
+    final by = j['recordedBy'];
+    return DirectSale(
+      orderId: j['orderId'] as String,
+      status: j['status'] as String? ?? 'CONFIRMED',
+      buyerName: buyer['name'] as String? ?? '',
+      buyerPhone: buyer['phone'] as String? ?? '',
+      method: j['method'] as String? ?? 'OTHER',
+      note: j['note'] as String?,
+      places: _i(j['places']),
+      tables: _i(j['tables']),
+      amountMmk: _i(j['amountMmk']),
+      listedPriceMmk: _i(j['listedPriceMmk']),
+      feeBp: _i(j['feeBp']),
+      feeMmk: _i(j['feeMmk']),
+      seats: [for (final s in (j['seats'] as List? ?? const []).whereType<Map<String, dynamic>>()) (seatKey: s['seatKey'] as String, label: s['label'] as String? ?? s['seatKey'] as String, labelMy: s['labelMy'] as String?)],
+      recordedBy: by is Map<String, dynamic> ? by['name'] as String? : null,
+      createdAt: _dt(j['createdAt']),
+      cancelledAt: _dtn(j['cancelledAt']),
+      cancelOutcome: j['cancelOutcome'] as String?,
+    );
+  }
 }

@@ -1003,4 +1003,223 @@ class L10nMy extends L10n {
 
   @override
   String get communityUnavailable => 'ဤပွဲအတွက် အသိုင်းအဝိုင်းကို မရနိုင်ပါ။';
+
+  @override
+  String get seatsViewDirect => 'တိုက်ရိုက်ရောင်းချမှု';
+
+  @override
+  String get directSaleRecord => 'တိုက်ရိုက်ရောင်းချမှု မှတ်တမ်းတင်မည်';
+
+  @override
+  String get directSaleHelp =>
+      'Event 360 အပြင်ဘက်တွင် ရောင်းချခဲ့သော ထိုင်ခုံ သို့မဟုတ် စားပွဲများအတွက် ဖြစ်ပါသည်။ ဝယ်သူသည် ဤနံပါတ်ဖြင့် ဝင်ပြီးနောက် Event 360 အက်ပ်တွင် လက်မှတ်များကို တွေ့ရမည်။ SMS မပို့ပါ။';
+
+  @override
+  String get buyerPhoneField => 'ဝယ်သူ ဖုန်းနံပါတ်';
+
+  @override
+  String get buyerNameField => 'ဝယ်သူ အမည် သို့မဟုတ် ကုမ္ပဏီ';
+
+  @override
+  String get amountPaidField => 'ပေးချေသော ငွေပမာဏ (ကျပ်)';
+
+  @override
+  String get amountInvalid => 'ငွေပမာဏကို ကျပ်ပြည့် (၀ နှင့်အထက်) ဖြင့် ထည့်ပါ';
+
+  @override
+  String get methodField => 'ပေးချေပုံ';
+
+  @override
+  String get dsMethodBANK_TRANSFER => 'ဘဏ်လွှဲ';
+
+  @override
+  String get dsMethodCASH => 'ငွေသား';
+
+  @override
+  String get dsMethodOTHER => 'အခြား';
+
+  @override
+  String get saleNoteField =>
+      'မှတ်ချက် (မဖြည့်လည်းရသည်၊ ဥပမာ - ငွေတောင်းခံလွှာ နံပါတ်)';
+
+  @override
+  String get directCheck => 'ကြေးကို စစ်ဆေးမည်';
+
+  @override
+  String get directCheckTitle => 'မသိမ်းမီ စစ်ဆေးပါ';
+
+  @override
+  String get directListed => 'စာရင်းသွင်း စျေးနှုန်း';
+
+  @override
+  String get directRate => 'ကြေးနှုန်း';
+
+  @override
+  String directRateValue(String rate) {
+    return 'စာရင်းသွင်းစျေးနှုန်း၏ $rate%';
+  }
+
+  @override
+  String get directFee => 'Event 360 သို့ ကြေး';
+
+  @override
+  String get directNoFee => 'ဤရောင်းချမှုအတွက် ကြေး မရှိပါ';
+
+  @override
+  String get directAmountTyped => 'သင် မှတ်တမ်းတင်သော ပမာဏ';
+
+  @override
+  String get directFeeNote =>
+      'ကြေးကို မှတ်တမ်းတင်သော ပမာဏမှမဟုတ်ဘဲ စာရင်းသွင်းစျေးနှုန်းမှ တွက်ပါသည်။ Event 360 က သင့်ကို ပေးရန်ရှိသောငွေမှ ဖြတ်ယူပါမည်။';
+
+  @override
+  String get directSave => 'ရောင်းချမှုကို သိမ်းမည်';
+
+  @override
+  String get directBack => 'နောက်သို့';
+
+  @override
+  String get directFeeChanged =>
+      'ကြေး ပြောင်းသွားပါပြီ။ ဘာမျှ မသိမ်းရသေးပါ။ ကြေးအသစ်ကို စစ်ပြီး ထပ်မံသိမ်းပါ။';
+
+  @override
+  String get directRecorded => 'ရောင်းချမှုကို သိမ်းပြီးပါပြီ';
+
+  @override
+  String get directEmpty => 'တိုက်ရိုက်ရောင်းချမှု မရှိသေးပါ';
+
+  @override
+  String get directCancelSale => 'ရောင်းချမှု ပယ်ဖျက်မည်';
+
+  @override
+  String get directKeepSale => 'ရောင်းချမှုကို ဆက်ထားမည်';
+
+  @override
+  String get directCancelAsk =>
+      'ဤရောင်းချမှုကို ပယ်ဖျက်မလား။ လက်မှတ်များ သုံး၍မရတော့ပါ။ ထိုင်ခုံများကို ဘယ်လိုလုပ်မလဲ။';
+
+  @override
+  String get directBackOnSale => 'ထိုင်ခုံများကို ပြန်လည်ရောင်းချမည်';
+
+  @override
+  String get directKeepHold => 'ထိုင်ခုံများကို ကျွန်ုပ်အတွက် ဆက်ထိန်းထားမည်';
+
+  @override
+  String get directCancelDone => 'ရောင်းချမှုကို ပယ်ဖျက်ပြီးပါပြီ';
+
+  @override
+  String get directOutcomeOnSale => 'ထိုင်ခုံများ ပြန်ရောင်းနေသည်';
+
+  @override
+  String get directOutcomeOnHold => 'ထိုင်ခုံများ ထိန်းထားသည်';
+
+  @override
+  String directRecordedBy(String name) {
+    return '$name က မှတ်တမ်းတင်သည်';
+  }
+
+  @override
+  String directAmountLine(String amount) {
+    return 'မှတ်တမ်းတင်ပမာဏ $amount';
+  }
+
+  @override
+  String directFeeLine(String fee, String listed) {
+    return 'စာရင်းသွင်းစျေး $listed အပေါ် ကြေး $fee';
+  }
+
+  @override
+  String get directStarted =>
+      'ဤပွဲ စတင်ပြီးဖြစ်သဖြင့် ရောင်းချမှုကို ဤနေရာတွင် ပယ်ဖျက်၍ မရတော့ပါ။';
+
+  @override
+  String tableName(String label) {
+    return 'စားပွဲ $label';
+  }
+
+  @override
+  String tablesAndPlacesSelected(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  ) {
+    return 'စားပွဲ $tablesText လုံး · ခုံ $placesText ခု ရွေးထားသည်';
+  }
+
+  @override
+  String tablesAndPlaces(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  ) {
+    return 'စားပွဲ $tablesText လုံး · ခုံ $placesText ခု';
+  }
+
+  @override
+  String get revokeWholeTable => 'စားပွဲတစ်လုံးလုံး ပယ်ဖျက်မည်';
+
+  @override
+  String revokeWholeConfirm(String count, String table) {
+    return '$table ၏ ဧည့်သည်လက်မှတ် $count စောင်လုံးကို ပယ်ဖျက်မလား။';
+  }
+
+  @override
+  String get paidOutside => 'Event 360 အပြင်ဘက်တွင် ပေးချေသည်';
+
+  @override
+  String paidOutsideLine(
+    int count,
+    String countText,
+    int places,
+    String placesText,
+  ) {
+    return 'ရောင်းချမှု $countText ခု · ခုံ $placesText ခု';
+  }
+
+  @override
+  String get paidOutsideCaption =>
+      'သင် မှတ်တမ်းတင်သော ပမာဏများ ဖြစ်ပါသည်။ ရောင်းရငွေ၊ ကော်မရှင် သို့မဟုတ် Event 360 က သင့်ကို ပေးရန်ရှိသောငွေတွင် မပါဝင်ပါ။';
+
+  @override
+  String tablesOf(String sold, String total) {
+    return 'စားပွဲ $total လုံးအနက် $sold လုံး';
+  }
+
+  @override
+  String get directFeesLabel => 'တိုက်ရိုက်ရောင်းချမှု ကြေးများ';
+
+  @override
+  String get receivedLabel => 'သင့်ထံမှ လက်ခံရရှိသော ငွေ';
+
+  @override
+  String get owesNote =>
+      'နောက်ပိုင်း အွန်လိုင်းရောင်းရငွေဖြင့် အလိုအလျောက် ဖြတ်ပါမည်။';
+
+  @override
+  String get reasonWholeTable =>
+      'စားပွဲကို တစ်လုံးလုံး ရောင်းပါသည်။ တစ်လုံးလုံးကို ရွေးပါ။';
+
+  @override
+  String get reasonTableInUse =>
+      'ဤစားပွဲကို ထိန်းထားခြင်း သို့မဟုတ် ရောင်းပြီးဖြစ်သဖြင့် ယခု ပြောင်း၍ မရပါ။';
+
+  @override
+  String get reasonAlreadyCheckedIn =>
+      'ဤရောင်းချမှု၏ လက်မှတ်ဖြင့် ဝင်ပြီးသူ ရှိနေပါပြီ။';
+
+  @override
+  String get reasonFeeChanged => 'ကြေး ပြောင်းသွားပါပြီ။ ထပ်မံစစ်ဆေးပါ။';
+
+  @override
+  String get reasonEventStarted =>
+      'ဤပွဲ စတင်ပြီးဖြစ်သဖြင့် ရောင်းချမှုကို ပယ်ဖျက်၍ မရတော့ပါ။';
+
+  @override
+  String get reasonDirectCancelled => 'ဤရောင်းချမှုကို ပယ်ဖျက်ပြီးဖြစ်ပါသည်။';
+
+  @override
+  String get reasonSeatHasNoType =>
+      'ထိုထိုင်ခုံအချို့တွင် လက်မှတ်အမျိုးအစား မသတ်မှတ်ရသေးပါ။';
 }

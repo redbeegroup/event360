@@ -17,7 +17,7 @@ import 'token_store.dart';
 
 /// Error with a user-presentable message from the API (`message` field) and the HTTP status.
 class ApiException implements Exception {
-  ApiException(this.status, this.message, {this.takenSeats = const [], this.reasonCode});
+  ApiException(this.status, this.message, {this.takenSeats = const [], this.reasonCode, this.tables = const [], this.details});
   final int? status;
   final String message;
 
@@ -26,6 +26,12 @@ class ApiException implements Exception {
 
   /// Seat keys that were just taken (409 on a seated order).
   final List<String> takenSeats;
+
+  /// Table keys a whole-table refusal names (409 `WHOLE_TABLE`, `TABLE_IN_USE`).
+  final List<String> tables;
+
+  /// The error body when it was a JSON object (extra figures of a refusal), else null.
+  final Map<String, dynamic>? details;
 
   bool get isRateLimited => status == 429;
   bool get isUnauthorized => status == 401;
@@ -234,7 +240,8 @@ class Event360Api {
       }
       final taken = data is Map && data['takenSeats'] is List ? (data['takenSeats'] as List).whereType<String>().toList() : const <String>[];
       final reasonCode = data is Map && data['reasonCode'] is String ? data['reasonCode'] as String : null;
-      throw ApiException(e.response?.statusCode, msg, takenSeats: taken, reasonCode: reasonCode);
+      final tables = data is Map && data['tables'] is List ? (data['tables'] as List).whereType<String>().toList() : const <String>[];
+      throw ApiException(e.response?.statusCode, msg, takenSeats: taken, reasonCode: reasonCode, tables: tables, details: data is Map<String, dynamic> ? data : null);
     }
   }
 
@@ -784,8 +791,52 @@ class Event360Api {
         (d) => ((d as Map<String, dynamic>)['tickets'] as List).length,
       );
 
-  Future<void> revokeGuestTicket(String orgId, String eventId, String ticketId) =>
-      _call(() => _dio.post('/organizations/$orgId/events/$eventId/seating/comps/$ticketId/revoke'), (_) {});
+  /// Revokes a guest ticket. At a table that is sold whole, every guest ticket of the table goes together: [wholeTable] says so
+  /// (without it the server refuses with `WHOLE_TABLE`). The body is unchanged for any other ticket.
+  Future<void> revokeGuestTicket(String orgId, String eventId, String ticketId, {bool wholeTable = false}) =>
+      _call(() => _dio.post('/organizations/$orgId/events/$eventId/seating/comps/$ticketId/revoke', data: wholeTable ? {'wholeTable': true} : null), (_) {});
+
+  // ───── Direct sales (seats or tables sold outside the app) ─────
+
+  String _direct(String orgId, String eventId) => '/organizations/$orgId/events/$eventId/seating/direct-sales';
+
+  Map<String, dynamic> _directBody(List<String> seats, String phone, String buyerName, int amountMmk, String method, String? note) => {
+        'seats': seats,
+        'phone': phone,
+        'buyerName': buyerName,
+        'amountMmk': amountMmk,
+        'method': method,
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      };
+
+  /// The check step: the listed price, the rate and the fee this sale would carry (`?dryRun=1`). Nothing is saved.
+  Future<DirectSalePreview> previewDirectSale(String orgId, String eventId,
+          {required List<String> seats, required String phone, required String buyerName, required int amountMmk, required String method, String? note}) =>
+      _call(() => _dio.post(_direct(orgId, eventId), queryParameters: {'dryRun': '1'}, data: _directBody(seats, phone, buyerName, amountMmk, method, note)),
+          (d) => DirectSalePreview.fromJson(d as Map<String, dynamic>));
+
+  /// Saves the sale. [expectedFeeMmk] is the fee the check step showed; if the fee is different now the server refuses and nothing is
+  /// saved: [FeeChanged].
+  Future<DirectSale> recordDirectSale(String orgId, String eventId,
+      {required List<String> seats, required String phone, required String buyerName, required int amountMmk, required String method, String? note, required int expectedFeeMmk}) async {
+    try {
+      return await _seatsCall(() => _dio.post(_direct(orgId, eventId), data: {..._directBody(seats, phone, buyerName, amountMmk, method, note), 'expectedFeeMmk': expectedFeeMmk}),
+          (d) => DirectSale.fromJson(d as Map<String, dynamic>));
+    } on ApiException catch (e) {
+      if (e.status == 409 && e.reasonCode == 'FEE_CHANGED') {
+        final d = e.details;
+        throw FeeChanged(e.message, d != null && d['feeMmk'] is num ? DirectSalePreview.fromJson(d) : null);
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<DirectSale>> directSales(String orgId, String eventId) =>
+      _call(() => _dio.get(_direct(orgId, eventId)), (d) => [for (final x in (d as List).whereType<Map<String, dynamic>>()) DirectSale.fromJson(x)]);
+
+  /// Cancels a sale: [outcome] is `ON_SALE` (seats go back on sale) or `ON_HOLD` (they stay held for the organizer).
+  Future<DirectSale> cancelDirectSale(String orgId, String eventId, String orderId, String outcome) =>
+      _call(() => _dio.post('${_direct(orgId, eventId)}/${Uri.encodeComponent(orderId)}/cancel', data: {'outcome': outcome}), (d) => DirectSale.fromJson(d as Map<String, dynamic>));
 
   Future<WaitlistCounts> waitlistCounts(String orgId, String eventId) =>
       _call(() => _dio.get('/organizations/$orgId/events/$eventId/waitlist'), (d) => WaitlistCounts.fromJson(d as Map<String, dynamic>));

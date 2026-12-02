@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/community_providers.dart';
+import '../../app/providers.dart';
 
 /// Takes the route that holds [context] off the navigator, wherever it is in the stack (covered by another route too) and whatever its
 /// pop rules say (a sheet that is busy refuses a normal pop; this does not ask). Safe to call twice.
@@ -36,6 +37,37 @@ class _CommunityKeyGuardState extends ConsumerState<CommunityKeyGuard> {
   Widget build(BuildContext context) {
     final now = ref.watch(communityKeyProvider(widget.k.eventId));
     if (now == widget.k) return widget.child;
+    if (!_left) {
+      _left = true;
+      removeOwnRoute(context);
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+/// Wraps a sheet or dialog opened for an event of [orgId]. It shows [child] while that organization is still the selected one and the
+/// session is the one it was opened in; the moment either changes it shows nothing and takes its own route off the navigator, so
+/// what it holds (buyer names, phone numbers, amounts) never outlives them.
+class OrgKeyGuard extends ConsumerStatefulWidget {
+  const OrgKeyGuard({super.key, required this.orgId, required this.epoch, required this.child});
+  final String orgId;
+
+  /// [sessionEpochProvider]'s value when the sheet was opened.
+  final int epoch;
+  final Widget child;
+
+  @override
+  ConsumerState<OrgKeyGuard> createState() => _OrgKeyGuardState();
+}
+
+class _OrgKeyGuardState extends ConsumerState<OrgKeyGuard> {
+  bool _left = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final org = ref.watch(currentOrgProvider)?.id;
+    final epoch = ref.watch(sessionEpochProvider);
+    if (org == widget.orgId && epoch == widget.epoch) return widget.child;
     if (!_left) {
       _left = true;
       removeOwnRoute(context);

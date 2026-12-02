@@ -9,7 +9,7 @@ import '../../app/format.dart';
 import '../../app/providers.dart';
 import '../../l10n/app_localizations.dart';
 import 'common.dart';
-import 'overview_tab.dart' show StatTile, orderStatusLabel;
+import 'overview_tab.dart' show DirectSalesCard, StatTile, orderStatusLabel;
 
 /// Localized order status; an unknown value from a newer API shows as it is.
 String orderStatusText(L10n t, String status) => orderStatusLabel(t, status);
@@ -361,6 +361,7 @@ class _SalesTabState extends ConsumerState<SalesTab> with AutomaticKeepAliveClie
         ]),
         if (_totalsFailed)
           Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text(t.refreshFailed, key: const Key('salesRefreshFailed'), style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error))),
+        if (s.directSales case final d?) ...[const SizedBox(height: 10), DirectSalesCard(line: d, lang: lang)],
         const SizedBox(height: 16),
         Text(t.byTicketType, style: theme.textTheme.titleMedium),
         for (final x in types) _TypeRow(type: x, lang: lang),
@@ -485,7 +486,7 @@ class _TypeRow extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Text(t.soldOf(formatAmount(type.sold, lang), formatAmount(type.quota, lang)), style: theme.textTheme.bodySmall)),
+          Expanded(child: Text(type.isTable ? t.tablesOf(formatAmount(type.sold, lang), formatAmount(type.quota, lang)) : t.soldOf(formatAmount(type.sold, lang), formatAmount(type.quota, lang)), key: Key('salesSold-${type.id}'), style: theme.textTheme.bodySmall)),
           const SizedBox(width: 8),
           Flexible(child: Text('${t.revenue} ${formatMmk(type.revenueMmk, lang)}', textAlign: TextAlign.end, style: theme.textTheme.bodySmall)),
         ]),

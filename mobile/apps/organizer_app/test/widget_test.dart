@@ -665,7 +665,7 @@ class FakeApi extends Event360Api {
   }
 
   @override
-  Future<void> revokeGuestTicket(String orgId, String eventId, String ticketId) async {
+  Future<void> revokeGuestTicket(String orgId, String eventId, String ticketId, {bool wholeTable = false}) async {
     calls.add('revokeGuest:$ticketId');
     if (crashRevoke) throw StateError('boom');
     final i = guestRows.indexWhere((g) => g['id'] == ticketId);

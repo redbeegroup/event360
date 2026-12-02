@@ -83,6 +83,16 @@ class _Body extends StatelessWidget {
         owing
             ? tile('payoutTile-owed', t.balance, t.youOwe(formatMmk(-s.owedMmk, lang)))
             : tile('payoutTile-owed', t.owedToYou, formatMmk(s.owedMmk, lang)),
+        if (owing)
+          Padding(padding: const EdgeInsets.fromLTRB(4, 6, 4, 0), child: Text(t.owesNote, key: const Key('owesNote'), style: theme.textTheme.bodySmall)),
+        // Fees for sales made outside Event 360 and payments Event 360 received from the organization: only when there are any
+        if (s.directSaleFeesMmk > 0 || s.receivedMmk > 0) ...[
+          const SizedBox(height: 10),
+          pair(
+            s.directSaleFeesMmk > 0 ? tile('payoutTile-directFees', t.directFeesLabel, formatMmk(s.directSaleFeesMmk, lang)) : const SizedBox.shrink(),
+            s.receivedMmk > 0 ? tile('payoutTile-received', t.receivedLabel, formatMmk(s.receivedMmk, lang)) : const SizedBox.shrink(),
+          ),
+        ],
         const SizedBox(height: 16),
         Text(t.byEvent, style: theme.textTheme.titleMedium),
         if (s.events.isEmpty)

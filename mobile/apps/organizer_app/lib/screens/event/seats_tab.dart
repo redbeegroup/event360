@@ -12,6 +12,9 @@ import '../../app/errors.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/lang_button.dart' show compactFilled;
 import 'common.dart';
+import 'direct_sale_sheet.dart';
+import 'direct_sales_view.dart';
+import 'key_guard.dart';
 
 /// A count in the app's digit style and with separators, the same as money.
 String _n(BuildContext context, int n) => formatAmount(n, Localizations.localeOf(context).languageCode);
@@ -47,6 +50,8 @@ void refreshSeating(ProviderContainer c, EventKey k) {
   c.invalidate(attendeesProvider(k));
   c.invalidate(dashboardProvider(k));
   c.invalidate(attendanceProvider(k));
+  c.invalidate(directSalesProvider(k));
+  c.invalidate(eventSalesProvider(k));
 }
 
 enum _Result { ok, changed, phone, failed }
@@ -80,7 +85,9 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
   late final Set<String> _selected = {...widget.initialSelected};
   bool _busy = false;
   bool _dialogOpen = false;
-  bool _guestsView = false;
+  // 0 Map, 1 Guests, 2 Direct sales (built the first time it is opened, so nothing is fetched before)
+  int _view = 0;
+  bool _directVisited = false;
   final _barKey = GlobalKey();
   double _barHeight = 0;
 
@@ -91,12 +98,16 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
   List<SeatState> _states = const [];
   List<Color?> _colors = const [];
 
+  /// Ticket types sold by the table: a place of one of their tables is only ever selected with the whole table.
+  Set<String> _wholeTypes = const {};
+
   void _derive(OrgSeating data) {
     if (identical(data, _source)) return;
     _source = data;
     final layout = SeatLayout.fromJson(data.layout!);
     _layout = layout;
     _byKey = {for (final s in data.seats) s.seatKey: s};
+    _wholeTypes = {for (final e in data.counts.entries) if (e.value.tables != null) e.key};
     final states = List<SeatState>.filled(
       layout.seats.length,
       SeatState.unavailable,
@@ -113,19 +124,52 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     _states = states;
     _colors = colors;
     // After every refresh only seats that can still be selected stay selected.
-    _selected.removeWhere(
-      (key) => _byKey[key] == null || !_selectable(_byKey[key]!),
-    );
+    // (a whole table stays selected only while all of it can be)
+    final keep = <String>{};
+    for (final key in _selected) {
+      final group = _groupKeys(key);
+      if (group.every((k) => _byKey[k] != null && _selectable(_byKey[k]!))) keep.addAll(group);
+    }
+    _selected
+      ..clear()
+      ..addAll(keep);
   }
+
+  /// The places a tap on [seatKey] selects: all places of its table when the seat's ticket type is sold by the table, else itself.
+  List<String> _groupKeys(String seatKey) {
+    final layout = _layout;
+    final seat = layout?.seatByKey(seatKey);
+    final type = _byKey[seatKey]?.ticketTypeId;
+    if (layout != null && seat?.tableKey != null && type != null && _wholeTypes.contains(type)) {
+      final table = layout.tableByKey(seat!.tableKey!);
+      if (table != null) return [for (final i in table.places) layout.seats[i].seatKey];
+    }
+    return [seatKey];
+  }
+
+  bool _isWhole(String seatKey) => _groupKeys(seatKey).length > 1 || (_layout?.seatByKey(seatKey)?.tableKey != null && _wholeTypes.contains(_byKey[seatKey]?.ticketTypeId));
 
   void _tap(int index) {
     if (!widget.canEdit || _busy) return;
     final key = _layout!.seats[index].seatKey;
     final os = _byKey[key];
     if (os == null || !_selectable(os)) return;
+    final group = _groupKeys(key);
+    if (group.any((k) => _byKey[k] == null || !_selectable(_byKey[k]!))) return;
     setState(() {
-      if (!_selected.remove(key)) _selected.add(key);
+      if (group.every(_selected.contains)) {
+        _selected.removeAll(group);
+      } else {
+        _selected.addAll(group);
+      }
     });
+  }
+
+  /// A tap inside a table's outline: it selects the table when the table is sold whole; a by-the-seat table is chosen place by place.
+  void _tapTable(MapTable table) {
+    if (table.places.isEmpty) return;
+    final first = table.places.first;
+    if (_isWhole(_layout!.seats[first].seatKey)) _tap(first);
   }
 
   void _clear() => setState(_selected.clear);
@@ -218,7 +262,7 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
       say(messenger, out.message!);
   }
 
-  Future<void> _revoke(GuestTicket g) async {
+  Future<void> _revoke(GuestTicket g, {bool whole = false}) async {
     if (_dialogOpen || _busy) return;
     final t = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -228,7 +272,7 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
       ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          content: Text(t.revokeGuestConfirm(g.guestName, pickLang(ref.read(langProvider), g.seatLabel ?? g.seatKey, g.seatLabelMy))),
+          content: Text(whole ? _wholeRevokeText(t, g) : t.revokeGuestConfirm(g.guestName, pickLang(ref.read(langProvider), g.seatLabel ?? g.seatKey, g.seatLabelMy))),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
@@ -251,7 +295,7 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     final c = ProviderScope.containerOf(context, listen: false);
     setState(() => _busy = true);
     try {
-      await api.revokeGuestTicket(widget.k.orgId, widget.k.eventId, g.id);
+      await api.revokeGuestTicket(widget.k.orgId, widget.k.eventId, g.id, wholeTable: whole);
       refreshSeating(c, widget.k);
       say(messenger, t.guestRevoked);
     } on ApiException catch (e) {
@@ -263,6 +307,76 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  String _wholeRevokeText(L10n t, GuestTicket g) {
+    final lang = ref.read(langProvider);
+    final all = ref.read(guestTicketsProvider(widget.k)).value ?? const <GuestTicket>[];
+    final n = all.where((x) => x.tableKey == g.tableKey && x.status == 'VALID').length;
+    final label = g.tableKey == null ? null : _layout?.tableByKey(g.tableKey!)?.label;
+    return t.revokeWholeConfirm(formatAmount(math.max(n, 1), lang), label == null ? (g.seatLabel ?? g.seatKey) : t.tableName(label));
+  }
+
+  /// A guest ticket at a table that is sold whole can only be revoked with the whole table.
+  bool _wholeGuest(GuestTicket g) {
+    final key = g.tableKey;
+    if (key == null) return false;
+    final type = _byKey[g.seatKey]?.ticketTypeId;
+    return type != null && _wholeTypes.contains(type);
+  }
+
+  /// "2 tables · 14 places selected" when whole tables are chosen, else "3 seats selected".
+  String _selectedText(L10n t, List<OrgSeat> chosen) {
+    final lang = ref.read(langProvider);
+    final tables = {
+      for (final s in chosen)
+        if (_isWhole(s.seatKey)) _layout?.seatByKey(s.seatKey)?.tableKey,
+    }..remove(null);
+    final n = chosen.length;
+    return tables.isEmpty
+        ? t.seatsSelected(n, formatAmount(n, lang))
+        : t.tablesAndPlacesSelected(tables.length, formatAmount(tables.length, lang), n, formatAmount(n, lang));
+  }
+
+  Future<SaleOutcome> _saveSale(DirectSaleDraft d, int expectedFee) async {
+    final t = L10n.of(context);
+    FeeChanged? changed;
+    final out = await _run(
+      (api) async {
+        try {
+          await api.recordDirectSale(widget.k.orgId, widget.k.eventId,
+              seats: d.seats, phone: d.phone, buyerName: d.buyerName, amountMmk: d.amountMmk, method: d.method, note: d.note, expectedFeeMmk: expectedFee);
+        } on FeeChanged catch (e) {
+          changed = e;
+          rethrow;
+        }
+      },
+      okMessage: (t) => t.directRecorded,
+    );
+    if (changed != null) return SaleOutcome(SaleResult.feeChanged, preview: changed!.preview);
+    return switch (out.result) {
+      _Result.ok => const SaleOutcome(SaleResult.saved),
+      _Result.changed => const SaleOutcome(SaleResult.closed),
+      _ => SaleOutcome(SaleResult.failed, message: out.message ?? t.somethingWentWrong),
+    };
+  }
+
+  void _openDirectSale(List<OrgSeat> chosen) {
+    final keys = [for (final s in chosen) s.seatKey];
+    final summary = _selectedText(L10n.of(context), chosen);
+    final epoch = ref.read(sessionEpochProvider);
+    _sheet(
+      (_) => OrgKeyGuard(
+        orgId: widget.k.orgId,
+        epoch: epoch,
+        child: DirectSaleSheet(
+          seats: keys,
+          summary: summary,
+          preview: (d) => ref.read(apiProvider).previewDirectSale(widget.k.orgId, widget.k.eventId, seats: d.seats, phone: d.phone, buyerName: d.buyerName, amountMmk: d.amountMmk, method: d.method, note: d.note),
+          save: _saveSale,
+        ),
+      ),
+    );
   }
 
   // The selection, the zoom and the open view survive a visit to another tab.
@@ -303,6 +417,8 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
       }
     }
     final chosen = [for (final key in selected) _byKey[key]!];
+    final ev = ref.watch(orgEventsProvider).value?.where((e) => e.id == widget.k.eventId).firstOrNull;
+    final started = ev != null && (ev.status == 'COMPLETED' || !ev.startsAt.isAfter(DateTime.now().toUtc()));
     final guestCount =
         ref.watch(guestTicketsProvider(widget.k)).value?.where((g) => g.status != 'VOID').length ?? 0;
 
@@ -343,6 +459,7 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
                     extraBoundary: EdgeInsets.only(bottom: extraBottom),
                     onScaleChanged: (_) => setState(() {}),
                     onSeatTap: widget.canEdit ? _tap : null,
+                    onTableTap: widget.canEdit ? _tapTable : null,
                     overlayBuilder: (ctx, scale) =>
                         scale >= kSeatTapScale || !widget.canEdit
                         ? const SizedBox.shrink()
@@ -386,7 +503,9 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
               key: _barKey,
               child: _SelectionBar(
               seats: chosen,
+              title: _selectedText(t, chosen),
               busy: _busy,
+              onDirectSale: () => _openDirectSale(chosen),
               onClear: _clear,
               onHold: () => _sheet(
                 (_) => _HoldSheet(
@@ -431,34 +550,48 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: SizedBox(
             width: double.infinity,
-            child: SegmentedButton<bool>(
+            child: SegmentedButton<int>(
               showSelectedIcon: false,
               segments: [
                 ButtonSegment(
-                  value: false,
+                  value: 0,
                   label: Text(
                     t.seatsViewMap,
                     key: const Key('seatsViewMap'),
                     textAlign: TextAlign.center,
+                    maxLines: 2,
                   ),
                 ),
                 ButtonSegment(
-                  value: true,
+                  value: 1,
                   label: Text(
                     t.seatsViewGuests(_n(context, guestCount)),
                     key: const Key('seatsViewGuests'),
                     textAlign: TextAlign.center,
+                    maxLines: 2,
+                  ),
+                ),
+                ButtonSegment(
+                  value: 2,
+                  label: Text(
+                    t.seatsViewDirect,
+                    key: const Key('seatsViewDirect'),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
                   ),
                 ),
               ],
-              selected: {_guestsView},
-              onSelectionChanged: (s) => setState(() => _guestsView = s.first),
+              selected: {_view},
+              onSelectionChanged: (s) => setState(() {
+                _view = s.first;
+                if (_view == 2) _directVisited = true;
+              }),
             ),
           ),
         ),
         Expanded(
           child: IndexedStack(
-            index: _guestsView ? 1 : 0,
+            index: _view,
             children: [
               mapView,
               _GuestTickets(
@@ -467,7 +600,9 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
                 lang: lang,
                 busy: _busy,
                 onRevoke: _revoke,
+                wholeOnly: _wholeGuest,
               ),
+              _directVisited ? DirectSalesView(k: widget.k, canEdit: widget.canEdit, eventStarted: started) : const SizedBox.shrink(),
             ],
           ),
         ),
@@ -623,15 +758,18 @@ class _LegendState extends State<_Legend> {
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.seats,
+    required this.title,
     required this.busy,
+    required this.onDirectSale,
     required this.onClear,
     required this.onHold,
     required this.onRelease,
     required this.onIssue,
   });
   final List<OrgSeat> seats;
+  final String title;
   final bool busy;
-  final VoidCallback onClear, onHold, onRelease, onIssue;
+  final VoidCallback onClear, onHold, onRelease, onIssue, onDirectSale;
 
   @override
   Widget build(BuildContext context) {
@@ -682,7 +820,7 @@ class _SelectionBar extends StatelessWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                t.seatsSelected(n, _n(context, n)),
+                                title,
                                 key: const Key('seatsSelected'),
                                 style: theme.textTheme.titleMedium,
                               ),
@@ -740,6 +878,16 @@ class _SelectionBar extends StatelessWidget {
                     child: Text(t.releaseSeats),
                   ),
                 ],
+                // Seats on sale or held for guests can be sold directly; the gold button above stays the only gold one
+                if (!tooMany && seats.every((s) => s.ticketTypeId != null)) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    key: const Key('seatsDirectSale'),
+                    style: E360Buttons.outline,
+                    onPressed: busy ? null : onDirectSale,
+                    child: Text(t.directSaleRecord),
+                  ),
+                ],
               ],
             ),
           ),
@@ -757,11 +905,15 @@ class _GuestTickets extends ConsumerWidget {
     required this.lang,
     required this.busy,
     required this.onRevoke,
+    required this.wholeOnly,
   });
   final EventKey k;
   final bool canEdit, busy;
   final String lang;
-  final void Function(GuestTicket) onRevoke;
+  final void Function(GuestTicket, {bool whole}) onRevoke;
+
+  /// Whether the ticket is at a table that is sold whole (its revoke takes the whole table).
+  final bool Function(GuestTicket) wholeOnly;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -839,8 +991,8 @@ class _GuestTickets extends ConsumerWidget {
                             child: OutlinedButton(
                               key: Key('guestRevoke-${g.id}'),
                               style: E360Buttons.outline,
-                              onPressed: busy ? null : () => onRevoke(g),
-                              child: Text(t.revoke),
+                              onPressed: busy ? null : () => onRevoke(g, whole: wholeOnly(g)),
+                              child: Text(wholeOnly(g) ? t.revokeWholeTable : t.revoke),
                             ),
                           ),
                         ),

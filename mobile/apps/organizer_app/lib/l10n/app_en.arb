@@ -598,5 +598,168 @@
   "tooManyRequests": "Too many requests. Try again in a moment.",
   "reasonCommunityOff": "Community is switched off for this event.",
   "reasonCommunityClosed": "The community for this event has closed.",
-  "communityUnavailable": "Community isn't available for this event."
+  "communityUnavailable": "Community isn't available for this event.",
+  "seatsViewDirect": "Direct sales",
+  "directSaleRecord": "Record a direct sale",
+  "directSaleHelp": "For seats or tables you sold outside Event 360. The buyer finds the tickets in the Event 360 app after signing in with this number. No SMS is sent.",
+  "buyerPhoneField": "Buyer phone",
+  "buyerNameField": "Buyer name or company",
+  "amountPaidField": "Amount paid (MMK)",
+  "amountInvalid": "Enter the amount in whole kyats, 0 or more",
+  "methodField": "How was it paid?",
+  "dsMethodBANK_TRANSFER": "Bank transfer",
+  "dsMethodCASH": "Cash",
+  "dsMethodOTHER": "Other",
+  "saleNoteField": "Note (optional, e.g. invoice number)",
+  "directCheck": "Check the fee",
+  "directCheckTitle": "Check before saving",
+  "directListed": "Listed price",
+  "directRate": "Fee rate",
+  "directRateValue": "{rate}% of the listed price",
+  "@directRateValue": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "directFee": "Fee to Event 360",
+  "directNoFee": "No fee for this sale",
+  "directAmountTyped": "Amount you recorded",
+  "directFeeNote": "The fee is worked out from the listed price, not from the amount you recorded. It is taken from what Event 360 owes you.",
+  "directSave": "Save direct sale",
+  "directBack": "Back",
+  "directFeeChanged": "The fee changed since you checked it. Nothing was saved. Check the new fee and save again.",
+  "directRecorded": "Direct sale saved",
+  "directEmpty": "No direct sales yet",
+  "directCancelSale": "Cancel sale",
+  "directKeepSale": "Keep the sale",
+  "directCancelAsk": "Cancel this sale? Its tickets stop working. What happens to the seats?",
+  "directBackOnSale": "Put the seats back on sale",
+  "directKeepHold": "Keep the seats on hold for me",
+  "directCancelDone": "Sale cancelled",
+  "directOutcomeOnSale": "Seats back on sale",
+  "directOutcomeOnHold": "Seats on hold",
+  "directRecordedBy": "Recorded by {name}",
+  "@directRecordedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "directAmountLine": "Recorded amount {amount}",
+  "@directAmountLine": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "directFeeLine": "Fee {fee} on a listed price of {listed}",
+  "@directFeeLine": {
+    "placeholders": {
+      "fee": {
+        "type": "String"
+      },
+      "listed": {
+        "type": "String"
+      }
+    }
+  },
+  "directStarted": "This event has started, so a sale can no longer be cancelled here.",
+  "tableName": "Table {label}",
+  "@tableName": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "tablesAndPlacesSelected": "{tables, plural, =1{1 table} other{{tablesText} tables}} · {places, plural, =1{1 place} other{{placesText} places}} selected",
+  "@tablesAndPlacesSelected": {
+    "placeholders": {
+      "tables": {
+        "type": "int"
+      },
+      "tablesText": {
+        "type": "String"
+      },
+      "places": {
+        "type": "int"
+      },
+      "placesText": {
+        "type": "String"
+      }
+    }
+  },
+  "tablesAndPlaces": "{tables, plural, =1{1 table} other{{tablesText} tables}} · {places, plural, =1{1 place} other{{placesText} places}}",
+  "@tablesAndPlaces": {
+    "placeholders": {
+      "tables": {
+        "type": "int"
+      },
+      "tablesText": {
+        "type": "String"
+      },
+      "places": {
+        "type": "int"
+      },
+      "placesText": {
+        "type": "String"
+      }
+    }
+  },
+  "revokeWholeTable": "Revoke whole table",
+  "revokeWholeConfirm": "Revoke all {count} guest tickets of {table}?",
+  "@revokeWholeConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      },
+      "table": {
+        "type": "String"
+      }
+    }
+  },
+  "paidOutside": "Paid outside Event 360",
+  "paidOutsideLine": "{count, plural, =1{1 sale} other{{countText} sales}} · {places, plural, =1{1 place} other{{placesText} places}}",
+  "@paidOutsideLine": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "countText": {
+        "type": "String"
+      },
+      "places": {
+        "type": "int"
+      },
+      "placesText": {
+        "type": "String"
+      }
+    }
+  },
+  "paidOutsideCaption": "Amounts as you recorded them. Not part of sales, commission or what Event 360 owes you.",
+  "tablesOf": "{sold} of {total} tables",
+  "@tablesOf": {
+    "placeholders": {
+      "sold": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "directFeesLabel": "Direct sale fees",
+  "receivedLabel": "Payments received from you",
+  "owesNote": "Later online sales pay this down automatically.",
+  "reasonWholeTable": "A table is sold whole. Select all of it.",
+  "reasonTableInUse": "This table is held or sold, so it cannot be changed now.",
+  "reasonAlreadyCheckedIn": "Someone has already checked in with a ticket of this sale.",
+  "reasonFeeChanged": "The fee changed. Check it again.",
+  "reasonEventStarted": "This event has started, so the sale can no longer be cancelled.",
+  "reasonDirectCancelled": "This sale was already cancelled.",
+  "reasonSeatHasNoType": "Some of those seats have no ticket type yet."
 }

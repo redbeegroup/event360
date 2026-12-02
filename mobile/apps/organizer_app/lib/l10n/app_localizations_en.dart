@@ -1024,4 +1024,256 @@ class L10nEn extends L10n {
   @override
   String get communityUnavailable =>
       'Community isn\'t available for this event.';
+
+  @override
+  String get seatsViewDirect => 'Direct sales';
+
+  @override
+  String get directSaleRecord => 'Record a direct sale';
+
+  @override
+  String get directSaleHelp =>
+      'For seats or tables you sold outside Event 360. The buyer finds the tickets in the Event 360 app after signing in with this number. No SMS is sent.';
+
+  @override
+  String get buyerPhoneField => 'Buyer phone';
+
+  @override
+  String get buyerNameField => 'Buyer name or company';
+
+  @override
+  String get amountPaidField => 'Amount paid (MMK)';
+
+  @override
+  String get amountInvalid => 'Enter the amount in whole kyats, 0 or more';
+
+  @override
+  String get methodField => 'How was it paid?';
+
+  @override
+  String get dsMethodBANK_TRANSFER => 'Bank transfer';
+
+  @override
+  String get dsMethodCASH => 'Cash';
+
+  @override
+  String get dsMethodOTHER => 'Other';
+
+  @override
+  String get saleNoteField => 'Note (optional, e.g. invoice number)';
+
+  @override
+  String get directCheck => 'Check the fee';
+
+  @override
+  String get directCheckTitle => 'Check before saving';
+
+  @override
+  String get directListed => 'Listed price';
+
+  @override
+  String get directRate => 'Fee rate';
+
+  @override
+  String directRateValue(String rate) {
+    return '$rate% of the listed price';
+  }
+
+  @override
+  String get directFee => 'Fee to Event 360';
+
+  @override
+  String get directNoFee => 'No fee for this sale';
+
+  @override
+  String get directAmountTyped => 'Amount you recorded';
+
+  @override
+  String get directFeeNote =>
+      'The fee is worked out from the listed price, not from the amount you recorded. It is taken from what Event 360 owes you.';
+
+  @override
+  String get directSave => 'Save direct sale';
+
+  @override
+  String get directBack => 'Back';
+
+  @override
+  String get directFeeChanged =>
+      'The fee changed since you checked it. Nothing was saved. Check the new fee and save again.';
+
+  @override
+  String get directRecorded => 'Direct sale saved';
+
+  @override
+  String get directEmpty => 'No direct sales yet';
+
+  @override
+  String get directCancelSale => 'Cancel sale';
+
+  @override
+  String get directKeepSale => 'Keep the sale';
+
+  @override
+  String get directCancelAsk =>
+      'Cancel this sale? Its tickets stop working. What happens to the seats?';
+
+  @override
+  String get directBackOnSale => 'Put the seats back on sale';
+
+  @override
+  String get directKeepHold => 'Keep the seats on hold for me';
+
+  @override
+  String get directCancelDone => 'Sale cancelled';
+
+  @override
+  String get directOutcomeOnSale => 'Seats back on sale';
+
+  @override
+  String get directOutcomeOnHold => 'Seats on hold';
+
+  @override
+  String directRecordedBy(String name) {
+    return 'Recorded by $name';
+  }
+
+  @override
+  String directAmountLine(String amount) {
+    return 'Recorded amount $amount';
+  }
+
+  @override
+  String directFeeLine(String fee, String listed) {
+    return 'Fee $fee on a listed price of $listed';
+  }
+
+  @override
+  String get directStarted =>
+      'This event has started, so a sale can no longer be cancelled here.';
+
+  @override
+  String tableName(String label) {
+    return 'Table $label';
+  }
+
+  @override
+  String tablesAndPlacesSelected(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      tables,
+      locale: localeName,
+      other: '$tablesText tables',
+      one: '1 table',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      places,
+      locale: localeName,
+      other: '$placesText places',
+      one: '1 place',
+    );
+    return '$_temp0 · $_temp1 selected';
+  }
+
+  @override
+  String tablesAndPlaces(
+    int tables,
+    String tablesText,
+    int places,
+    String placesText,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      tables,
+      locale: localeName,
+      other: '$tablesText tables',
+      one: '1 table',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      places,
+      locale: localeName,
+      other: '$placesText places',
+      one: '1 place',
+    );
+    return '$_temp0 · $_temp1';
+  }
+
+  @override
+  String get revokeWholeTable => 'Revoke whole table';
+
+  @override
+  String revokeWholeConfirm(String count, String table) {
+    return 'Revoke all $count guest tickets of $table?';
+  }
+
+  @override
+  String get paidOutside => 'Paid outside Event 360';
+
+  @override
+  String paidOutsideLine(
+    int count,
+    String countText,
+    int places,
+    String placesText,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countText sales',
+      one: '1 sale',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      places,
+      locale: localeName,
+      other: '$placesText places',
+      one: '1 place',
+    );
+    return '$_temp0 · $_temp1';
+  }
+
+  @override
+  String get paidOutsideCaption =>
+      'Amounts as you recorded them. Not part of sales, commission or what Event 360 owes you.';
+
+  @override
+  String tablesOf(String sold, String total) {
+    return '$sold of $total tables';
+  }
+
+  @override
+  String get directFeesLabel => 'Direct sale fees';
+
+  @override
+  String get receivedLabel => 'Payments received from you';
+
+  @override
+  String get owesNote => 'Later online sales pay this down automatically.';
+
+  @override
+  String get reasonWholeTable => 'A table is sold whole. Select all of it.';
+
+  @override
+  String get reasonTableInUse =>
+      'This table is held or sold, so it cannot be changed now.';
+
+  @override
+  String get reasonAlreadyCheckedIn =>
+      'Someone has already checked in with a ticket of this sale.';
+
+  @override
+  String get reasonFeeChanged => 'The fee changed. Check it again.';
+
+  @override
+  String get reasonEventStarted =>
+      'This event has started, so the sale can no longer be cancelled.';
+
+  @override
+  String get reasonDirectCancelled => 'This sale was already cancelled.';
+
+  @override
+  String get reasonSeatHasNoType =>
+      'Some of those seats have no ticket type yet.';
 }
