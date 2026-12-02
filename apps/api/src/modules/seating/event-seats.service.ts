@@ -83,22 +83,10 @@ export class EventSeatsService {
       UPDATE ticket_types tt SET quota = c.quota, held = c.held, sold = c.sold, offered = c.offered
       FROM (
         SELECT tt2.id,
-          CASE WHEN tt2.unit = 'TABLE'
-            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))
-            ELSE count(*) FILTER (WHERE s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))
-          END::int AS quota,
-          CASE WHEN tt2.unit = 'TABLE'
-            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'CHECKOUT_HOLD')
-            ELSE count(*) FILTER (WHERE s.status = 'CHECKOUT_HOLD')
-          END::int AS held,
-          CASE WHEN tt2.unit = 'TABLE'
-            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'WAITLIST_HOLD')
-            ELSE count(*) FILTER (WHERE s.status = 'WAITLIST_HOLD')
-          END::int AS offered,
-          CASE WHEN tt2.unit = 'TABLE'
-            THEN count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))
-            ELSE count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))
-          END::int AS sold
+          (count(*) FILTER (WHERE tt2.unit = 'SEAT' AND (s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))) + count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt2.unit = 'TABLE' AND (s.status IN ('AVAILABLE', 'CHECKOUT_HOLD', 'WAITLIST_HOLD') OR (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false)))))::int AS quota,
+          (count(*) FILTER (WHERE tt2.unit = 'SEAT' AND s.status = 'CHECKOUT_HOLD') + count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt2.unit = 'TABLE' AND s.status = 'CHECKOUT_HOLD'))::int AS held,
+          (count(*) FILTER (WHERE tt2.unit = 'SEAT' AND s.status = 'WAITLIST_HOLD') + count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt2.unit = 'TABLE' AND s.status = 'WAITLIST_HOLD'))::int AS offered,
+          (count(*) FILTER (WHERE tt2.unit = 'SEAT' AND (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))) + count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt2.unit = 'TABLE' AND (s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))))::int AS sold
         FROM ticket_types tt2
         LEFT JOIN event_seats s ON s.ticket_type_id = tt2.id
         LEFT JOIN tickets t ON t.id = s.ticket_id
@@ -304,14 +292,14 @@ export class EventSeatsService {
           count(*) FILTER (WHERE s.status = 'GUEST_HOLD')::int AS guest,
           count(*) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS sold,
           count(*) FILTER (WHERE s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS comp,
-          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'AVAILABLE')::int AS t_available,
-          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'CHECKOUT_HOLD')::int AS t_held,
-          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'GUEST_HOLD')::int AS t_guest,
-          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS t_sold,
-          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS t_comp,
-          count(DISTINCT (s.section_key, s.row_label))::int AS t_total
-        FROM event_seats s LEFT JOIN tickets t ON t.id = s.ticket_id
-        WHERE s.event_id = ${eventId}::uuid AND s.ticket_type_id IS NOT NULL
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE' AND s.status = 'AVAILABLE')::int AS t_available,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE' AND s.status = 'CHECKOUT_HOLD')::int AS t_held,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE' AND s.status = 'GUEST_HOLD')::int AS t_guest,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE' AND s.status = 'SOLD' AND NOT COALESCE(t.is_complimentary, false))::int AS t_sold,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE' AND s.status = 'SOLD' AND COALESCE(t.is_complimentary, false))::int AS t_comp,
+          count(DISTINCT (s.section_key, s.row_label)) FILTER (WHERE tt.unit = 'TABLE')::int AS t_total
+        FROM event_seats s JOIN ticket_types tt ON tt.id = s.ticket_type_id LEFT JOIN tickets t ON t.id = s.ticket_id
+        WHERE s.event_id = ${eventId}::uuid
         GROUP BY s.ticket_type_id`,
       this.prisma.ticketType.findMany({ where: { eventId }, orderBy: [{ priceMmk: 'asc' }, { id: 'asc' }], select: { id: true, color: true, unit: true, _count: { select: { eventSeats: true } } } }),
     ]);
@@ -414,8 +402,9 @@ export class EventSeatsService {
         tableSizes.set(s.ticketTypeId, m);
       }
     }
-    const types = found.filter((t) => rowTypes.has(t.id));
-    const tableTypes = found.filter((t) => !rowTypes.has(t.id));
+    // Only a type whose seats are all table places moves; one with no seat in this layout stays in `types` as before
+    const types = found.filter((t) => rowTypes.has(t.id) || !tableSizes.has(t.id));
+    const tableTypes = found.filter((t) => !rowTypes.has(t.id) && tableSizes.has(t.id));
     const typeIndex = new Map([...types, ...tableTypes].map((t, i) => [t.id, i]));
     const seatTypes = new Array<string>(index.size).fill('-');
     const status = new Array<string>(index.size).fill('U');

@@ -7,6 +7,7 @@ import { MicroCache, publicCacheMs } from '../../common/micro-cache';
 import { currentPrice, nextStep } from '../payments/pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { reserveFreed } from '../waitlist/waitlist-stock';
+import { shareLockEvent } from '../seating/seat-claims';
 import { randomUUID } from 'crypto';
 import { effectiveGroups, toGroupDto, toInfoCardDto } from './conference-groups';
 import { COMPANY_ORDER, toCompanyDto } from '../community/companies';
@@ -108,6 +109,9 @@ const PRACTICAL = [
   'ageMin', 'dressCode', 'dressCodeMy', 'languages', 'languagesMy', 'parking', 'parkingMy',
   'accessibility', 'accessibilityMy', 'whatToBring', 'whatToBringMy', 'terms', 'termsMy', 'refundPolicy', 'refundPolicyMy',
 ] as const;
+
+/** A ticket type row as the API shows it: `unit` only when it is TABLE (every other response is as before tables). */
+const typeRow = <T extends { unit: string }>({ unit, ...rest }: T) => (unit === 'TABLE' ? { ...rest, unit } : rest);
 
 @Injectable()
 export class EventsService implements OnModuleDestroy {
@@ -455,7 +459,7 @@ export class EventsService implements OnModuleDestroy {
       },
     });
     await this.recomputeIsFree(eventId);
-    return { ...t, priceMmk: mmk(t.priceMmk) };
+    return { ...typeRow(t), priceMmk: mmk(t.priceMmk) };
   }
 
   async updateTicketType(organizationId: string, eventId: string, ticketTypeId: string, dto: UpdateTicketTypeDto) {
@@ -468,12 +472,15 @@ export class EventsService implements OnModuleDestroy {
     const updated = await this.prisma.$transaction(async (tx) => {
       // The counter row first (lock order: standing ticket_types), so the quota check and a raise's reservation for
       // the waitlist see the counters checkouts and releases leave behind
+      // A unit change first takes the event row share lock (lock order step 2, as checkouts do): it excludes seat
+      // assignment and map changes (FOR UPDATE), so the type cannot gain seats between the check and the write
+      if (dto.unit !== undefined && dto.unit !== t.unit) await shareLockEvent(tx, eventId);
       const [c] = await tx.$queryRaw<{ quota: number; sold: number; held: number; offered: number }[]>`
         SELECT quota, sold, held, offered FROM ticket_types WHERE id = ${ticketTypeId}::uuid FOR NO KEY UPDATE`;
       const taken = c.sold + c.held + c.offered;
       if (dto.unit !== undefined && dto.unit !== t.unit) {
         // The unit is what the seats were assigned, sold and queued for: it stays once the type has been used
-        const used = taken > 0 || (await tx.eventSeat.count({ where: { ticketTypeId } })) > 0 || (await tx.waitlistEntry.count({ where: { ticketTypeId, status: { in: ['WAITING', 'OFFERED'] } } })) > 0;
+        const used = taken > 0 || (await tx.eventSection.count({ where: { ticketTypeId } })) > 0 || (await tx.eventSeat.count({ where: { ticketTypeId } })) > 0 || (await tx.waitlistEntry.count({ where: { ticketTypeId, status: { in: ['WAITING', 'OFFERED'] } } })) > 0;
         if (used) throw new ConflictException({ message: 'The unit of a ticket type cannot change once it has seats, sales, holds or a waiting list', reasonCode: 'UNIT_LOCKED' });
       }
       if (dto.quota !== undefined && dto.quota < taken) throw new BadRequestException(`Quota cannot be below the ${taken} tickets already issued or reserved`);
@@ -497,7 +504,7 @@ export class EventsService implements OnModuleDestroy {
       return tx.ticketType.findUniqueOrThrow({ where: { id: ticketTypeId } });
     });
     await this.recomputeIsFree(eventId);
-    return { ...updated, priceMmk: mmk(updated.priceMmk) };
+    return { ...typeRow(updated), priceMmk: mmk(updated.priceMmk) };
   }
 
   /**

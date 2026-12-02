@@ -31,6 +31,9 @@ class InviteMemberDto {
   @ApiProperty({ enum: INVITABLE_ROLES }) @IsIn(INVITABLE_ROLES) role: OrgRole;
 }
 
+/** `directSaleFeeBp` appears in an organization body only when the admin has set a fee (others are as before tables). */
+const feeShown = <T extends { directSaleFeeBp: number }>({ directSaleFeeBp, ...rest }: T) => (directSaleFeeBp ? { ...rest, directSaleFeeBp } : rest);
+
 @Injectable()
 export class OrganizationsService {
   constructor(
@@ -54,14 +57,16 @@ export class OrganizationsService {
       orgRole: 'ORG_OWNER',
       invitedById: adminId,
     });
-    return { organization: org, inviteUrl: invite.url, inviteExpiresAt: invite.expiresAt };
+    return { organization: feeShown(org), inviteUrl: invite.url, inviteExpiresAt: invite.expiresAt };
   }
 
   list() {
-    return this.prisma.organization.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: { _count: { select: { events: true, members: true } } },
-    });
+    return this.prisma.organization
+      .findMany({
+        orderBy: { createdAt: 'desc' },
+        include: { _count: { select: { events: true, members: true } } },
+      })
+      .then((rows) => rows.map(feeShown));
   }
 
   async get(id: string) {
@@ -74,19 +79,21 @@ export class OrganizationsService {
       },
     });
     if (!org) throw new NotFoundException();
-    return org;
+    return feeShown(org);
   }
 
   /** Approving KYC makes the organizer "verified": their events then publish without review. */
   setKyc(id: string, dto: SetKycDto) {
-    return this.prisma.organization.update({
+    return this.prisma.organization
+      .update({
       where: { id },
       data: {
         kycStatus: dto.status,
         kycNote: dto.note ?? null,
         verifiedAt: dto.status === 'APPROVED' ? new Date() : null,
       },
-    });
+    })
+      .then(feeShown);
   }
 
   async inviteMember(organizationId: string, dto: InviteMemberDto, invitedById: string) {

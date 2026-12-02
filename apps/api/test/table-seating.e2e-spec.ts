@@ -4,7 +4,6 @@
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { execSync } from 'child_process';
 import { randomBytes, randomInt } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -113,13 +112,15 @@ run('Table seating: ticket types, assignments, counters', () => {
     await assign(id, [{ sectionKey: 'S', ticketTypeId: std }, { sectionKey: 'B', ticketTypeId: floor }]).expect(200);
     const before = await prisma.ticketType.findMany({ where: { eventId: id }, orderBy: { id: 'asc' } });
     expect(before.map((t) => t.quota).sort()).toEqual([20, 50]);
-    // The migration's own statements, then the schema push, change nothing about rows that were there
-    execSync('npx prisma db push --skip-generate', { cwd: join(__dirname, '..'), env: { ...process.env, DIRECT_DATABASE_URL: process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL }, stdio: 'pipe' });
+    // Counters stay as they are for rows and standing; the new columns hold their defaults
     const after = await prisma.ticketType.findMany({ where: { eventId: id }, orderBy: { id: 'asc' } });
     expect(after).toEqual(before);
     for (const t of after) expect(t.unit).toBe('SEAT');
-    expect(await prisma.organization.count({ where: { directSaleFeeBp: { not: 0 } } })).toBe(0);
-    expect(await prisma.ticketType.count({ where: { unit: 'TABLE', event: { organization: { name: { not: { startsWith: 'Table Org' } } } } } })).toBe(0);
+    expect((await prisma.organization.findUniqueOrThrow({ where: { id: orgId } })).directSaleFeeBp).toBe(0);
+    // responses of such types and organizations are as before: no `unit`, no fee key
+    const patched = await http.patch(`${base(id)}/ticket-types/${std}`).set(O).send({ name: 'Std 2' }).expect(200);
+    expect('unit' in patched.body).toBe(false);
+    expect('directSaleFeeBp' in (await http.get(`/v1/admin/organizations/${orgId}`).set(A).expect(200)).body).toBe(false);
   });
 
   it('TABLE type only on tables', async () => {
@@ -264,7 +265,8 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect(t).toMatchObject({ unit: 'TABLE', maxPerOrder: 2 });
       expect((await addType(id, { name: 'T3', priceMmk: 100, quota: 1, unit: 'TABLE', maxPerOrder: 3 })).maxPerOrder).toBe(3);
       const s = await addType(id, { name: 'S', priceMmk: 100, quota: 1 });
-      expect(s).toMatchObject({ unit: 'SEAT', maxPerOrder: 10 });
+      expect(s).toMatchObject({ maxPerOrder: 10 });
+      expect('unit' in s).toBe(false);
       await http.post(`${base(id)}/ticket-types`).set(O).send({ name: 'Bad', priceMmk: 1, quota: 1, unit: 'BOX' }).expect(400);
     });
 
@@ -320,6 +322,25 @@ run('Table seating: ticket types, assignments, counters', () => {
     const t = (await http.get(`/v1/events/${only.id}/seats`).expect(200)).body;
     expect(t.types).toEqual([]);
     expect(t.tableTypes.map((x: any) => x.id)).toEqual([only.x]);
+  });
+
+  it('a rows-only event never gains tableTypes, and a type without seats stays in types', async () => {
+    const ev = await ballroomEvent('Rows only keys', rowsVersion);
+    await assign(ev.id, [{ sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+    await publish(ev.id);
+    const a = (await http.get(`/v1/events/${ev.id}/seats`).expect(200)).body;
+    expect('tableTypes' in a).toBe(false);
+    expect(a.types.map((t: any) => t.id)).toEqual([ev.r]);
+  });
+
+  it('unit stays locked while a rule names the type, even with every seat sold under another type', async () => {
+    const ev = await ballroomEvent('Rule locks');
+    await assign(ev.id, [{ sectionKey: 'T', ticketTypeId: ev.y }]).expect(200);
+    // the seats leave the type (sold under another one), the rule stays
+    await prisma.eventSeat.updateMany({ where: { eventId: ev.id }, data: { ticketTypeId: ev.r, status: 'SOLD' } });
+    expect(await prisma.eventSeat.count({ where: { ticketTypeId: ev.y } })).toBe(0);
+    const r = await http.patch(`${base(ev.id)}/ticket-types/${ev.y}`).set(O).send({ unit: 'TABLE' }).expect(409);
+    expect(r.body.reasonCode).toBe('UNIT_LOCKED');
   });
 
   it('a TABLE type is never sold by quantity', async () => {
