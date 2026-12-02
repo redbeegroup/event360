@@ -1,6 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { AuthService, REFRESH_GRACE_SECONDS } from './auth.service';
 
 /** Minimal in-memory Prisma double covering the calls AuthService makes. */
@@ -69,7 +70,7 @@ function makePrisma() {
     },
     refreshToken: {
       create: async ({ data }: any) => {
-        const row = { id: id(), revokedAt: null, rotatedAt: null, graceUsedAt: null, ...data };
+        const row = { id: id(), revokedAt: null, rotatedAt: null, graceUsedAt: null, parentId: null, ...data };
         refresh.push(row);
         return row;
       },
@@ -77,6 +78,13 @@ function makePrisma() {
         const r = refresh.find((x) => x.tokenHash === where.tokenHash);
         return r ? { ...r, user: users.find((u) => u.id === r.userId) } : null;
       },
+      findFirst: async ({ where }: any) =>
+        refresh.find(
+          (r) =>
+            r.parentId === where.parentId &&
+            (where.id?.not === undefined || r.id !== where.id.not) &&
+            (where.rotatedAt?.not !== null || r.rotatedAt !== null),
+        ) ?? null,
       updateMany: async ({ where, data }: any) => {
         const rows = refresh.filter(
           (r) =>
@@ -89,27 +97,37 @@ function makePrisma() {
       },
     },
     // The raw statements AuthService runs, matched by their SQL and applied with the double's own clock (`clock`),
-    // standing in for the database's now(). The real SQL is exercised in test/auth-grace.e2e-spec.ts.
-    $queryRaw: async (strings: TemplateStringsArray) => {
-      if (!/FROM users WHERE id = .* FOR NO KEY UPDATE/.test(strings.join('?'))) throw new Error(`unexpected query: ${strings.join('?')}`);
+    // standing in for the database clock. The real SQL is exercised in test/auth-grace.e2e-spec.ts.
+    $queryRaw: async (strings: TemplateStringsArray, ...values: any[]) => {
+      const sql = Prisma.sql(strings, ...values).text;
+      if (!/FROM users WHERE id = \$1::uuid FOR NO KEY UPDATE/.test(sql)) throw new Error(`unexpected query: ${sql}`);
       return [];
     },
-    $executeRaw: async (strings: TemplateStringsArray, ...values: any[]) => {
-      const sql = strings.join('?').replace(/\s+/g, ' ');
+    $executeRaw: async (strings: TemplateStringsArray, ...rest: any[]) => {
+      const q = Prisma.sql(strings, ...rest);
+      const values = q.values as any[];
+      const sql = q.text.replace(/\s+/g, ' ').replaceAll(`(statement_timestamp() AT TIME ZONE 'UTC')`, 'NOW').trim();
       const now = new Date(clock.now);
-      const inWindow = (r: any, seconds: number) => r.rotatedAt !== null && r.rotatedAt.getTime() > now.getTime() - seconds * 1000;
+      const window = 'rotated_at > NOW - make_interval(secs => $2::int)';
+      const inWindow = (r: any) => r.rotatedAt !== null && r.rotatedAt.getTime() > now.getTime() - values[1] * 1000;
       let rows: any[];
-      if (/SET revoked_at = now\(\), rotated_at = now\(\) WHERE id = \?::uuid AND revoked_at IS NULL$/.test(sql)) {
+      if (sql === 'UPDATE refresh_tokens SET revoked_at = NOW, rotated_at = NOW WHERE id = $1::uuid AND revoked_at IS NULL') {
         rows = refresh.filter((r) => r.id === values[0] && r.revokedAt === null);
         rows.forEach((r) => Object.assign(r, { revokedAt: now, rotatedAt: now }));
-      } else if (/SET grace_used_at = now\(\) WHERE id = \?::uuid AND grace_used_at IS NULL AND rotated_at > /.test(sql)) {
-        rows = refresh.filter((r) => r.id === values[0] && r.graceUsedAt === null && inWindow(r, values[1]));
+      } else if (sql === `UPDATE refresh_tokens SET grace_used_at = NOW WHERE id = $1::uuid AND grace_used_at IS NULL AND ${window}`) {
+        rows = refresh.filter((r) => r.id === values[0] && r.graceUsedAt === null && inWindow(r));
         rows.forEach((r) => Object.assign(r, { graceUsedAt: now }));
-      } else if (/SET revoked_at = COALESCE\(revoked_at, now\(\)\), grace_used_at = COALESCE\(grace_used_at, now\(\)\) WHERE user_id = \?::uuid/.test(sql)) {
+      } else if (sql === 'UPDATE refresh_tokens SET revoked_at = NOW, grace_used_at = COALESCE(grace_used_at, NOW) WHERE id = $1::uuid AND revoked_at IS NULL') {
+        rows = refresh.filter((r) => r.id === values[0] && r.revokedAt === null);
+        rows.forEach((r) => Object.assign(r, { revokedAt: now, graceUsedAt: r.graceUsedAt ?? now }));
+      } else if (
+        sql ===
+        'UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW), grace_used_at = COALESCE(grace_used_at, NOW) WHERE user_id = $1::uuid AND (revoked_at IS NULL OR grace_used_at IS NULL)'
+      ) {
         rows = refresh.filter((r) => r.userId === values[0] && (r.revokedAt === null || r.graceUsedAt === null));
         rows.forEach((r) => Object.assign(r, { revokedAt: r.revokedAt ?? now, graceUsedAt: r.graceUsedAt ?? now }));
-      } else if (/SET grace_used_at = now\(\) WHERE user_id = \?::uuid AND grace_used_at IS NULL AND rotated_at > /.test(sql)) {
-        rows = refresh.filter((r) => r.userId === values[0] && r.graceUsedAt === null && inWindow(r, values[1]));
+      } else if (sql === `UPDATE refresh_tokens SET grace_used_at = NOW WHERE user_id = $1::uuid AND grace_used_at IS NULL AND ${window}`) {
+        rows = refresh.filter((r) => r.userId === values[0] && r.graceUsedAt === null && inWindow(r));
         rows.forEach((r) => Object.assign(r, { graceUsedAt: now }));
       } else {
         throw new Error(`unexpected statement: ${sql}`);
@@ -185,15 +203,37 @@ describe('AuthService (refresh grace period)', () => {
     expect(REFRESH_GRACE_SECONDS).toBe(60);
   });
 
-  it('a lost-reply retry succeeds once and the first swap\'s pair keeps working', async () => {
+  it('a lost-reply retry succeeds once; its pair keeps working and the unused first pair is revoked quietly', async () => {
     const a = await signIn('09123456789');
-    const b = await svc.refresh(a.refreshToken);
+    const b = await svc.refresh(a.refreshToken); // the reply is lost
     prisma.clock.now += 59_999;
     const c = await svc.refresh(a.refreshToken);
     expect(c.user.id).toBe(a.user.id);
     expect(await jwt.verifyAsync(c.accessToken)).toMatchObject({ sub: a.user.id });
-    await expect(svc.refresh(b.refreshToken)).resolves.toMatchObject({ user: { id: a.user.id } });
-    await expect(svc.refresh(c.refreshToken)).resolves.toMatchObject({ user: { id: a.user.id } });
+    let t = c;
+    for (let i = 0; i < 3; i++) t = await svc.refresh(t.refreshToken);
+    expect(liveTokens(a.user.id)).toHaveLength(1);
+    await expect(svc.refresh(b.refreshToken)).rejects.toThrow('Refresh token reused');
+    expect(liveTokens(a.user.id)).toHaveLength(0);
+  });
+
+  it('the first swap\'s pair and the retry\'s pair exclude each other', async () => {
+    const a = await signIn('09123456789');
+    const b = await svc.refresh(a.refreshToken);
+    const c = await svc.refresh(a.refreshToken);
+    const b2 = await svc.refresh(b.refreshToken);
+    expect(liveTokens(a.user.id).map((r) => r.id)).toHaveLength(1);
+    await expect(svc.refresh(c.refreshToken)).rejects.toThrow('Refresh token reused');
+    expect(liveTokens(a.user.id)).toHaveLength(0);
+    await expect(svc.refresh(b2.refreshToken)).rejects.toThrow('Refresh token reused');
+  });
+
+  it('no retry once the first swap\'s pair has itself been renewed', async () => {
+    const a = await signIn('09123456789');
+    const b = await svc.refresh(a.refreshToken);
+    await svc.refresh(b.refreshToken);
+    await expect(svc.refresh(a.refreshToken)).rejects.toThrow('Refresh token reused');
+    expect(liveTokens(a.user.id)).toHaveLength(0);
   });
 
   it('a second retry ends every session of the user', async () => {

@@ -106,9 +106,13 @@ model RefreshToken {
   rotatedAt   DateTime? @map("rotated_at")
   /// Set when the one retry allowed within the grace period after the swap was used, or the grace was closed.
   graceUsedAt DateTime? @map("grace_used_at")
+  /// The token whose presentation issued this one (null for a sign-in). Two tokens with the same parent (its swap
+  /// and its grace retry) are siblings: renewing one revokes the other, and both being renewed is reuse.
+  parentId    String?   @map("parent_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at")
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([parentId])
   @@map("refresh_tokens")
 }
 

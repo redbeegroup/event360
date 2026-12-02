@@ -8,7 +8,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import type { OrgRole, PlatformRole, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { OrgRole, PlatformRole } from '@prisma/client';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { hashPassword, verifyPassword } from '../../common/util';
 import { SmsService } from '../notifications/sms.service';
@@ -27,6 +28,14 @@ const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
  * seconds (database clock), so a lost reply does not sign the person out. Anything else is treated as reuse.
  */
 export const REFRESH_GRACE_SECONDS = 60;
+/**
+ * The database clock when the statement runs (not when the transaction began, so a lock wait cannot stretch the
+ * window), in UTC: the columns are `timestamp(3)` without time zone and Prisma writes dates there in UTC.
+ */
+const DB_NOW = Prisma.sql`(statement_timestamp() AT TIME ZONE 'UTC')`;
+/** Whether a token swapped at `rotatedAt` is still within the grace period at `now`: strictly under 60 s. */
+export const graceWindowOpen = (rotatedAt: Prisma.Sql, now: Prisma.Sql) =>
+  Prisma.sql`${rotatedAt} > ${now} - make_interval(secs => ${REFRESH_GRACE_SECONDS}::int)`;
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 export interface TokenPair {
@@ -130,11 +139,14 @@ export class AuthService {
   /**
    * Swaps a refresh token for a new pair. A token swapped by a normal refresh may be presented once more within
    * REFRESH_GRACE_SECONDS of the swap (a lost reply: the app retries with the key it still holds) and gets a fresh
-   * pair, while the pair from the first swap stays valid. Any other presentation of a revoked token (a second retry,
-   * one at or after the grace period, or a token revoked by sign-out or reuse detection) is treated as theft:
-   * every refresh token of the user is revoked and their grace closed. Every check is a conditional update on the
-   * database clock, under a lock on the user row, so concurrent presentations cannot both pass and a pair being
-   * issued is never missed by a concurrent revocation.
+   * pair. The pair from the swap and the pair from that retry are siblings (same parent) and exclude each other:
+   * renewing one revokes the other quietly, in the reuse state (`rotated_at` null, so it never gets grace), and a
+   * sibling found already renewed means two branches are in use. Any other presentation of a revoked token (a second
+   * retry, one at or after the grace period, a retry once the swap's own pair was renewed, a token revoked by
+   * sign-out, by reuse detection or as a sibling) is treated as theft: every refresh token of the user is revoked and
+   * their grace closed. Every change is a conditional update on the database clock (UTC, as Prisma stores dates),
+   * under a lock on the user row, so concurrent presentations cannot both pass and a revocation never misses a pair
+   * being issued.
    */
   async refresh(refreshToken: string): Promise<TokenPair> {
     const stored = await this.prisma.refreshToken.findUnique({
@@ -147,20 +159,46 @@ export class AuthService {
     const pair = await this.prisma.$transaction(async (tx) => {
       await this.lockUser(tx, stored.userId);
       const rotated = await tx.$executeRaw`
-        UPDATE refresh_tokens SET revoked_at = now(), rotated_at = now() WHERE id = ${stored.id}::uuid AND revoked_at IS NULL`;
-      if (rotated === 1) return this.issueTokens(stored.user, tx);
-      const graced = await tx.$executeRaw`
-        UPDATE refresh_tokens SET grace_used_at = now() WHERE id = ${stored.id}::uuid AND grace_used_at IS NULL
-          AND rotated_at > now() - make_interval(secs => ${REFRESH_GRACE_SECONDS}::int)`;
-      if (graced === 1) return this.issueTokens(stored.user, tx);
+        UPDATE refresh_tokens SET revoked_at = ${DB_NOW}, rotated_at = ${DB_NOW}
+          WHERE id = ${stored.id}::uuid AND revoked_at IS NULL`;
+      if (rotated === 1) {
+        if (await this.endSibling(tx, stored)) return this.issueTokens(stored.user, tx, stored.id);
+      } else {
+        // A retry is only for a swap whose pair was never used: once that pair was renewed, this is a second branch
+        const branchInUse = await tx.refreshToken.findFirst({ where: { parentId: stored.id, rotatedAt: { not: null } }, select: { id: true } });
+        if (!branchInUse) {
+          const graced = await tx.$executeRaw`
+            UPDATE refresh_tokens SET grace_used_at = ${DB_NOW}
+              WHERE id = ${stored.id}::uuid AND grace_used_at IS NULL AND ${graceWindowOpen(Prisma.sql`rotated_at`, DB_NOW)}`;
+          if (graced === 1) return this.issueTokens(stored.user, tx, stored.id);
+        }
+      }
       // Reuse of a revoked token → likely theft: revoke the whole family for this user and close every grace.
       await tx.$executeRaw`
-        UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, now()), grace_used_at = COALESCE(grace_used_at, now())
+        UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ${DB_NOW}), grace_used_at = COALESCE(grace_used_at, ${DB_NOW})
           WHERE user_id = ${stored.userId}::uuid AND (revoked_at IS NULL OR grace_used_at IS NULL)`;
       return null; // thrown after the commit, so the revocation is kept
     });
     if (!pair) throw new UnauthorizedException('Refresh token reused');
     return pair;
+  }
+
+  /**
+   * After a normal swap of `token`: revokes its sibling quietly (the other pair from the same parent's swap or
+   * retry). Returns false when the sibling had already been renewed itself: two branches in use, which is reuse.
+   */
+  private async endSibling(tx: Prisma.TransactionClient, token: { id: string; parentId: string | null }): Promise<boolean> {
+    if (!token.parentId) return true;
+    const sibling = await tx.refreshToken.findFirst({
+      where: { parentId: token.parentId, id: { not: token.id } },
+      select: { id: true, rotatedAt: true },
+    });
+    if (!sibling) return true;
+    if (sibling.rotatedAt) return false;
+    await tx.$executeRaw`
+      UPDATE refresh_tokens SET revoked_at = ${DB_NOW}, grace_used_at = COALESCE(grace_used_at, ${DB_NOW})
+        WHERE id = ${sibling.id}::uuid AND revoked_at IS NULL`;
+    return true;
   }
 
   /**
@@ -175,8 +213,8 @@ export class AuthService {
       await this.lockUser(tx, stored.userId);
       await tx.refreshToken.updateMany({ where: { tokenHash, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.$executeRaw`
-        UPDATE refresh_tokens SET grace_used_at = now() WHERE user_id = ${stored.userId}::uuid AND grace_used_at IS NULL
-          AND rotated_at > now() - make_interval(secs => ${REFRESH_GRACE_SECONDS}::int)`;
+        UPDATE refresh_tokens SET grace_used_at = ${DB_NOW}
+          WHERE user_id = ${stored.userId}::uuid AND grace_used_at IS NULL AND ${graceWindowOpen(Prisma.sql`rotated_at`, DB_NOW)}`;
     });
   }
 
@@ -315,6 +353,7 @@ export class AuthService {
   private async issueTokens(
     user: { id: string; phone: string | null; platformRoles: string[] },
     db: Prisma.TransactionClient = this.prisma,
+    parentId: string | null = null,
   ): Promise<TokenPair> {
     const accessToken = await this.jwt.signAsync({ sub: user.id, roles: user.platformRoles });
     const refreshToken = randomBytes(48).toString('base64url');
@@ -323,6 +362,7 @@ export class AuthService {
         userId: user.id,
         tokenHash: sha256(refreshToken),
         expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+        parentId,
       },
     });
     return {
