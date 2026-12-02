@@ -61,6 +61,26 @@
       }
     }
   },
+  "remainingTables": "{count, plural, =1{1 table left} other{{n} tables left}}",
+  "@remainingTables": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "tableLimitOrder": "You can buy up to {n} tables for this event",
+  "@tableLimitOrder": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "waitlistNoTables": "Waiting lists are not offered for tables",
   "tickets": "Tickets",
   "about": "About",
   "organizer": "Organizer",

@@ -118,6 +118,19 @@ class L10nMy extends L10n {
   }
 
   @override
+  String remainingTables(int count, String n) {
+    return 'စားပွဲ $n လုံး ကျန်';
+  }
+
+  @override
+  String tableLimitOrder(String n) {
+    return 'ဤပွဲအတွက် စားပွဲ $n လုံးအထိ ဝယ်နိုင်ပါသည်';
+  }
+
+  @override
+  String get waitlistNoTables => 'စားပွဲများအတွက် စောင့်ဆိုင်းစာရင်း မရှိပါ';
+
+  @override
   String get tickets => 'လက်မှတ်များ';
 
   @override

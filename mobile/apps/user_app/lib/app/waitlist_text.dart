@@ -21,6 +21,8 @@ String waitlistErrorText(L10n t, Object error) {
       return t.waitlistCheckoutPending;
     case 'OFFER_CLOSED':
       return t.offerClosed;
+    case 'NO_WAITLIST_FOR_TABLES':
+      return t.waitlistNoTables;
     case 'NOT_WAITING':
       return t.waitlistNotIn;
     default:

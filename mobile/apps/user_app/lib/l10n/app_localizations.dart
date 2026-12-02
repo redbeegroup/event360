@@ -295,6 +295,24 @@ abstract class L10n {
   /// **'{n} left'**
   String remaining(String n);
 
+  /// No description provided for @remainingTables.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 table left} other{{n} tables left}}'**
+  String remainingTables(int count, String n);
+
+  /// No description provided for @tableLimitOrder.
+  ///
+  /// In en, this message translates to:
+  /// **'You can buy up to {n} tables for this event'**
+  String tableLimitOrder(String n);
+
+  /// No description provided for @waitlistNoTables.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting lists are not offered for tables'**
+  String get waitlistNoTables;
+
   /// No description provided for @tickets.
   ///
   /// In en, this message translates to:

@@ -118,6 +118,25 @@ class L10nEn extends L10n {
   }
 
   @override
+  String remainingTables(int count, String n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$n tables left',
+      one: '1 table left',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String tableLimitOrder(String n) {
+    return 'You can buy up to $n tables for this event';
+  }
+
+  @override
+  String get waitlistNoTables => 'Waiting lists are not offered for tables';
+
+  @override
   String get tickets => 'Tickets';
 
   @override

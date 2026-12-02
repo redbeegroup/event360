@@ -1186,3 +1186,6 @@
 "perTable","per table","စားပွဲတစ်လုံးလျှင်","site"
 "pricePerTable","{p} per table","စားပွဲတစ်လုံးလျှင် {p}","site"
 "tablesFrom","Tables from {p}","စားပွဲ {p} မှ","site"
+"remainingTables","{n} tables left (1 table left)","စားပွဲ {n} လုံး ကျန်","user app"
+"tableLimitOrder","You can buy up to {n} tables for this event","ဤပွဲအတွက် စားပွဲ {n} လုံးအထိ ဝယ်နိုင်ပါသည်","user app"
+"waitlistNoTables","Waiting lists are not offered for tables","စားပွဲများအတွက် စောင့်ဆိုင်းစာရင်း မရှိပါ","user app"

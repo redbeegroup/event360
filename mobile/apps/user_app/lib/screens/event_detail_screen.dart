@@ -75,7 +75,7 @@ class _Detail extends ConsumerWidget {
     final entries = ref.watch(waitlistProvider).value ?? const <WaitlistEntry>[];
     final waitlistType = canRegister || canChooseSeats || ended || cancelled
         ? null
-        : e.ticketTypes.where((tt) => tt.soldOut && activeEntryFor(entries, tt.id) == null).firstOrNull;
+        : e.ticketTypes.where((tt) => tt.soldOut && !tt.isTable && activeEntryFor(entries, tt.id) == null).firstOrNull;
     final bold = theme.textTheme.titleLarge;
     final dark = theme.brightness == Brightness.dark;
     void open(Uri uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -278,7 +278,7 @@ class _Detail extends ConsumerWidget {
                         if (MediaQuery.textScalerOf(context).scale(1) < 1.5) ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.4), child: priceText(tt)),
                       ]),
                     ),
-                    if (tt.soldOut && !ended && !cancelled) _WaitlistRow(event: e, type: tt),
+                    if (tt.soldOut && !tt.isTable && !ended && !cancelled) _WaitlistRow(event: e, type: tt),
                   ],
                 ]),
               ),

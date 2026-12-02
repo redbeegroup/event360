@@ -571,6 +571,10 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
         // Part of a table that is sold whole (the map may be out of date): say so in our own text and refresh
         setState(() => _error = t.wholeTableOnly);
         await _load(force: true);
+      } else if (e.reasonCode == 'TABLE_LIMIT') {
+        // The per-person table limit: our own text with the server's number, not its English message
+        final limit = (e.details?['limit'] as num?)?.toInt();
+        setState(() => _error = limit == null ? e.message : t.tableLimitOrder(formatCount(limit, ref.read(langProvider))));
       } else if (e.reasonCode == 'OFFER_CLOSED') {
         // The offer ran out or was used meanwhile: explained in our own text; the offer list is refreshed
         setState(() => _error = waitlistErrorText(t, e));
@@ -1028,8 +1032,16 @@ class _BestSheetState extends ConsumerState<_BestSheet> {
             groupValue: _type,
             onChanged: widget.available[i] > 0 && !_busy ? (v) => setState(() => _type = v!) : null,
             title: Text(widget.types[i].label(lang)),
-            subtitle: Text(t.remaining(formatCount(widget.available[i], lang))),
-            secondary: Text(t.mmk(formatAmount(widget.types[i].priceMmk, lang)), style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(widget.types[i].isTable ? t.remainingTables(widget.available[i], formatCount(widget.available[i], lang)) : t.remaining(formatCount(widget.available[i], lang))),
+            // "per table" makes the price longer: it wraps inside a bounded box instead of eating the tile
+            secondary: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.35),
+              child: Text(
+                widget.types[i].isTable ? t.pricePerTable(t.mmk(formatAmount(widget.types[i].priceMmk, lang))) : t.mmk(formatAmount(widget.types[i].priceMmk, lang)),
+                textAlign: TextAlign.end,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
         Row(children: [
           Expanded(child: Text(widget.types[_type].isTable ? t.tablesQuantityLabel : t.quantity)),

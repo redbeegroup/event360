@@ -9,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:user_app/app/providers.dart';
 import 'package:user_app/main.dart';
 import 'package:user_app/app/push.dart';
+import 'package:user_app/app/waitlist_text.dart';
+import 'package:user_app/l10n/app_localizations_en.dart';
+import 'package:user_app/l10n/app_localizations_my.dart';
 import 'package:user_app/screens/checkout_screen.dart' show openPaymentUrlProvider;
 import 'package:user_app/screens/seat_picker_screen.dart';
 
@@ -61,13 +64,17 @@ class TableApi extends FakeApi {
   @override
   Future<EventSummary> event(String idOrSlug) async {
     if (!idOrSlug.startsWith('tabled')) return super.event(idOrSlug);
-    Map<String, dynamic> tt(String id, String name, String? my, int price, int maxPer, {bool table = false, bool seated = true}) => {
-          'id': id, 'name': name, 'nameMy': my, 'priceMmk': price, 'quota': 4, 'remaining': 4, 'maxPerOrder': maxPer, 'seated': seated, 'color': '#f2b632', if (table) 'unit': 'TABLE',
+    Map<String, dynamic> tt(String id, String name, String? my, int price, int maxPer, {bool table = false, bool seated = true, int left = 4}) => {
+          'id': id, 'name': name, 'nameMy': my, 'priceMmk': price, 'quota': 4, 'remaining': left, 'maxPerOrder': maxPer, 'seated': seated, 'color': '#f2b632', if (table) 'unit': 'TABLE',
         };
     final types = switch (idOrSlug) {
       // a table type cheaper than the seats, and standing tickets: the seats-from figure must leave the table out
       'tabled-cheap' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 10000, 2, table: true), tt('tt-garden', 'Garden seat', null, 20000, 3), tt('tt-stand', 'Standing', null, 8000, 4, seated: false)],
       'tabled-only' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true), tt('tt-stand', 'Standing', null, 8000, 4, seated: false)],
+      // a sold-out table type alone: no waiting list is offered for tables
+      'tabled-soldout' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true, left: 0)],
+      // a sold-out table type beside a sold-out standing type: only the standing type can be waited for
+      'tabled-soldout-mixed' => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true, left: 0), tt('tt-stand', 'Standing', null, 8000, 4, seated: false, left: 0)],
       _ => [tt('tt-table', 'Gold table', 'ရွှေစားပွဲ', 500000, 2, table: true), tt('tt-garden', 'Garden seat', null, 20000, 3)],
     };
     return EventSummary.fromJson({
@@ -435,6 +442,76 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a sold-out table type is plain Sold out: no waitlist in the bar or under the type', (tester) async {
+    await pumpTables(tester, route: '/event/tabled-soldout');
+    expect(find.byKey(const Key('joinWaitlistBar')), findsNothing);
+    expect(find.text('Join waitlist'), findsNothing);
+    expect(find.text('Sold out'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a sold-out table type is plain Sold out in Myanmar too', (tester) async {
+    await pumpTables(tester, lang: 'my', route: '/event/tabled-soldout');
+    expect(find.byKey(const Key('joinWaitlistBar')), findsNothing);
+    expect(find.text('စောင့်ဆိုင်းစာရင်း ဝင်ရန်'), findsNothing);
+    expect(find.text('ကုန်သွားပါပြီ'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('beside a sold-out table type, a sold-out standing type still has its waitlist', (tester) async {
+    await pumpTables(tester, route: '/event/tabled-soldout-mixed');
+    expect(find.byKey(const Key('joinWaitlistBar')), findsOneWidget);
+    expect(find.byKey(const Key('joinWaitlist-tt-stand')), findsOneWidget);
+    expect(find.byKey(const Key('joinWaitlist-tt-table')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('the waitlist error for a table type reads in both languages', () {
+    final e = ApiException(409, 'No waiting list for tables', reasonCode: 'NO_WAITLIST_FOR_TABLES');
+    expect(waitlistErrorText(L10nEn(), e), 'Waiting lists are not offered for tables');
+    expect(waitlistErrorText(L10nMy(), e), 'စားပွဲများအတွက် စောင့်ဆိုင်းစာရင်း မရှိပါ');
+  });
+
+  testWidgets('Best available prices a table type per table and counts its stock in tables', (tester) async {
+    await pumpTables(tester);
+    await tester.tap(find.byKey(const Key('bestAvailable')));
+    await tester.pumpAndSettle();
+    expect(find.text('500,000 MMK per table'), findsOneWidget);
+    expect(find.text('3 tables left'), findsOneWidget);
+    expect(find.text('20,000 MMK'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Best available in Myanmar reads per table and tables left', (tester) async {
+    await pumpTables(tester, lang: 'my');
+    await tester.tap(find.byKey(const Key('bestAvailable')));
+    await tester.pumpAndSettle();
+    expect(find.text('စားပွဲတစ်လုံးလျှင် ၅၀၀,၀၀၀ ကျပ်'), findsOneWidget);
+    expect(find.text('စားပွဲ ၃ လုံး ကျန်'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the per-person table limit refusal reads in our own text, with the limit', (tester) async {
+    await pumpTables(tester, setup: (a) => a.nextOrderError = ApiException(409, 'You can buy up to 3 tables', reasonCode: 'TABLE_LIMIT', details: {'limit': 3}));
+    await zoomIn(tester);
+    await tapTable(tester, 1);
+    await tester.tap(find.byKey(const Key('seatContinue')));
+    await tester.pumpAndSettle();
+    expect(find.text('You can buy up to 3 tables for this event'), findsOneWidget);
+    expect(find.text('You can buy up to 3 tables'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the table limit refusal in Myanmar', (tester) async {
+    await pumpTables(tester, lang: 'my', setup: (a) => a.nextOrderError = ApiException(409, 'You can buy up to 3 tables', reasonCode: 'TABLE_LIMIT', details: {'limit': 3}));
+    await zoomIn(tester);
+    await tapTable(tester, 1);
+    await tester.tap(find.byKey(const Key('seatContinue')));
+    await tester.pumpAndSettle();
+    expect(find.text('ဤပွဲအတွက် စားပွဲ ၃ လုံးအထိ ဝယ်နိုင်ပါသည်'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('event page in Myanmar prices a table type per table', (tester) async {
     await pumpTables(tester, lang: 'my', route: '/event/tabled-only');
     expect(find.text('စားပွဲတစ်လုံးလျှင် ၅၀၀,၀၀၀ ကျပ်'), findsOneWidget);
@@ -487,6 +564,7 @@ void main() {
       await t.tap(find.byKey(const Key('best-type-0')));
       await t.pumpAndSettle();
     }),
+    'event page, sold-out tables only': (route: '/event/tabled-soldout', setup: null, then: null),
     'event page with table types': (route: '/event/tabled-cheap', setup: null, then: null),
     'event page, kind sheet with tables only': (route: '/event/tabled-only', setup: null, then: (t) async {
       await t.tap(find.byKey(const Key('getTickets')));
