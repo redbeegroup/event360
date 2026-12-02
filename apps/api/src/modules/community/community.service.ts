@@ -22,7 +22,7 @@ import {
 import { ProfilePhotoStore, type StoredPhoto } from './photo-store';
 import { ProfileService } from './profile.service';
 import type { ContactDto } from './profile.dto';
-import { communityWindow, hasRealName, SURE_NAME_SQL, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
+import { communityWindow, hasRealName, READABLE_AFTER_END_MS, SURE_NAME_SQL, USABLE_TICKET_STATUSES, visiblePeopleWhere } from './visibility';
 
 type Ev = { id: string; status: string; endsAt: Date; community: boolean; needsLeads: boolean; companiesPublic: boolean; attendeeListMode: 'OPT_IN' | 'DEFAULT_LISTED' };
 type Access = Ev & { readable: boolean; postingOpen: boolean };
@@ -222,6 +222,43 @@ export class CommunityService {
     return this.summary(userId, e);
   }
 
+  /**
+   * "Where I am listed": the caller's own listing state at each event where the community is open to them (the
+   * holder rule of `access`: a VALID or CHECKED_IN ticket, community on, the window readable). Only the caller's own
+   * row is read; nothing about anyone else. Not ended first (soonest start), then ended (latest end first).
+   */
+  async myListings(userId: string): Promise<{ items: MyListingDto[] }> {
+    const now = new Date();
+    const events = await this.prisma.event.findMany({
+      where: {
+        community: true,
+        status: { not: 'CANCELLED' },
+        endsAt: { gt: new Date(now.getTime() - READABLE_AFTER_END_MS) },
+        ticketTypes: { some: { tickets: { some: { holderUserId: userId, status: { in: [...USABLE_TICKET_STATUSES] } } } } },
+      },
+      select: { id: true, title: true, titleMy: true, startsAt: true, endsAt: true, status: true },
+    });
+    const open = events.filter((e) => communityWindow(e, now).readable);
+    const rows = open.length
+      ? await this.prisma.eventAttendeeListing.findMany({ where: { userId, eventId: { in: open.map((e) => e.id) } }, select: { eventId: true, state: true, source: true } })
+      : [];
+    const mine = new Map(rows.map((r) => [r.eventId, r]));
+    const ended = (e: { endsAt: Date }) => e.endsAt.getTime() <= now.getTime();
+    open.sort((a, b) =>
+      ended(a) !== ended(b)
+        ? Number(ended(a)) - Number(ended(b))
+        : ended(a)
+          ? b.endsAt.getTime() - a.endsAt.getTime() || a.id.localeCompare(b.id)
+          : a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id),
+    );
+    return {
+      items: open.map((e) => {
+        const r = mine.get(e.id);
+        return { eventId: e.id, title: e.title, titleMy: e.titleMy, startsAt: e.startsAt, endsAt: e.endsAt, state: r?.state ?? 'NONE', source: r?.source ?? null };
+      }),
+    };
+  }
+
   // ───────────── people ─────────────
 
   async attendees(userId: string, eventId: string, q: string | undefined, cursor: string | undefined): Promise<{ items: PersonDto[]; nextCursor: string | null }> {
@@ -393,6 +430,17 @@ export class CommunityService {
     }
     return { ok: true };
   }
+}
+
+/** One row of GET /v1/me/listings: the caller's own state only. */
+export interface MyListingDto {
+  eventId: string;
+  title: string;
+  titleMy: string | null;
+  startsAt: Date;
+  endsAt: Date;
+  state: 'NONE' | 'LISTED' | 'HIDDEN' | 'REMOVED';
+  source: 'JOINED' | 'DEFAULT' | null;
 }
 
 type PostRow = PersonRow & { id: string; kind: PostKindName; body: string; created_at: Date };

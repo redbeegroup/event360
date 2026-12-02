@@ -124,6 +124,13 @@ export class RegisterDto {
   listNoticeShown?: boolean;
 }
 
+export class AttendeesQuery {
+  @ApiPropertyOptional({ description: 'Conference guide on: only tickets whose groups (their own or their ticket type\'s) include this group of the event' })
+  @IsOptional()
+  @IsUUID()
+  group?: string;
+}
+
 export class AdminEventsQuery {
   @ApiPropertyOptional({ default: 'SUBMITTED' })
   @IsOptional()

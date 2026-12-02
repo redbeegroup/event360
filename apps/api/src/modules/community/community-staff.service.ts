@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type Profile } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { dryRunResult } from '../../common/dry-run';
 import { MediaService } from '../media/media.module';
 import { EDITABLE_STATUSES, EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -184,9 +185,10 @@ export class CommunityStaffService {
 
   /**
    * Replace-all, matched by id, in one transaction on the locked event row (concurrent saves run one after the
-   * other). 409 while community is off. Re-review when public companies change.
+   * other). 409 while community is off. Re-review when public companies change. `dryRun`: the same checks and the
+   * same comparison under the same lock, then `{ reReviewRequired }` with nothing written and no cache dropped.
    */
-  async replaceCompanies(orgId: string, id: string, items: CompanyItemDto[], orgVerified: boolean) {
+  async replaceCompanies(orgId: string, id: string, items: CompanyItemDto[], orgVerified: boolean, dryRun = false) {
     const given = items.map((x) => x.id).filter((x): x is string => !!x);
     if (new Set(given).size !== given.length) throw new BadRequestException('A company appears twice');
     const rows = items.map((x, sortOrder) => {
@@ -227,6 +229,7 @@ export class CommunityStaffService {
       const after = rows.map((r) => sig(r));
       const changed = before.length !== after.length || before.some((x, i) => x !== after[i]);
       const review = published && e.companiesPublic && changed;
+      if (dryRun) return { event: e, review };
 
       await tx.eventCompany.deleteMany({ where: { eventId: id, id: { notIn: given } } });
       for (const { id: rowId, ...data } of rows) {
@@ -236,6 +239,7 @@ export class CommunityStaffService {
       if (review) await tx.event.update({ where: { id }, data: { status: 'SUBMITTED', submittedAt: new Date() } });
       return { event: e, review };
     }, { timeout: 30_000 });
+    if (dryRun) return dryRunResult(review);
     return this.afterEdit(event, review);
   }
 

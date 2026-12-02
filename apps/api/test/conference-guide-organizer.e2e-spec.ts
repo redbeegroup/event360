@@ -775,18 +775,18 @@ run('Conference guide organizer editors', () => {
       expect([r.body.reReviewRequired, await status(ev)]).toEqual([true, 'SUBMITTED']);
     });
 
-    it('the line-up re-reviews with the switch off on any save, and with it on on a real change', async () => {
+    it('the line-up re-reviews on a real change, with the switch off or on', async () => {
       for (const guide of [false, true]) {
         const ev = await publishedEvent(U, `ReLineup${guide}`);
         if (guide) await on(ev);
         const [p] = await addPerformers(ev, ['P']);
         await setStatus(ev, 'PUBLISHED');
-        const r = await put(ev, 'performers', { items: [{ id: p.id, name: guide ? 'P renamed' : 'P' }] }).expect(200);
+        const r = await put(ev, 'performers', { items: [{ id: p.id, name: 'P renamed' }] }).expect(200);
         expect([r.body.reReviewRequired, await status(ev)]).toEqual([true, 'SUBMITTED']);
       }
     });
 
-    it('line-up with the guide on: only a real change re-reviews; with it off every save does', async () => {
+    it('line-up with the guide on: only a real change re-reviews; with it off too', async () => {
       const ev = await guideEvent('ReLineupReal');
       const ps = (await addPerformers(ev, ['P1', 'P2'])) as any[];
       const [a, b] = ps;
@@ -805,7 +805,7 @@ run('Conference guide organizer editors', () => {
         await prisma.eventPerformer.createMany({ data: [{ id: a.id, eventId: ev.eventId, name: 'P1', sortOrder: 0 }, { id: b.id, eventId: ev.eventId, name: 'P2', sortOrder: 1 }] });
       }
       await prisma.event.update({ where: { id: ev.eventId }, data: { conferenceGuide: false } });
-      expect(await send([A(), B()])).toEqual([true, 'SUBMITTED']); // switch off: today's rule
+      expect(await send([A(), B()])).toEqual([false, 'PUBLISHED']); // switch off: the same comparison
     });
 
     it('groups: added, removed, name, nameMy, color re-review; ticket-type links and order do not', async () => {

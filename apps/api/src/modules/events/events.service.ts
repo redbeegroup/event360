@@ -10,6 +10,7 @@ import { reserveFreed } from '../waitlist/waitlist-stock';
 import { randomUUID } from 'crypto';
 import { effectiveGroups, toGroupDto, toInfoCardDto } from './conference-groups';
 import { COMPANY_ORDER, toCompanyDto } from '../community/companies';
+import { dryRunResult } from '../../common/dry-run';
 import {
   CreateEventDto,
   FaqItemDto,
@@ -45,6 +46,17 @@ export function onPublish(e: Pick<Event, 'community' | 'attendeeListMode' | 'att
 /** True when editing `changed` fields of a PUBLISHED event by an unverified organizer must send it back to review. */
 export function needsReReview(status: EventStatus, orgVerified: boolean, changed: readonly string[]): boolean {
   return status === 'PUBLISHED' && !orgVerified && (REVIEWED_FIELDS as readonly string[]).some((f) => changed.includes(f));
+}
+
+/** "" and a missing value are nothing entered, the same as a stored null. */
+const blank = (v: unknown) => (v === '' || v === undefined ? null : v);
+
+/**
+ * True when a replace-all list (matched by position) differs from what is stored: another count, another order, or
+ * another value in one of `fields` ("" and null alike). The FAQ and gallery editors re-review only then.
+ */
+export function listChanged(before: readonly object[], after: readonly object[], fields: readonly string[]): boolean {
+  return before.length !== after.length || before.some((b, i) => fields.some((f) => blank((b as Record<string, unknown>)[f]) !== blank((after[i] as Record<string, unknown>)[f])));
 }
 
 const cardInclude = {
@@ -364,7 +376,7 @@ export class EventsService implements OnModuleDestroy {
     return this.toDto(e, { full: true, staff: true });
   }
 
-  async update(organizationId: string, id: string, dto: UpdateEventDto, orgVerified: boolean) {
+  async update(organizationId: string, id: string, dto: UpdateEventDto, orgVerified: boolean, dryRun = false) {
     const current = await this.prisma.event.findFirst({ where: { id, organizationId } });
     if (!current) throw new NotFoundException('Event not found');
     if (!EDITABLE.includes(current.status)) throw new ConflictException(`Cannot edit an event that is ${current.status}`);
@@ -379,6 +391,7 @@ export class EventsService implements OnModuleDestroy {
       orgVerified,
       REVIEWED_FIELDS.filter((f) => (dto as Record<string, unknown>)[f] !== undefined),
     );
+    if (dryRun) return dryRunResult(needsReview);
     const { venue, coverImageKey, categoryId, startsAt: _s, endsAt: _e, ...rest } = dto;
     const data: Prisma.EventUpdateInput = {
       ...rest,
@@ -530,22 +543,37 @@ export class EventsService implements OnModuleDestroy {
   }
 
   /** Verified organizers publish directly; others go to the admin review queue. */
+  /**
+   * Takes the event row lock that the community settings save takes (CommunityStaffService.lockEditable), so the
+   * settings onPublish reads cannot change before the status does: a list-mode change during an approval or a
+   * publish either lands first (and is seen) or waits until the event is published.
+   */
+  private async lockEvent(tx: Prisma.TransactionClient, id: string, organizationId?: string) {
+    const locked = organizationId
+      ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`
+      : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!locked.length) throw new NotFoundException('Event not found');
+  }
+
+  /** Verified organizers publish directly; others go to the admin review queue. */
   async submit(organizationId: string, id: string, orgVerified: boolean) {
-    const e = await this.prisma.event.findFirst({ where: { id, organizationId }, include: { ticketTypes: true, venue: true } });
-    if (!e) throw new NotFoundException('Event not found');
-    if (!['DRAFT', 'REJECTED'].includes(e.status)) throw new ConflictException(`Cannot submit an event that is ${e.status}`);
-    const problems: string[] = [];
-    if (e.ticketTypes.length === 0) problems.push('Add at least one ticket type');
-    if (e.endsAt <= new Date()) problems.push('Event has already ended');
-    if (e.format !== 'ONLINE' && !e.venue) problems.push('In-person and hybrid events need a venue');
-    if (problems.length) throw new BadRequestException({ message: 'Event is not ready', problems });
-    const now = new Date();
-    const updated = await this.prisma.event.update({
-      where: { id },
-      data: orgVerified
-        ? { status: 'PUBLISHED', publishedAt: now, submittedAt: now, rejectionReason: null, ...onPublish(e) }
-        : { status: 'SUBMITTED', submittedAt: now, rejectionReason: null },
-      include: staffInclude,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.lockEvent(tx, id, organizationId);
+      const e = await tx.event.findUniqueOrThrow({ where: { id }, include: { ticketTypes: true, venue: true } });
+      if (!['DRAFT', 'REJECTED'].includes(e.status)) throw new ConflictException(`Cannot submit an event that is ${e.status}`);
+      const problems: string[] = [];
+      if (e.ticketTypes.length === 0) problems.push('Add at least one ticket type');
+      if (e.endsAt <= new Date()) problems.push('Event has already ended');
+      if (e.format !== 'ONLINE' && !e.venue) problems.push('In-person and hybrid events need a venue');
+      if (problems.length) throw new BadRequestException({ message: 'Event is not ready', problems });
+      const now = new Date();
+      return tx.event.update({
+        where: { id },
+        data: orgVerified
+          ? { status: 'PUBLISHED', publishedAt: now, submittedAt: now, rejectionReason: null, ...onPublish(e) }
+          : { status: 'SUBMITTED', submittedAt: now, rejectionReason: null },
+        include: staffInclude,
+      });
     });
     return this.toDto(updated, { full: true, staff: true });
   }
@@ -559,8 +587,17 @@ export class EventsService implements OnModuleDestroy {
     return this.toDto(updated, { full: true, staff: true });
   }
 
-  async attendees(organizationId: string, eventId: string) {
+  /**
+   * Every ticket of the event, oldest first; with the guide on, each with its groups. `group` (guide on only, else
+   * 409; a group of this event, else 400): only the tickets whose groups (their own or their type's) include it.
+   */
+  async attendees(organizationId: string, eventId: string, group?: string) {
     const ev = await this.prisma.event.findFirst({ where: { id: eventId, organizationId }, select: { conferenceGuide: true } });
+    if (group !== undefined) {
+      if (!ev) throw new NotFoundException('Event not found');
+      if (!ev.conferenceGuide) throw new ConflictException('The conference guide is switched off for this event');
+      if (!(await this.prisma.eventGroup.count({ where: { id: group, eventId } }))) throw new BadRequestException('Unknown group');
+    }
     const guide = !!ev?.conferenceGuide;
     const rows = await this.prisma.ticket.findMany({
       where: { ticketType: { event: { id: eventId, organizationId } } },
@@ -580,7 +617,8 @@ export class EventsService implements OnModuleDestroy {
     });
     if (!guide) return rows;
     const groups = await effectiveGroups(this.prisma, rows as { id: string; ticketTypeId: string; groupsOverridden: boolean }[]);
-    return rows.map(({ ticketTypeId: _t, groupsOverridden, ...r }: any) => ({ ...r, groups: groups.get(r.id) ?? [], groupsOverridden }));
+    const out = rows.map(({ ticketTypeId: _t, groupsOverridden, ...r }: any) => ({ ...r, groups: groups.get(r.id) ?? [], groupsOverridden }));
+    return group === undefined ? out : out.filter((r) => r.groups.some((g: { id: string }) => g.id === group));
   }
 
   // ───────────── Schedule, lineup, gallery, FAQ (replace-all lists) ─────────────
@@ -605,7 +643,7 @@ export class EventsService implements OnModuleDestroy {
     for (const k of keys) if (k && !this.media.isOwnKey(k)) throw new BadRequestException(`Invalid media key: ${k}`);
   }
 
-  async replaceSessions(organizationId: string, id: string, items: SessionItemDto[], orgVerified: boolean) {
+  async replaceSessions(organizationId: string, id: string, items: SessionItemDto[], orgVerified: boolean, dryRun = false) {
     const { needsReview: published, event } = await this.editableForLists(organizationId, id, orgVerified);
     const guide = event.conferenceGuide;
     for (const x of items) if (new Date(x.endsAt) <= new Date(x.startsAt)) throw new BadRequestException(`"${x.title}": end must be after start`);
@@ -644,6 +682,7 @@ export class EventsService implements OnModuleDestroy {
       });
       needsReview = removed.length > 0 || changed;
     }
+    if (dryRun) return dryRunResult(needsReview);
 
     const links: Prisma.PrismaPromise<unknown>[] = [];
     const writes = items.map(({ id: sid, groupIds, performerIds, kind, kindMy, dressCode, dressCodeMy, doorsAt, note, noteMy, ...x }) => {
@@ -681,8 +720,8 @@ export class EventsService implements OnModuleDestroy {
     if (found !== unique.length) throw new BadRequestException(`Unknown ${what}`);
   }
 
-  async replacePerformers(organizationId: string, id: string, items: PerformerItemDto[], orgVerified: boolean) {
-    const { needsReview: published, event } = await this.editableForLists(organizationId, id, orgVerified);
+  async replacePerformers(organizationId: string, id: string, items: PerformerItemDto[], orgVerified: boolean, dryRun = false) {
+    const { needsReview: published } = await this.editableForLists(organizationId, id, orgVerified);
     this.assertKeys(items.map((x) => x.photoKey));
     // Matched by id, so a line-up edit keeps each speaker's links to sessions; the ones left out go (with their links).
     const current = await this.prisma.eventPerformer.findMany({ where: { eventId: id }, orderBy: { sortOrder: 'asc' } });
@@ -695,10 +734,9 @@ export class EventsService implements OnModuleDestroy {
       const data = { name: x.name, nameMy: x.nameMy ?? null, role: x.role ?? null, roleMy: x.roleMy ?? null, bio: x.bio ?? null, bioMy: x.bioMy ?? null, photoKey: x.photoKey ?? null, sortOrder };
       return { kept, id: kept ? pid! : randomUUID(), data };
     });
-    // Guide on: a save identical to what is stored (""/null alike) leaves the event as it is. Guide off: every save re-reviews, as before.
+    // Guide on or off: a save identical to what is stored (""/null alike, same rows in the same order) leaves the event as it is.
     let needsReview = published;
-    if (published && event.conferenceGuide) {
-      const blank = (v: string | null | undefined) => v || null;
+    if (published) {
       const byId = new Map(current.map((p) => [p.id, p]));
       const fields = ['name', 'nameMy', 'role', 'roleMy', 'bio', 'bioMy', 'photoKey'] as const;
       needsReview =
@@ -708,6 +746,7 @@ export class EventsService implements OnModuleDestroy {
           return !ex || current[i].id !== r.id || fields.some((f) => blank(ex[f]) !== blank(r.data[f]));
         });
     }
+    if (dryRun) return dryRunResult(needsReview);
     await this.prisma.$transaction([
       this.prisma.eventPerformer.deleteMany({ where: { eventId: id, id: { notIn: [...seen] } } }),
       ...rows.map((r) => (r.kept ? this.prisma.eventPerformer.update({ where: { id: r.id }, data: r.data }) : this.prisma.eventPerformer.create({ data: { ...r.data, id: r.id, eventId: id } }))),
@@ -715,9 +754,12 @@ export class EventsService implements OnModuleDestroy {
     return this.afterListEdit(id, needsReview);
   }
 
-  async replaceMedia(organizationId: string, id: string, items: MediaItemDto[], orgVerified: boolean) {
-    const { needsReview } = await this.editableForLists(organizationId, id, orgVerified);
+  /** Re-review only when the gallery changed: count, order, image, caption or Myanmar caption (""/null alike). */
+  async replaceMedia(organizationId: string, id: string, items: MediaItemDto[], orgVerified: boolean, dryRun = false) {
+    const { needsReview: published } = await this.editableForLists(organizationId, id, orgVerified);
     this.assertKeys(items.map((x) => x.key));
+    const needsReview = published && listChanged(await this.prisma.eventMedia.findMany({ where: { eventId: id }, orderBy: { sortOrder: 'asc' } }), items, ['key', 'caption', 'captionMy']);
+    if (dryRun) return dryRunResult(needsReview);
     await this.prisma.$transaction([
       this.prisma.eventMedia.deleteMany({ where: { eventId: id } }),
       this.prisma.eventMedia.createMany({ data: items.map((x, i) => ({ ...x, eventId: id, sortOrder: i })) }),
@@ -725,8 +767,11 @@ export class EventsService implements OnModuleDestroy {
     return this.afterListEdit(id, needsReview);
   }
 
-  async replaceFaqs(organizationId: string, id: string, items: FaqItemDto[], orgVerified: boolean) {
-    const { needsReview } = await this.editableForLists(organizationId, id, orgVerified);
+  /** Re-review only when the FAQ changed: count, order, or a question or answer in either language (""/null alike). */
+  async replaceFaqs(organizationId: string, id: string, items: FaqItemDto[], orgVerified: boolean, dryRun = false) {
+    const { needsReview: published } = await this.editableForLists(organizationId, id, orgVerified);
+    const needsReview = published && listChanged(await this.prisma.eventFaq.findMany({ where: { eventId: id }, orderBy: { sortOrder: 'asc' } }), items, ['question', 'questionMy', 'answer', 'answerMy']);
+    if (dryRun) return dryRunResult(needsReview);
     await this.prisma.$transaction([
       this.prisma.eventFaq.deleteMany({ where: { eventId: id } }),
       this.prisma.eventFaq.createMany({ data: items.map((x, i) => ({ ...x, eventId: id, sortOrder: i })) }),
@@ -832,18 +877,22 @@ export class EventsService implements OnModuleDestroy {
   }
 
   async approve(id: string) {
-    const e = await this.prisma.event.findUnique({ where: { id } });
-    if (!e) throw new NotFoundException('Event not found');
-    if (e.status !== 'SUBMITTED') throw new ConflictException(`Only SUBMITTED events can be approved (is ${e.status})`);
-    const updated = await this.prisma.event.update({
-      where: { id },
-      data: {
-        status: 'PUBLISHED',
-        publishedAt: e.publishedAt ?? new Date(),
-        rejectionReason: null,
-        ...onPublish(e),
-      },
-      include: staffInclude,
+    // Under the event row lock (see lockEvent), re-read inside it
+    const { e, updated } = await this.prisma.$transaction(async (tx) => {
+      await this.lockEvent(tx, id);
+      const e = await tx.event.findUniqueOrThrow({ where: { id } });
+      if (e.status !== 'SUBMITTED') throw new ConflictException(`Only SUBMITTED events can be approved (is ${e.status})`);
+      const updated = await tx.event.update({
+        where: { id },
+        data: {
+          status: 'PUBLISHED',
+          publishedAt: e.publishedAt ?? new Date(),
+          rejectionReason: null,
+          ...onPublish(e),
+        },
+        include: staffInclude,
+      });
+      return { e, updated };
     });
     void this.notify.eventReviewed(e, true);
     return this.toDto(updated, { full: true, staff: true });

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { dryRunResult } from '../../common/dry-run';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveGroups, toInfoCardDto } from './conference-groups';
 import { DayNoteItemDto, GroupItemDto, InfoCardItemDto } from './conference.dto';
@@ -64,7 +65,7 @@ export class ConferenceGuideService {
 
   // ───────────── Groups ─────────────
 
-  async replaceGroups(orgId: string, id: string, items: GroupItemDto[], orgVerified: boolean) {
+  async replaceGroups(orgId: string, id: string, items: GroupItemDto[], orgVerified: boolean, dryRun = false) {
     const { needsReview: published } = await this.guideEvent(orgId, id, orgVerified);
     if (dupe(items.map((x) => x.id))) throw new BadRequestException('A group appears twice');
     const existing = await this.prisma.eventGroup.findMany({ where: { eventId: id } });
@@ -80,6 +81,7 @@ export class ConferenceGuideService {
         const g = x.id ? byId.get(x.id) : null;
         return !g || g.name !== x.name || nz(g.nameMy) !== nz(x.nameMy) || nz(g.color) !== nz(x.color);
       });
+    if (dryRun) return dryRunResult(published && changed);
 
     const rows = items.map((x, sortOrder) => ({ ...x, rowId: x.id ?? randomUUID(), sortOrder }));
     await this.prisma.$transaction([
@@ -96,7 +98,7 @@ export class ConferenceGuideService {
 
   // ───────────── Day introductions ─────────────
 
-  async replaceDayNotes(orgId: string, id: string, items: DayNoteItemDto[], orgVerified: boolean) {
+  async replaceDayNotes(orgId: string, id: string, items: DayNoteItemDto[], orgVerified: boolean, dryRun = false) {
     const { event } = await this.guideEvent(orgId, id, orgVerified);
     const first = yangonDay(event.startsAt);
     const last = yangonDay(event.endsAt);
@@ -105,6 +107,7 @@ export class ConferenceGuideService {
       if (x.day < first || x.day > last) throw new BadRequestException(`"${x.day}" is outside the event's dates`);
     }
     if (dupe(items.map((x) => x.day))) throw new BadRequestException('A day appears twice');
+    if (dryRun) return dryRunResult(false);
     await this.prisma.$transaction([
       this.prisma.eventDayNote.deleteMany({ where: { eventId: id } }),
       this.prisma.eventDayNote.createMany({
@@ -116,7 +119,7 @@ export class ConferenceGuideService {
 
   // ───────────── Info cards ─────────────
 
-  async replaceInfoCards(orgId: string, id: string, items: InfoCardItemDto[], orgVerified: boolean) {
+  async replaceInfoCards(orgId: string, id: string, items: InfoCardItemDto[], orgVerified: boolean, dryRun = false) {
     const { needsReview: published } = await this.guideEvent(orgId, id, orgVerified);
     if (dupe(items.map((x) => x.id))) throw new BadRequestException('A card appears twice');
     if (items.filter((x) => x.kind === 'EMERGENCY').length > 1) throw new BadRequestException('Only one emergency card');
@@ -135,6 +138,7 @@ export class ConferenceGuideService {
       .filter((x) => x.isPublic)
       .map((x) => sig({ id: x.id ?? 'new', kind: x.kind, icon: x.icon, title: x.title, titleMy: nz(x.titleMy), body: nz(x.body), bodyMy: nz(x.bodyMy), phones: phonesOf(x) }));
     const changed = before.length !== after.length || before.some((s, i) => s !== after[i]);
+    if (dryRun) return dryRunResult(published && changed);
 
     const keep = items.map((x) => x.id).filter((x): x is string => !!x);
     await this.prisma.$transaction([

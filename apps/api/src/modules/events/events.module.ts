@@ -3,10 +3,12 @@ import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import type { EventStatus } from '@prisma/client';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
+import { DryRunQuery } from '../../common/dry-run';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
 import { TicketsModule, TicketsService } from '../tickets/tickets.module';
 import {
   AdminEventsQuery,
+  AttendeesQuery,
   CreateEventDto,
   FaqsDto,
   MediaListDto,
@@ -93,10 +95,11 @@ export class OrganizerEventsController {
     @Param('orgId', ParseUUIDPipe) orgId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateEventDto,
+    @Query() q: DryRunQuery,
     @CurrentUser() u: AuthUser,
   ) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.events.update(orgId, id, dto, org.kycStatus === 'APPROVED');
+    return this.events.update(orgId, id, dto, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Post(':id/submit')
@@ -114,21 +117,21 @@ export class OrganizerEventsController {
   }
 
   @Get(':id/attendees')
-  async attendees(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) {
+  async attendees(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Query() q: AttendeesQuery, @CurrentUser() u: AuthUser) {
     await this.access.assert(u, orgId, ORG_VIEWERS);
-    return this.events.attendees(orgId, id);
+    return this.events.attendees(orgId, id, q.group);
   }
 
   @Put(':id/sessions')
-  async sessions(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SessionsDto, @CurrentUser() u: AuthUser) {
+  async sessions(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SessionsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.events.replaceSessions(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.events.replaceSessions(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/performers')
-  async performers(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PerformersDto, @CurrentUser() u: AuthUser) {
+  async performers(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PerformersDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.events.replacePerformers(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.events.replacePerformers(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   // ── Conference guide editors ──
@@ -140,21 +143,21 @@ export class OrganizerEventsController {
   }
 
   @Put(':id/groups')
-  async groups(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GroupsDto, @CurrentUser() u: AuthUser) {
+  async groups(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GroupsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.guide.replaceGroups(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.guide.replaceGroups(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/day-notes')
-  async dayNotes(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DayNotesDto, @CurrentUser() u: AuthUser) {
+  async dayNotes(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DayNotesDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.guide.replaceDayNotes(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.guide.replaceDayNotes(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/info-cards')
-  async infoCards(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InfoCardsDto, @CurrentUser() u: AuthUser) {
+  async infoCards(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InfoCardsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.guide.replaceInfoCards(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.guide.replaceInfoCards(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/tickets/:ticketId/groups')
@@ -181,15 +184,15 @@ export class OrganizerEventsController {
   }
 
   @Put(':id/media')
-  async media(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MediaListDto, @CurrentUser() u: AuthUser) {
+  async media(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MediaListDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.events.replaceMedia(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.events.replaceMedia(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/faqs')
-  async faqs(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FaqsDto, @CurrentUser() u: AuthUser) {
+  async faqs(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FaqsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.events.replaceFaqs(orgId, id, dto.items, org.kycStatus === 'APPROVED');
+    return this.events.replaceFaqs(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Post(':id/ticket-types')
