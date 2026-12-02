@@ -1,6 +1,6 @@
 # Sharing a table's tickets — design (project 2 of 3)
 
-Date: 2026-12-02. Status: waiting for the owner's approval.
+Date: 2026-12-02. Status: approved by the owner; build in progress.
 
 Project 1 put tables on the map and sold them. Whoever holds a table (bought in the app, received through a direct
 sale, or given as a guest table) has every ticket on one phone, while the guests arrive separately. Today a ticket
