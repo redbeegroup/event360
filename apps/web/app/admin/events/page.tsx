@@ -83,7 +83,8 @@ function GuideReview({ e, tr }: { e: EventDto; tr: Tr }) {
           <h3>{tr.rvCommunity}</h3>
           {e.attendeeListMode === 'DEFAULT_LISTED' && <div className="error"><strong>{tr.cmModeDefault}</strong>: {tr.rvDefaultHighlight}</div>}
           <details>
-            <summary>{tr.rvListMode}: {e.attendeeListMode === 'DEFAULT_LISTED' ? tr.cmModeDefault : tr.cmModeOptIn}</summary>
+            <summary>{tr.rvListMode}</summary>
+            {e.attendeeListMode !== 'DEFAULT_LISTED' && <p>{tr.cmModeOptIn}</p>}
             <p>{tr.rvNeedsLeads}: <strong>{e.needsLeads ? tr.rvOn : tr.rvOff}</strong></p>
             <p>{e.companiesPublic ? tr.rvCompaniesPublic : tr.rvCompaniesNotPublic}</p>
           </details>

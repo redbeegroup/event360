@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
+import { SavesContext } from './ActionForm';
 
 export interface FieldDef {
   name: string;
@@ -34,6 +35,7 @@ export function ListEditor({
   labels,
   removeGuard,
   max,
+  reloadOnSave,
 }: {
   fields: FieldDef[];
   initial: Row[];
@@ -42,9 +44,20 @@ export function ListEditor({
   removeGuard?: { counts: Record<string, number>; message: string };
   /** Most rows allowed; at the limit the add button is replaced by `labels.full`. */
   max?: number;
+  /**
+   * Instead of being rebuilt whenever the saved rows change (a `key` on the server's rows), reload the rows from `initial`
+   * only when the form around it finishes a save. Nothing else, a changed prop included, touches what is typed.
+   */
+  reloadOnSave?: boolean;
 }) {
   const blank = (): Row => Object.fromEntries(fields.map((f) => [f.name, '']));
   const [rows, setRows] = useState<Row[]>(initial);
+  const saves = useContext(SavesContext);
+  const [seenSaves, setSeenSaves] = useState(saves);
+  if (reloadOnSave && seenSaves !== saves) {
+    setSeenSaves(saves);
+    setRows(initial);
+  }
   const update = (i: number, k: string, v: string) => setRows((r) => r.map((row, j) => (j === i ? { ...row, [k]: v } : row)));
   const move = (i: number) => setRows((r) => (i === 0 ? r : [...r.slice(0, i - 1), r[i], r[i - 1], ...r.slice(i + 1)]));
   const remove = (i: number) => {

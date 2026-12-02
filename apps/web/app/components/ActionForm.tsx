@@ -1,8 +1,11 @@
 'use client';
 
-import { ReactNode, useActionState, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useActionState, useEffect, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { FormState } from '../actions';
+
+/** Counts the saves this form has finished, so an editor inside it can reload its rows from the saved ones (and only then). */
+export const SavesContext = createContext(0);
 
 function SubmitButton({ label, variant, busy }: { label: string; variant?: 'secondary' | 'danger' | 'gold'; busy?: boolean }) {
   const { pending: sending } = useFormStatus();
@@ -58,6 +61,12 @@ export function ActionForm({
   // A "dry run" the server answered as a finished save (no dry-run key in its reply) is shown as that save, never repeated
   const [finished, setFinished] = useState<FormState | null>(null);
   const state = finished ?? actionState;
+  const [counted, setCounted] = useState(actionState);
+  const [saves, setSaves] = useState(0);
+  if (counted !== actionState) {
+    setCounted(actionState);
+    if (actionState.ok === 'saved' || actionState.ok === 'rereview') setSaves((n) => n + 1);
+  }
   const result = useRef<HTMLDivElement>(null);
   const [checking, setChecking] = useState(false);
   const checked = useRef(false); // the next submit already passed the review check
@@ -123,7 +132,7 @@ export function ActionForm({
         </div>
       )}
       </div>
-      {children}
+      <SavesContext.Provider value={saves}>{children}</SavesContext.Provider>
       {!submitHidden && <SubmitButton label={submitLabel} variant={variant} busy={checking} />}
     </form>
   );

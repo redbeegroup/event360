@@ -729,9 +729,10 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                   <input type="hidden" name="kind" value={sec.kind} />
                   {sec.kind === 'sessions' && guideOn && <input type="hidden" name="guide" value="1" />}
                   <ListEditor
-                    // Speaker and group ticks are left out of the key: removing a speaker or group elsewhere changes them on the server, and
-                    // that must not rebuild the form and discard what is typed (ticks of people no longer listed are dropped by the editor)
-                    key={rowsKey(sec.kind === 'sessions' ? sec.initial.map(({ performerIds: _p, groupIds: _g, ...r }: Record<string, string>) => r) : sec.initial)}
+                    // The schedule editor is never rebuilt by a prop: the line-up, a group or the status changing on the server must not
+                    // drop what is typed. It reloads the saved rows (with their ids) only when its own save finishes.
+                    key={sec.kind === 'sessions' ? `sessions:${guideOn}` : rowsKey(sec.initial)}
+                    reloadOnSave={sec.kind === 'sessions'}
                     fields={[...sec.fields]}
                     initial={sec.initial.map((r) => ({ ...r }))}
                     labels={{ add: tr.add, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet }}
