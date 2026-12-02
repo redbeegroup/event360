@@ -64,6 +64,8 @@ function backendEnv(env, config) {
     // Used to build media URLs and invite links
     { name: 'PUBLIC_API_URL', value: `https://api.${env.domain}` },
     { name: 'PORTAL_URL', value: `https://portal.${env.domain}` },
+    // The buyer app's address: the link in texts about shared places
+    { name: 'APP_URL', value: `https://app.${env.domain}` },
     // Live streaming (SRS ingest + transcoder Jobs)
     { name: 'STREAM_RTMP_URL', value: `rtmp://${st.ingestHost}:${st.rtmpPort}/live` },
     { name: 'STREAM_SRT_URL', value: `srt://${st.ingestHost}:${st.srtPort}` },

@@ -177,6 +177,8 @@ spec:
               value: https://api.dev.event360.app
             - name: PORTAL_URL
               value: https://portal.dev.event360.app
+            - name: APP_URL
+              value: https://app.dev.event360.app
             - name: STREAM_RTMP_URL
               value: rtmp://live.event360.app:1936/live
             - name: STREAM_SRT_URL
@@ -304,6 +306,8 @@ spec:
               value: https://api.dev.event360.app
             - name: PORTAL_URL
               value: https://portal.dev.event360.app
+            - name: APP_URL
+              value: https://app.dev.event360.app
             - name: STREAM_RTMP_URL
               value: rtmp://live.event360.app:1936/live
             - name: STREAM_SRT_URL
@@ -415,6 +419,8 @@ spec:
               value: https://api.dev.event360.app
             - name: PORTAL_URL
               value: https://portal.dev.event360.app
+            - name: APP_URL
+              value: https://app.dev.event360.app
             - name: STREAM_RTMP_URL
               value: rtmp://live.event360.app:1936/live
             - name: STREAM_SRT_URL
