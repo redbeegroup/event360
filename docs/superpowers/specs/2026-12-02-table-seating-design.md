@@ -1,6 +1,6 @@
 # Table seating — design (project 1 of 3)
 
-Date: 2026-12-02. Status: waiting for the owner's approval.
+Date: 2026-12-02. Status: approved by the owner; build in progress.
 
 The owner's events are not only rows of seats. Galas, dinners and some concerts seat people at round or
 rectangular tables of 4, 10 or any other size. Organizers mostly sell a whole table, often directly to a company
