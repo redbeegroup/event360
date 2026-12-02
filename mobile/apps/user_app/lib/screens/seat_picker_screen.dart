@@ -870,7 +870,7 @@ class _BestSheetState extends ConsumerState<_BestSheet> {
             groupValue: _type,
             onChanged: widget.available[i] > 0 && !_busy ? (v) => setState(() => _type = v!) : null,
             title: Text(widget.types[i].label(lang)),
-            subtitle: Text(t.remaining(widget.available[i])),
+            subtitle: Text(t.remaining(formatCount(widget.available[i], lang))),
             secondary: Text(t.mmk(formatAmount(widget.types[i].priceMmk, lang)), style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         Row(children: [

@@ -266,7 +266,7 @@ class _Detail extends ConsumerWidget {
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text(pickLang(lang, tt.name, tt.nameMy), style: theme.textTheme.titleMedium?.copyWith(fontSize: 15)),
-                            Text(tt.soldOut ? t.soldOut : t.remaining(tt.remaining),
+                            Text(tt.soldOut ? t.soldOut : t.remaining(formatCount(tt.remaining, lang)),
                                 style: theme.textTheme.bodySmall?.copyWith(color: !tt.soldOut && _scarce(tt) ? (dark ? E360DarkColors.amberInk : E360Colors.amberInk) : null, fontWeight: !tt.soldOut && _scarce(tt) ? FontWeight.w600 : null)),
                             if (priceRiseText(t, lang, tt.priceMmk, tt.nextPrice) != null)
                               Text(priceRiseText(t, lang, tt.priceMmk, tt.nextPrice)!, key: Key('priceRise-${tt.id}'), style: theme.textTheme.bodySmall),
@@ -1053,7 +1053,7 @@ class _RegisterSheetState extends ConsumerState<_RegisterSheet> {
             Text(tt.isFree ? t.free : t.mmk(formatAmount(tt.priceMmk, lang)), style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              scarce ? '${t.remaining(tt.remaining)} · $limit' : limit,
+              scarce ? '${t.remaining(formatCount(tt.remaining, lang))} · $limit' : limit,
               key: Key('scarcity-${tt.id}'),
               style: theme.textTheme.bodySmall?.copyWith(fontSize: 14, color: scarce ? amber : null, fontWeight: scarce ? FontWeight.w600 : null),
             ),

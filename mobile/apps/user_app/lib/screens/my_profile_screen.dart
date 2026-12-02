@@ -477,15 +477,6 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
                 ),
               ),
             ),
-          if ((listingsValue?.moreEvents ?? 0) > 0)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                listingsValue!.moreEvents == 1 ? t.profileMoreEvent(formatCount(1, lang)) : t.profileMoreEvents(formatCount(listingsValue.moreEvents, lang)),
-                key: const Key('profileMoreEvents'),
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
         ],
         const SizedBox(height: 16),
         Align(

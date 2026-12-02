@@ -83,6 +83,12 @@ class PostsApi extends CommunityApi {
   }
 
   @override
+  Future<List<EventListing>> myListings() async {
+    await _wait();
+    return super.myListings();
+  }
+
+  @override
   Future<CommunityState> community(String eventId) async {
     await _wait();
     return super.community(eventId);

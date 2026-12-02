@@ -29,15 +29,23 @@ void main() {
 
   group('startsIn', () {
     final now = u(10, 0);
-    test('units, rounded down', () {
+    test('units, rounded to the nearest', () {
       expect(startsIn(now.add(const Duration(days: 3, hours: 5)), now), (value: 3, unit: 'days'));
-      expect(startsIn(now.add(const Duration(hours: 3, minutes: 40)), now), (value: 3, unit: 'hours'));
-      expect(startsIn(now.add(const Duration(minutes: 20, seconds: 50)), now), (value: 20, unit: 'minutes'));
+      expect(startsIn(now.add(const Duration(hours: 3, minutes: 40)), now), (value: 4, unit: 'hours'));
+      expect(startsIn(now.add(const Duration(hours: 2, minutes: 40)), now), (value: 3, unit: 'hours'));
+      expect(startsIn(now.add(const Duration(hours: 2, minutes: 20)), now), (value: 2, unit: 'hours'));
+      expect(startsIn(now.add(const Duration(minutes: 20, seconds: 50)), now), (value: 21, unit: 'minutes'));
+      expect(startsIn(now.add(const Duration(days: 2, hours: 13)), now), (value: 3, unit: 'days'));
     });
-    test('exactly 24 hours is 1 day, exactly 60 minutes is 1 hour', () {
-      expect(startsIn(now.add(const Duration(hours: 24)), now), (value: 1, unit: 'days'));
+    test('rounding table: minutes below 60, hours below 24, then days', () {
+      expect(startsIn(now.add(const Duration(minutes: 59, seconds: 59)), now), (value: 1, unit: 'hours'));
+      expect(startsIn(now.add(const Duration(minutes: 59, seconds: 20)), now), (value: 59, unit: 'minutes'));
       expect(startsIn(now.add(const Duration(minutes: 60)), now), (value: 1, unit: 'hours'));
-      expect(startsIn(now.add(const Duration(minutes: 59, seconds: 59)), now), (value: 59, unit: 'minutes'));
+      expect(startsIn(now.add(const Duration(hours: 23, minutes: 29)), now), (value: 23, unit: 'hours'));
+      expect(startsIn(now.add(const Duration(hours: 23, minutes: 40)), now), (value: 1, unit: 'days'));
+      expect(startsIn(now.add(const Duration(hours: 24)), now), (value: 1, unit: 'days'));
+      expect(startsIn(now.add(const Duration(hours: 35)), now), (value: 1, unit: 'days'));
+      expect(startsIn(now.add(const Duration(hours: 37)), now), (value: 2, unit: 'days'));
     });
     test('30 seconds is 1 minute', () {
       expect(startsIn(now.add(const Duration(seconds: 30)), now), (value: 1, unit: 'minutes'));
@@ -190,6 +198,42 @@ void main() {
       expect(searchEvent(event, 'ceremony').single.snippet, contains('Ceremony'));
     });
     test('no match', () => expect(searchEvent(event, 'zzz'), isEmpty));
+  });
+
+  group('searchEvent snippets follow the app language', () {
+    EventSummary withText() => EventSummary.fromJson({
+          'id': 'e1', 'slug': 's', 'status': 'PUBLISHED', 'title': 'T', 'format': 'IN_PERSON', 'isFree': true, 'minPriceMmk': 0,
+          'startsAt': '2027-01-15T03:00:00Z', 'endsAt': '2027-01-15T10:00:00Z',
+          'category': {'nameEn': 'Business'}, 'organization': {'name': 'Org', 'kycStatus': 'APPROVED'}, 'ticketTypes': [], 'soldOut': false,
+          'sessions': [
+            {'id': 's1', 'title': 'Opening', 'titleMy': 'ဖွင့်ပွဲ', 'description': 'Doors at the harbour', 'descriptionMy': 'ဆိပ်ကမ်းတွင် တံခါးဖွင့်',
+             'startsAt': '2027-01-15T03:00:00Z', 'endsAt': '2027-01-15T04:00:00Z'},
+          ],
+          'performers': [
+            {'name': 'Aye', 'bio': 'Sings about the harbour', 'bioMy': 'ဆိပ်ကမ်းအကြောင်း သီဆို'},
+          ],
+          'faqs': [
+            {'question': 'Food?', 'questionMy': 'အစားအစာ?', 'answer': 'Bring your lunch to the harbour', 'answerMy': 'နေ့လည်စာ ယူလာပါ'},
+          ],
+        });
+
+    test('found through English, shown in Myanmar for sessions, speakers and FAQ', () {
+      final e = withText();
+      final hits = searchEvent(e, 'harbour', lang: 'my');
+      expect(hits.map((h) => h.group), ['schedule', 'lineup', 'faq']);
+      expect(hits[0].snippet, 'ဆိပ်ကမ်းတွင် တံခါးဖွင့်');
+      expect(hits[1].snippet, 'ဆိပ်ကမ်းအကြောင်း သီဆို');
+      expect(hits[2].snippet, 'နေ့လည်စာ ယူလာပါ');
+    });
+    test('the same in English, and the other language when the text is missing', () {
+      final e = withText();
+      final en = searchEvent(e, 'harbour');
+      expect(en[0].snippet, contains('harbour'));
+      expect(en[1].snippet, contains('harbour'));
+      expect(en[2].snippet, contains('harbour'));
+      // Found through the Myanmar text, shown in English.
+      expect(searchEvent(e, 'နေ့လည်စာ').single.snippet, 'Bring your lunch to the harbour');
+    });
   });
 
   group('searchEvent conference fields', () {

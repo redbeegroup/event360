@@ -279,3 +279,34 @@ List<String> companyLabels(List<EventCompany> companies, String lang) {
   }
   return seen.toList();
 }
+
+/// One of the signed-in person's own events with the community on, and where they stand on its attendee list
+/// ([state] LISTED, HIDDEN or REMOVED; [source] JOINED or DEFAULT).
+class EventListing {
+  const EventListing({
+    required this.eventId,
+    required this.title,
+    this.titleMy,
+    required this.startsAt,
+    required this.endsAt,
+    required this.state,
+    this.source,
+  });
+  final String eventId;
+  final String title;
+  final String? titleMy;
+  final DateTime startsAt;
+  final DateTime endsAt;
+  final String state;
+  final String? source;
+
+  factory EventListing.fromJson(Map<String, dynamic> j) => EventListing(
+        eventId: j['eventId'] as String,
+        title: j['title'] as String? ?? '',
+        titleMy: j['titleMy'] as String?,
+        startsAt: _dt(j['startsAt']),
+        endsAt: _dt(j['endsAt']),
+        state: j['state'] as String? ?? 'NONE',
+        source: j['source'] as String?,
+      );
+}

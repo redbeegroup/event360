@@ -50,6 +50,40 @@ void main() {
     });
   });
 
+  group('cancelled guide', () {
+    testWidgets('Show ticket is an outline button, no gold button on the screen', (tester) async {
+      final h = await pumpGuide(tester, now: base.subtract(const Duration(days: 1)), setup: (a) {
+        a.eventData['gone'] = festivalJson()
+          ..['id'] = 'gone'
+          ..['status'] = 'CANCELLED';
+        a.tickets = [ticketJson('tk-gone', 'gone', starts: Duration.zero, length: const Duration(hours: 52), eventStatus: 'CANCELLED')];
+      }, route: '/event/gone/guide');
+      expect(tester.widget(find.byKey(const Key('guideShowTicket'))), isA<OutlinedButton>());
+      expect(find.descendant(of: find.byKey(const Key('guideList')), matching: find.byType(FilledButton)), findsNothing);
+      await h.finish();
+    });
+  });
+
+  group('tickets left', () {
+    Future<Harness> left(WidgetTester tester, String lang) => pumpGuide(tester, lang: lang, setup: (a) {
+          a.eventData['x'] = eventJson('x', starts: const Duration(days: 3), extra: {
+            'ticketTypes': [
+              {'id': 'tt-x', 'name': 'Standing', 'nameMy': 'ရပ်ကြည့်', 'priceMmk': 5000, 'quota': 100, 'remaining': 18, 'maxPerOrder': 4},
+            ],
+          });
+        }, route: '/event/x');
+
+    testWidgets('Myanmar digits in Myanmar, Latin in English', (tester) async {
+      final my = await left(tester, 'my');
+      expect(find.text('၁၈ စောင် ကျန်'), findsOneWidget);
+      expect(find.textContaining('18'), findsNothing);
+      await my.finish();
+      final en = await left(tester, 'en');
+      expect(find.text('18 left'), findsOneWidget);
+      await en.finish();
+    });
+  });
+
   group('status line digits', () {
     testWidgets('Myanmar numerals in Burmese, Latin in English', (tester) async {
       Future<String> status(String lang) async {
@@ -132,6 +166,21 @@ void main() {
       await tester.tap(find.byKey(const Key('homeTodayMore')));
       await tester.pumpAndSettle();
       expect(location(h), '/tickets');
+      await h.finish();
+    });
+
+    testWidgets('"+1 more" is the caption size, sits right under the banner and is still a 48 dp target', (tester) async {
+      final h = await pumpGuide(tester, now: base, setup: (a) {
+        a.eventData['late'] = eventJson('late', starts: const Duration(hours: 2));
+        a.eventData['early'] = eventJson('early', starts: Duration.zero);
+        a.tickets = [ticketJson('tk-late', 'late', starts: const Duration(hours: 2)), ticketJson('tk-early', 'early', starts: Duration.zero)];
+      });
+      final text = find.text('+1 more');
+      final theme = Theme.of(tester.element(text));
+      expect(tester.widget<Text>(text).style?.fontSize, theme.textTheme.bodySmall!.fontSize);
+      final gap = tester.getTopLeft(text).dy - tester.getBottomLeft(find.byKey(const Key('homeTodayBanner'))).dy;
+      expect(gap, lessThanOrEqualTo(4), reason: 'no padding above the line');
+      expect(tester.getSize(find.byKey(const Key('homeTodayMore'))).height, greaterThanOrEqualTo(48));
       await h.finish();
     });
 

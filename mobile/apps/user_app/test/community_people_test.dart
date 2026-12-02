@@ -100,6 +100,33 @@ class CommunityApi extends GuideApi {
 
   ApiException get _off => ApiException(null, 'Network error');
 
+  /// `GET /me/listings`: when [listingsItems] is set it is the answer, else every ticket's event with the community on, in the state of [listing].
+  List<Map<String, dynamic>>? listingsItems;
+  int listingsCalls = 0;
+  int? listingsStatus;
+
+  @override
+  Future<List<EventListing>> myListings() async {
+    listingsCalls++;
+    if (offline || communityNetwork) throw _off;
+    if (listingsStatus != null) throw ApiException(listingsStatus, 'refused');
+    final items = listingsItems ??
+        [
+          for (final id in {for (final t in tickets) (t['event'] as Map)['id'] as String})
+            if (eventData[id]?['community'] == true && listing != 'NONE')
+              {
+                'eventId': id,
+                'title': eventData[id]!['title'],
+                'titleMy': eventData[id]!['titleMy'],
+                'startsAt': eventData[id]!['startsAt'],
+                'endsAt': eventData[id]!['endsAt'],
+                'state': listing,
+                'source': source,
+              }
+        ];
+    return [for (final j in items) EventListing.fromJson(j)];
+  }
+
   @override
   Future<CommunityState> community(String eventId) async {
     communityCalls++;

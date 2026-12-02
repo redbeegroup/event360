@@ -16,13 +16,15 @@ GuidePhase guidePhase({required DateTime startsAt, required DateTime endsAt, Str
   return GuidePhase.ended;
 }
 
-/// Time until the start, rounded down to whole days, hours or minutes (at least 1 minute).
+/// Time until the start, rounded to the nearest minute, hour or day (at least 1 minute): minutes below an hour, hours below a
+/// day (59 min 59 s is 1 hour, 2 h 40 is 3 hours), then days (23 h 40 is 1 day).
 ({int value, String unit}) startsIn(DateTime startsAt, DateTime now) {
   final d = startsAt.difference(now);
-  if (d.inDays >= 1) return (value: d.inDays, unit: 'days');
-  if (d.inHours >= 1) return (value: d.inHours, unit: 'hours');
-  final m = d.inMinutes;
-  return (value: m < 1 ? 1 : m, unit: 'minutes');
+  final m = (d.inMicroseconds / Duration.microsecondsPerMinute).round().clamp(1, 1 << 62);
+  if (m < 60) return (value: m, unit: 'minutes');
+  final h = (m / 60).round();
+  if (h < 24) return (value: h, unit: 'hours');
+  return (value: (h / 24).round(), unit: 'days');
 }
 
 /// True from the earlier of 00:00 Yangon on the start date and six hours before the start, until the end.
@@ -104,17 +106,17 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
   final hits = <GuideHit>[];
   for (var i = 0; i < event.schedule.length; i++) {
     final s = event.schedule[i];
-    final m = match([s.title, s.titleMy, s.description, s.descriptionMy, s.location, s.kind, s.kindMy, s.note, s.noteMy, s.dressCode, s.dressCodeMy]);
+    final m = matchPairs([(s.title, s.titleMy), (s.description, s.descriptionMy), (s.location, null), (s.kind, s.kindMy), (s.note, s.noteMy), (s.dressCode, s.dressCodeMy)]);
     if (m != null) hits.add(GuideHit(group: 'schedule', index: i, title: pickLang(lang, s.title, s.titleMy), snippet: m, id: s.id));
   }
   for (var i = 0; i < event.performers.length; i++) {
     final p = event.performers[i];
-    final m = match([p.name, p.nameMy, p.role, p.roleMy, p.bio, p.bioMy]);
+    final m = matchPairs([(p.name, p.nameMy), (p.role, p.roleMy), (p.bio, p.bioMy)]);
     if (m != null) hits.add(GuideHit(group: 'lineup', index: i, title: pickLang(lang, p.name, p.nameMy), snippet: m));
   }
   for (var i = 0; i < event.faqs.length; i++) {
     final f = event.faqs[i];
-    final m = match([f.question, f.questionMy, f.answer, f.answerMy]);
+    final m = matchPairs([(f.question, f.questionMy), (f.answer, f.answerMy)]);
     if (m != null) hits.add(GuideHit(group: 'faq', index: i, title: pickLang(lang, f.question, f.questionMy), snippet: m));
   }
   final info = <LocalizedText>[

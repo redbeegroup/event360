@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'community_people_test.dart' show CommunityApi, NoticeApi, communityEvent, communitySetup, key, listedExtra, pumpCommunity, see, textOf;
 import 'community_posts_test.dart' show PostsApi, mandalay, needA, needsRoute, postsSetup, typePost;
-import 'event_guide_test.dart' show Harness, pumpGuide, reveal, ticketJson;
+import 'event_guide_test.dart' show Harness, pumpGuide, reveal;
 import 'widget_test.dart' show FakeApi, phoneScreen;
 
 const english = 'SERVER ENGLISH';
@@ -221,38 +221,66 @@ void main() {
     });
   });
 
-  // ───── 3. more events than are listed ─────
+  // ───── 3. every listed event, from one request ─────
 
   group('where you are listed', () {
-    Future<(Harness, CommunityApi)> profileWith(WidgetTester tester, int events) => pumpCommunity(tester, setup: communitySetup(more: (a) {
-          a.listing = 'LISTED';
-          a.source = 'JOINED';
-          a.tickets = [for (var i = 0; i < events; i++) ticketJson('tk-$i', 'e$i', starts: Duration(days: 3 + i))];
-          for (var i = 0; i < events; i++) {
-            a.eventData['e$i'] = communityEvent('e$i');
-          }
-        }), route: '/profile/me');
+    Map<String, dynamic> item(int i, {String state = 'LISTED', String source = 'JOINED'}) => {
+          'eventId': 'e$i',
+          'title': 'Event $i',
+          'titleMy': 'ပွဲ $i',
+          'startsAt': communityEvent('e$i')['startsAt'],
+          'endsAt': communityEvent('e$i')['endsAt'],
+          'state': state,
+          'source': source,
+        };
 
-    testWidgets('ten current events: eight are listed and a line says two more', (tester) async {
-      final (h, _) = await profileWith(tester, 10);
-      await see(tester, key('profileListed-e7'));
-      expect(key('profileListed-e8'), findsNothing);
-      await see(tester, key('profileMoreEvents'));
-      expect(textOf(tester, 'profileMoreEvents'), 'and 2 more events');
-      await h.finish();
-    });
-
-    testWidgets('nine: "and 1 more event"', (tester) async {
-      final (h, _) = await profileWith(tester, 9);
-      await see(tester, key('profileMoreEvents'));
-      expect(textOf(tester, 'profileMoreEvents'), 'and 1 more event');
-      await h.finish();
-    });
-
-    testWidgets('eight: no such line', (tester) async {
-      final (h, _) = await profileWith(tester, 8);
-      await see(tester, key('profileListed-e7'));
+    testWidgets('ten listed events are all named, from one request and no per-event fetch', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.tickets = []; // no ticket is read: the listings come from the one request alone
+        a.listingsItems = [for (var i = 0; i < 10; i++) item(i), item(10, state: 'HIDDEN'), item(11, state: 'REMOVED')];
+      }), route: '/profile/me');
+      for (var i = 0; i < 10; i++) {
+        await see(tester, key('profileListed-e$i')); // the list is lazy: each row is scrolled to
+        expect(key('profileHide-e$i'), findsOneWidget, reason: 'e$i');
+      }
+      expect(key('profileListed-e10'), findsNothing, reason: 'hidden is not listed');
+      expect(key('profileListed-e11'), findsNothing, reason: 'removed is not listed');
       expect(key('profileMoreEvents'), findsNothing);
+      expect(find.textContaining('more event'), findsNothing);
+      expect(api.listingsCalls, 1);
+      expect(api.communityCalls, 0, reason: 'no per-event fetch');
+      await h.finish();
+    });
+
+    testWidgets('a listing by default says so, and the title follows the app language', (tester) async {
+      final (h, _) = await pumpCommunity(tester, lang: 'my', setup: communitySetup(more: (a) => a.listingsItems = [item(1, source: 'DEFAULT')]), route: '/profile/me');
+      await see(tester, key('profileListed-e1'));
+      expect(find.text('ပွဲ 1'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('offline says to connect, with a retry', (tester) async {
+      final (h2, api2) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.communityNetwork = true;
+        a.listingsItems = [item(1)];
+      }), route: '/profile/me');
+      await see(tester, key('profileListingsFailed'));
+      expect(find.text('Connect to see this'), findsOneWidget);
+      expect(key('profileListed-e1'), findsNothing);
+      api2.communityNetwork = false;
+      await tester.tap(key('profileListingsRetry'));
+      await tester.pumpAndSettle();
+      await see(tester, key('profileListed-e1'));
+      expect(api2.listingsCalls, greaterThanOrEqualTo(2), reason: 'the retry asks again');
+      await h2.finish();
+    });
+
+    testWidgets('a server that does not know the route (404) shows nothing, not an error', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.listingsStatus = 404), route: '/profile/me');
+      await see(tester, key('profileDelete'));
+      expect(api.listingsCalls, 1);
+      expect(key('profileListingsFailed'), findsNothing);
+      expect(find.text('Where you are listed'), findsNothing);
       await h.finish();
     });
   });

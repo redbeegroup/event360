@@ -411,7 +411,7 @@ Future<CommunityState> setListedAndRefresh(WidgetRef ref, String eventId, bool l
   return s;
 }
 
-/// Where the signed-in person is listed (for My profile): events they hold a usable ticket for that still count, with community on.
+/// One event the signed-in person is listed on (for My profile).
 class MyListing {
   const MyListing({required this.eventId, required this.title, required this.byDefault});
   final String eventId;
@@ -419,11 +419,10 @@ class MyListing {
   final bool byDefault;
 }
 
-/// The listings shown, plus how many more current events there are than were looked at ([moreEvents]; the list is capped, not the count).
+/// Every event the signed-in person is listed on, as the server gave them.
 class MyListings extends ListBase<MyListing> {
-  MyListings(this._items, {this.moreEvents = 0});
+  MyListings(this._items);
   final List<MyListing> _items;
-  final int moreEvents;
 
   @override
   int get length => _items.length;
@@ -435,39 +434,23 @@ class MyListings extends ListBase<MyListing> {
   void operator []=(int index, MyListing value) => throw UnsupportedError('read only');
 }
 
-/// How many events at most are looked at for [myListingsProvider].
-const maxListedEvents = 8;
-
+/// The listed ones of `GET /me/listings`: one request, no per-event fetch. A server that does not know the route yet (404) has
+/// nothing to show, which is not an error. Tagged with the signed-in user like every community value.
 final myListingsProvider = FutureProvider.autoDispose<MyListings>((ref) async {
   final user = ref.watch(communityUserProvider);
   if (user == null) return MyListings(const []);
-  final tickets = await ref.watch(myTicketsProvider.future);
-  final now = ref.read(nowProvider)();
-  final seen = <String>{};
-  final events = <MyTicket>[];
-  for (final t in tickets) {
-    if (t.status != 'VALID' && t.status != 'CHECKED_IN') continue;
-    if (t.eventStatus == 'CANCELLED' || t.endsAt.add(const Duration(days: 7)).isBefore(now)) continue;
-    if (seen.add(t.eventId)) events.add(t);
+  List<EventListing> all;
+  try {
+    all = await ref.read(apiProvider).myListings();
+  } on ApiException catch (e) {
+    if (!e.isNotFound) rethrow;
+    all = const [];
   }
-  // Events that are not over come first (soonest first), then those still readable after their end (latest first); at most [maxListedEvents].
-  final upcoming = events.where((t) => t.endsAt.isAfter(now)).toList()..sort((a, b) => a.startsAt.compareTo(b.startsAt));
-  final past = events.where((t) => !t.endsAt.isAfter(now)).toList()..sort((a, b) => b.endsAt.compareTo(a.endsAt));
-  final api = ref.read(apiProvider);
-  ApiException? network;
-  Future<MyListing?> one(MyTicket t) async {
-    try {
-      final e = await ref.read(eventProvider(t.eventId).future);
-      if (!e.community) return null;
-      final s = await api.community(t.eventId);
-      return s.listingState == 'LISTED' ? MyListing(eventId: t.eventId, title: LocalizedText(e.title, e.titleMy), byDefault: s.listingSource == 'DEFAULT') : null;
-    } on ApiException catch (e) {
-      if (e.isNetwork) network ??= e;
-      return null; // that event cannot be read now (ticket gone, ended): it is left out
-    }
-  }
-
-  final found = await Future.wait([for (final t in [...upcoming, ...past].take(maxListedEvents)) one(t)]);
-  if (network != null) throw network!; // offline: say so, do not show an empty section
-  return tagOwner(MyListings(<MyListing>[for (final l in found) ?l], moreEvents: events.length > maxListedEvents ? events.length - maxListedEvents : 0), user);
+  return tagOwner(
+    MyListings([
+      for (final l in all)
+        if (l.state == 'LISTED') MyListing(eventId: l.eventId, title: LocalizedText(l.title, l.titleMy), byDefault: l.source == 'DEFAULT'),
+    ]),
+    user,
+  );
 });

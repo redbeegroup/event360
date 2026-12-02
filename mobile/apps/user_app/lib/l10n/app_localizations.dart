@@ -293,7 +293,7 @@ abstract class L10n {
   ///
   /// In en, this message translates to:
   /// **'{n} left'**
-  String remaining(int n);
+  String remaining(String n);
 
   /// No description provided for @tickets.
   ///
@@ -2358,18 +2358,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Too many requests. Try again in a moment.'**
   String get communityTooMany;
-
-  /// No description provided for @profileMoreEvent.
-  ///
-  /// In en, this message translates to:
-  /// **'and {count} more event'**
-  String profileMoreEvent(String count);
-
-  /// No description provided for @profileMoreEvents.
-  ///
-  /// In en, this message translates to:
-  /// **'and {count} more events'**
-  String profileMoreEvents(String count);
 
   /// No description provided for @communityPostsHidden.
   ///

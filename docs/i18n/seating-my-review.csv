@@ -881,8 +881,6 @@
 "communityPostLimitDay","You've reached today's posting limit for this event.","ဤပွဲအတွက် ယနေ့ ပို့စ်တင်ခွင့် ပြည့်သွားပါပြီ။","user app"
 "communityViewLimit","You've viewed a lot of profiles today. Try again tomorrow.","ယနေ့ ပရိုဖိုင်များစွာ ကြည့်ပြီးပါပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။","user app"
 "communityTooMany","Too many requests. Try again in a moment.","တောင်းဆိုမှု များလွန်းနေပါသည်။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။","user app"
-"profileMoreEvent","and {count} more event","နောက်ထပ် ပွဲ {count} ခု","user app"
-"profileMoreEvents","and {count} more events","နောက်ထပ် ပွဲ {count} ခု","user app"
 "communityPostsHidden","Hiding yourself also hides your posts.","ကိုယ့်ကိုယ်ကို ဖျောက်လျှင် သင့်ပို့စ်များကိုလည်း ဖျောက်ပါမည်။","user app"
 "profileShownEverywhere","Shown at every event where you are listed.","သင့်အမည် ပါရှိသည့် ပွဲအားလုံးတွင် ပြပါမည်။","user app"
 "profilePhotoVisibleNow","A new photo is visible to others as soon as it uploads.","ဓာတ်ပုံအသစ်ကို တင်ပြီးသည်နှင့် အခြားသူများ မြင်ရပါမည်။","user app"

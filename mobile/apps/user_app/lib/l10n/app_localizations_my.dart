@@ -113,7 +113,7 @@ class L10nMy extends L10n {
   }
 
   @override
-  String remaining(int n) {
+  String remaining(String n) {
     return '$n စောင် ကျန်';
   }
 
@@ -1277,16 +1277,6 @@ class L10nMy extends L10n {
   @override
   String get communityTooMany =>
       'တောင်းဆိုမှု များလွန်းနေပါသည်။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။';
-
-  @override
-  String profileMoreEvent(String count) {
-    return 'နောက်ထပ် ပွဲ $count ခု';
-  }
-
-  @override
-  String profileMoreEvents(String count) {
-    return 'နောက်ထပ် ပွဲ $count ခု';
-  }
 
   @override
   String get communityPostsHidden =>

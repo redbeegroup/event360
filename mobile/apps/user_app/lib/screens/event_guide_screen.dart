@@ -433,8 +433,8 @@ Widget? _ticketsSection(BuildContext context, GuideContext g) {
     if (single)
       Padding(
         padding: const EdgeInsets.only(top: 4),
-        // After the event the ticket is spent: no gold button, the guide has nothing left to push.
-        child: g.phase == GuidePhase.ended
+        // After the event, or once it is cancelled, the ticket is spent: no gold button, the guide has nothing left to push.
+        child: g.phase == GuidePhase.ended || g.phase == GuidePhase.cancelled
             ? OutlinedButton(
                 key: const Key('guideShowTicket'),
                 style: E360Buttons.outline,

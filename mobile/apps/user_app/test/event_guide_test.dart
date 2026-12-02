@@ -411,7 +411,7 @@ void main() {
     testWidgets('days, hours and minutes before the start', (tester) async {
       // The event starts at base; "now" is before it.
       await expectStatus(tester, const Duration(days: -3, minutes: -5), const Duration(hours: 3), 'Starts in 3 days');
-      await expectStatus(tester, const Duration(hours: -5, minutes: -30), const Duration(hours: 3), 'Starts in 5 hours');
+      await expectStatus(tester, const Duration(hours: -5, minutes: -30), const Duration(hours: 3), 'Starts in 6 hours'); // 5 h 30 rounds up
       await expectStatus(tester, const Duration(minutes: -20), const Duration(hours: 3), 'Starts in 20 minutes');
       await expectStatus(tester, const Duration(days: -1, minutes: -1), const Duration(hours: 3), 'Starts in 1 day');
     });
@@ -1055,7 +1055,7 @@ void main() {
         a.eventData['x'] = eventJson('x', starts: Duration.zero);
         a.tickets = [ticketJson('tk-x', 'x', starts: Duration.zero)];
       }, route: '/event/x/guide');
-      expect(textOf(tester, 'guideStatus'), 'Starts in 1 minute');
+      expect(textOf(tester, 'guideStatus'), 'Starts in 2 minutes'); // 90 s rounds up
       final calls = h.api.rawCalls;
       h.now = () => base.add(const Duration(minutes: 1));
       await tester.pump(const Duration(minutes: 1));

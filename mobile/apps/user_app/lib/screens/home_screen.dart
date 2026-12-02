@@ -146,9 +146,14 @@ class HomeScreen extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: TextButton(
                             key: const Key('homeTodayMore'),
-                            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                            // Caption size and no space above: the text sits at the top of its 48 dp target, right under the banner.
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              alignment: AlignmentDirectional.topStart,
+                            ),
                             onPressed: () => context.go('/tickets'),
-                            child: Text(t.todayMore(todayAll.length - 1, formatCount(todayAll.length - 1, lang))),
+                            child: Text(t.todayMore(todayAll.length - 1, formatCount(todayAll.length - 1, lang)), style: Theme.of(context).textTheme.bodySmall),
                           ),
                         ),
                       ),

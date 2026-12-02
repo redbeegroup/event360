@@ -113,7 +113,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String remaining(int n) {
+  String remaining(String n) {
     return '$n left';
   }
 
@@ -1298,16 +1298,6 @@ class L10nEn extends L10n {
 
   @override
   String get communityTooMany => 'Too many requests. Try again in a moment.';
-
-  @override
-  String profileMoreEvent(String count) {
-    return 'and $count more event';
-  }
-
-  @override
-  String profileMoreEvents(String count) {
-    return 'and $count more events';
-  }
 
   @override
   String get communityPostsHidden => 'Hiding yourself also hides your posts.';
