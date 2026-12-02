@@ -1052,7 +1052,9 @@ run('Direct sales', () => {
 
     it('an event cancelled before its start: the organizer can still cancel its sales after the start, the fee comes back once', async () => {
       const { ev, orderId } = await feeSale('Early cancel');
-      await cancelEvent(ev);
+      // staff see when the event was cancelled (the portal decides from it whether to offer Cancel); the public page does not
+      expect(typeof (await cancelEvent(ev)).body.cancelledAt).toBe('string');
+      expect((await http.get(`/v1/events/${ev.id}`)).body.cancelledAt).toBeUndefined();
       // time passes: the start (and the cancel before it) move into the past together
       const e = await prisma.event.findUniqueOrThrow({ where: { id: ev.id } });
       const shift = e.startsAt.getTime() - (Date.now() - 60_000);

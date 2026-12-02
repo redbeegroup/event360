@@ -171,6 +171,8 @@ export class EventsService implements OnModuleDestroy {
       seating: e.seatMapVersionId ? { seatMapVersionId: e.seatMapVersionId, venueName: e.venue?.name ?? null } : null,
       organization: { ...e.organization, logoUrl: this.media.url(e.organization.logoUrl) },
       ...(opts.full ? this.details(e, !!opts.staff) : {}),
+      // Staff only, and only once cancelled: decides whether the organizer may still undo direct sales
+      ...(opts.staff && e.cancelledAt ? { cancelledAt: e.cancelledAt } : {}),
       ticketTypes: tickets,
       groupDiscounts: e.groupDiscounts,
       soldOut: tickets.length > 0 && tickets.every((t) => t.remaining === 0),
