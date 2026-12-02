@@ -12,10 +12,12 @@ const mmtDay = (d = new Date()) => new Date(d.getTime() + MMT_MS).toISOString().
 type Db = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
 
 /**
- * Adds `by` (one unless given) to today's count for `key` (`<what>:<eventId>:<userId>`) and returns the new count.
+ * Adds `by` (one unless given; a positive whole number) to today's count for `key` (`<what>:<eventId>:<userId>`) and returns the new count.
  * Only a number is stored, never who was viewed. Inside a transaction that then fails, the count rolls back with it.
  */
 export async function countToday(db: Db, key: string, by = 1): Promise<number> {
+  // A count never goes down or stands still (a zero or negative `by` would let a caller undo its own limit)
+  if (!Number.isInteger(by) || by <= 0) throw new Error(`countToday: by must be a positive whole number (${by})`);
   const day = mmtDay();
   const r = await db.$queryRaw<{ count: number }[]>`
     INSERT INTO community_daily_counters (key, day, count) VALUES (${key}, ${day}::date, ${by}::int)

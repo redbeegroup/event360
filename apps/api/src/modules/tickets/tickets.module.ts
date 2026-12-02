@@ -5,6 +5,8 @@ import { IsString, Length } from 'class-validator';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
+import { PlacesController } from './places.controller';
+import { PlacesService } from './places.service';
 import { TicketTokenService } from './ticket-token.service';
 import { TicketsService } from './tickets.service';
 
@@ -64,8 +66,8 @@ export class MetaController {
 }
 
 @Module({
-  controllers: [MyTicketsController, MetaController],
-  providers: [TicketsService, TicketTokenService],
-  exports: [TicketsService, TicketTokenService],
+  controllers: [MyTicketsController, MetaController, PlacesController],
+  providers: [TicketsService, TicketTokenService, PlacesService],
+  exports: [TicketsService, TicketTokenService, PlacesService],
 })
 export class TicketsModule {}

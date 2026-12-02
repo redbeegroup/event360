@@ -167,13 +167,8 @@ export class TicketsService {
         },
         qr: t.status === 'VALID' ? this.tokens.sign({ tid: t.id, eid: e.id, tt: t.ticketTypeId, v: t.qrVersion }) : null,
         canCancel: TicketsService.cancelBlock(t, t.order, e, t.ticketType.unit) === null,
-        canTransfer:
-          t.status === 'VALID' &&
-          !t.isComplimentary &&
-          e.transfersEnabled &&
-          !['CANCELLED', 'COMPLETED'].includes(e.status) &&
-          t.transferCount < TicketsService.MAX_TRANSFERS &&
-          Date.now() < e.startsAt.getTime() - e.transferCutoffHours * 3600e3,
+        // A place held from a host is the host's to pass on (take back, send on, give away), never its guest's
+        canTransfer: t.status === 'VALID' && t.hostUserId === null && TicketsService.transferBlock(t, e) === null,
         groups: groups.get(t.id) ?? [],
       };
     });
@@ -181,17 +176,40 @@ export class TicketsService {
 
   static readonly MAX_TRANSFERS = 3;
 
+  /** The refusal of a ticket held from a host, on the ordinary transfer and cancel routes. */
+  private static hostedPlace() {
+    return new ConflictException({ message: 'This place was sent to you by its host; only the host can pass it on', reasonCode: 'HOSTED_PLACE' });
+  }
+
   /**
-   * Why an attendee cannot cancel this ticket (null = allowed): free, own, valid, not a guest ticket, not from a direct
+   * Why a VALID ticket cannot be passed on today (null = it can), in `transfer`'s order: a guest ticket, the
+   * organizer's switch, the event's state, the cut-off before the start, three passes used. Shared by `myTickets`
+   * (canTransfer) and giving a sent place away fully; `transfer` keeps its own messages.
+   */
+  static transferBlock(
+    t: { isComplimentary: boolean; transferCount: number },
+    e: { transfersEnabled: boolean; status: string; startsAt: Date; transferCutoffHours: number },
+  ): { reasonCode: 'GUEST_TICKET' | 'TRANSFERS_OFF' | 'EVENT_ENDED' | 'TRANSFER_CUTOFF' | 'TRANSFER_LIMIT'; message: string } | null {
+    if (t.isComplimentary) return { reasonCode: 'GUEST_TICKET', message: "Guest tickets can't be passed on" };
+    if (!e.transfersEnabled) return { reasonCode: 'TRANSFERS_OFF', message: 'The organizer does not allow ticket transfers for this event' };
+    if (['CANCELLED', 'COMPLETED'].includes(e.status)) return { reasonCode: 'EVENT_ENDED', message: 'This event is no longer running' };
+    if (Date.now() >= e.startsAt.getTime() - e.transferCutoffHours * 3600e3) return { reasonCode: 'TRANSFER_CUTOFF', message: 'Passing on is closed for this event' };
+    if (t.transferCount >= TicketsService.MAX_TRANSFERS) return { reasonCode: 'TRANSFER_LIMIT', message: `A ticket can be passed on at most ${TicketsService.MAX_TRANSFERS} times` };
+    return null;
+  }
+
+  /**
+   * Why an attendee cannot cancel this ticket (null = allowed): not held from a host, free, own, valid, not a guest ticket, not from a direct
    * sale (whatever its amount, 0 Ks included), not a place at a whole table (`unit`: its type, which a sold seat keeps),
    * before the event starts.
    */
   private static cancelBlock(
-    t: { status: string; isComplimentary: boolean },
+    t: { status: string; isComplimentary: boolean; hostUserId: string | null },
     o: { totalMmk: bigint; channel: string },
     e: { startsAt: Date },
     unit: 'SEAT' | 'TABLE',
   ): string | null {
+    if (t.hostUserId) return 'This place was sent to you by its host; only the host can pass it on';
     if (t.isComplimentary || o.channel === 'COMP') return "Guest tickets can't be cancelled by the holder";
     if (o.channel === 'DIRECT') return "Tickets bought from the organizer can't be cancelled here; contact the organizer";
     if (unit === 'TABLE') return "A place at a whole table can't be cancelled on its own";
@@ -209,13 +227,14 @@ export class TicketsService {
   async cancel(userId: string, ticketId: string) {
     const t = await this.prisma.ticket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, totalMmk: true, channel: true, promoCodeId: true } }, ticketType: { include: { event: true } } } });
     if (!t || t.holderUserId !== userId) throw new NotFoundException('Ticket not found');
+    if (t.hostUserId) throw TicketsService.hostedPlace();
     const e = t.ticketType.event;
     const why = TicketsService.cancelBlock(t, t.order, e, t.ticketType.unit);
     if (why) throw new ConflictException(why);
     await this.prisma.$transaction(async (tx) => {
       await shareLockEvent(tx, e.id);
       const n = await tx.ticket.updateMany({
-        where: { id: ticketId, holderUserId: userId, status: 'VALID', isComplimentary: false },
+        where: { id: ticketId, holderUserId: userId, hostUserId: null, status: 'VALID', isComplimentary: false },
         data: { status: 'VOID', qrVersion: { increment: 1 } },
       });
       if (n.count !== 1) throw new ConflictException('This ticket changed meanwhile; please refresh');
@@ -258,6 +277,7 @@ export class TicketsService {
       include: { ticketType: { include: { event: true } }, holder: { select: { phone: true, displayName: true } } },
     });
     if (!t || t.holderUserId !== userId) throw new NotFoundException('Ticket not found');
+    if (t.hostUserId) throw TicketsService.hostedPlace();
     const e = t.ticketType.event;
     if (t.isComplimentary) throw new ConflictException("Guest tickets can't be transferred");
     if (t.status !== 'VALID') throw new ConflictException(t.status === 'CHECKED_IN' ? 'This ticket has already been used' : 'This ticket can no longer be transferred');

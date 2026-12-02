@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { maskPhone } from '../../common/util';
 import { linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { PrismaService } from '../prisma/prisma.service';
 import { placeTotals } from '../seating/place-totals';
@@ -17,6 +18,8 @@ export type NotificationKind =
   | 'announcement'
   | 'ticket_received'
   | 'ticket_cancelled'
+  | 'place_received'
+  | 'place_taken_back'
   | 'waitlist_offer'
   | 'waitlist_offer_expired'
   | 'waitlist_offer_reopened'
@@ -212,6 +215,75 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       link: '/tickets',
       eventId: o.event.id,
     });
+  }
+
+  // ───────────── table ticket sharing (inbox and push only; a text is the host's separate, opt-in step) ─────────────
+
+  /** The host as the guest sees them (profile name, else the masked number) and the event's title. */
+  private async placeContext(hostId: string, eventId: string) {
+    const [host, e] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: hostId }, select: { displayName: true, phone: true } }),
+      this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, titleMy: true } }),
+    ]);
+    if (!host || !e) return null;
+    return { from: host.displayName || maskPhone(host.phone) || 'Someone', e };
+  }
+
+  /** Guests who were just sent places: one notice each, whatever the number of places. */
+  placeReceived(guestIds: string[], hostId: string, eventId: string) {
+    return this.background(
+      this.placeContext(hostId, eventId).then((c) =>
+        c
+          ? this.toUsers(guestIds, {
+              kind: 'place_received',
+              title: 'You received a place',
+              titleMy: 'နေရာ လက်ခံရရှိပါသည်',
+              body: `${c.from} sent you a place at ${c.e.title}. Your ticket is in the app.`,
+              bodyMy: `${c.from} က ${c.e.titleMy || c.e.title} တွင် နေရာ ပေးပို့ထားပါသည်။ လက်မှတ်သည် App ထဲတွင် ရှိပါသည်။`,
+              link: '/tickets',
+              eventId: c.e.id,
+            })
+          : undefined,
+      ),
+    );
+  }
+
+  /** Guests whose place their host took back (or sent to someone else). */
+  placeTakenBack(guestIds: string[], hostId: string, eventId: string) {
+    return this.background(
+      this.placeContext(hostId, eventId).then((c) =>
+        c
+          ? this.toUsers(guestIds, {
+              kind: 'place_taken_back',
+              title: 'A place was taken back',
+              titleMy: 'နေရာကို ပြန်ယူလိုက်ပါသည်',
+              body: `${c.from} took back the place they sent you at ${c.e.title}.`,
+              bodyMy: `${c.from} က ${c.e.titleMy || c.e.title} တွင် သင့်ထံ ပေးပို့ထားသော နေရာကို ပြန်ယူလိုက်ပါသည်။`,
+              link: '/tickets',
+              eventId: c.e.id,
+            })
+          : undefined,
+      ),
+    );
+  }
+
+  /** The guest whose host gave the place away fully: it is now theirs. */
+  placeReleased(guestId: string, hostId: string, eventId: string) {
+    return this.background(
+      this.placeContext(hostId, eventId).then((c) =>
+        c
+          ? this.toUsers([guestId], {
+              kind: 'ticket_received',
+              title: 'The place is now yours',
+              titleMy: 'ဤနေရာသည် ယခု သင့်ပိုင် ဖြစ်ပါပြီ',
+              body: `The place ${c.from} sent you at ${c.e.title} is now yours.`,
+              bodyMy: `${c.from} ပေးပို့ထားသော ${c.e.titleMy || c.e.title} ရှိ နေရာသည် ယခု သင့်ပိုင် ဖြစ်ပါပြီ။`,
+              link: '/tickets',
+              eventId: c.e.id,
+            })
+          : undefined,
+      ),
+    );
   }
 
   /** A direct sale's buyer: inbox and push only (never SMS), like guest tickets. */

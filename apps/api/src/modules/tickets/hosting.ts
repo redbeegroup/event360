@@ -1,3 +1,4 @@
+import { ConflictException, HttpException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 /**
@@ -15,14 +16,24 @@ export const DAILY_PLACE_TEXTS = 30;
 
 export type PlaceState = 'NOT_SENT' | 'SENT' | 'OPENED' | 'ARRIVED' | 'GIVEN_AWAY';
 
-/** Tickets counted against `userId`'s limits: held outright, or hosted (sent to a guest). */
-export const countedFor = (userId: string): Prisma.TicketWhereInput => ({ OR: [{ holderUserId: userId, hostUserId: null }, { hostUserId: userId }] });
+/** Tickets that still count or give access: VALID or CHECKED_IN (a VOID, REFUNDED or TRANSFERRED ticket never does). */
+const LIVE: Prisma.TicketWhereInput = { status: { in: ['VALID', 'CHECKED_IN'] } };
 
-/** Tickets that give `userId` access to an event: held (outright or from a host) or hosted. */
-export const heldOrHosted = (userId: string): Prisma.TicketWhereInput => ({ OR: [{ holderUserId: userId }, { hostUserId: userId }] });
+/** Live tickets counted against `userId`'s limits: held outright, or hosted (sent to a guest). */
+export const countedFor = (userId: string): Prisma.TicketWhereInput => ({ ...LIVE, OR: [{ holderUserId: userId, hostUserId: null }, { hostUserId: userId }] });
 
-/** SQL for the person a ticket counts for; `t` is the tickets table alias, e.g. `COUNTED_OWNER_SQL(Prisma.raw('t'))`. */
+/** Live tickets that give `userId` access to an event: held (outright or from a host) or hosted. */
+export const heldOrHosted = (userId: string): Prisma.TicketWhereInput => ({ ...LIVE, OR: [{ holderUserId: userId }, { hostUserId: userId }] });
+
+/**
+ * SQL for the person a ticket counts for; `t` is the tickets table alias, e.g. `COUNTED_OWNER_SQL(Prisma.raw('t'))`.
+ * An expression, not a filter: add `LIVE_SQL(t)` (or use `COUNTED_FOR_SQL`) so a VOID ticket never counts.
+ */
 export const COUNTED_OWNER_SQL = (t: Prisma.Sql) => Prisma.sql`COALESCE(${t}.host_user_id, ${t}.holder_user_id)`;
+/** SQL filter: the ticket is VALID or CHECKED_IN. */
+export const LIVE_SQL = (t: Prisma.Sql) => Prisma.sql`${t}.status IN ('VALID', 'CHECKED_IN')`;
+/** SQL filter: a live ticket counted for `userId` (the SQL twin of `countedFor`). */
+export const COUNTED_FOR_SQL = (t: Prisma.Sql, userId: string) => Prisma.sql`(${COUNTED_OWNER_SQL(t)} = ${userId}::uuid AND ${LIVE_SQL(t)})`;
 
 /**
  * The state of a place as its host sees it. `GIVEN_AWAY` is not a ticket's own state (it comes from the history),
@@ -33,4 +44,48 @@ export function placeState(t: { status: string; hostUserId: string | null; opene
   if (t.status !== 'VALID') return null;
   if (!t.hostUserId) return 'NOT_SENT';
   return t.openedAt ? 'OPENED' : 'SENT';
+}
+
+/** What a change of hands read about a place before changing it; the update only lands if all of it still holds. */
+export interface PlaceRead {
+  id: string;
+  eventId: string;
+  holderUserId: string;
+  hostUserId: string | null;
+  qrVersion: number;
+}
+
+/** What a change of hands writes. `bumpQr`: QR version + 1 (the old code stops); `countPass`: transferCount + 1. */
+export interface PlaceChange {
+  holderUserId?: string;
+  hostUserId?: string | null;
+  shareName?: string | null;
+  sharedAt?: Date | null;
+  openedAt?: Date | null;
+  groupsOverridden?: false;
+  bumpQr?: true;
+  countPass?: true;
+}
+
+export const placeChanged = () => new ConflictException({ message: 'This place changed meanwhile; please refresh', reasonCode: 'PLACE_CHANGED' });
+
+/**
+ * The one way a place changes hands (send, take back, release): a conditional update on everything that was read —
+ * id, still VALID, the same holder, the same host (or none), the same QR version, the same event. Zero rows means
+ * a refund, a removal, a door scan or another request got there first: it throws (`onMiss`'s answer, else
+ * 409 PLACE_CHANGED), so the caller's transaction rolls back whole. Returns what now holds.
+ */
+export async function changeHands(tx: Prisma.TransactionClient, read: PlaceRead, change: PlaceChange, onMiss?: () => Promise<HttpException>): Promise<PlaceRead> {
+  const { bumpQr, countPass, ...fields } = change;
+  const n = await tx.ticket.updateMany({
+    where: { id: read.id, status: 'VALID', holderUserId: read.holderUserId, hostUserId: read.hostUserId, qrVersion: read.qrVersion, ticketType: { eventId: read.eventId } },
+    data: { ...fields, ...(bumpQr ? { qrVersion: { increment: 1 } } : {}), ...(countPass ? { transferCount: { increment: 1 } } : {}) },
+  });
+  if (n.count !== 1) throw onMiss ? await onMiss() : placeChanged();
+  return {
+    ...read,
+    holderUserId: change.holderUserId ?? read.holderUserId,
+    hostUserId: change.hostUserId === undefined ? read.hostUserId : change.hostUserId,
+    qrVersion: read.qrVersion + (bumpQr ? 1 : 0),
+  };
 }
