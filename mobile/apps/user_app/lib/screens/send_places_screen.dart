@@ -35,6 +35,9 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
   bool _done = false;
   String? _error;
 
+  /// How many pasted numbers found no empty row.
+  String? _pasteNote;
+
   @override
   void dispose() {
     for (final c in [..._phones.values, ..._names.values]) {
@@ -50,20 +53,19 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     final t = L10n.of(context);
     final text = await showDialog<String>(context: context, builder: (_) => _PasteDialog(t: t));
     if (text == null || !mounted) return;
-    final numbers = parsePhoneList(text);
-    if (numbers.isEmpty) return;
+    final guests = parsePastedGuests(text);
+    if (guests.isEmpty) return;
     setState(() {
-      // The first rows get the first numbers; more numbers than rows tick the next free places.
-      final order = [
-        ...sendable.where((p) => _picked.contains(p.ticketId)),
-        ...sendable.where((p) => !_picked.contains(p.ticketId)),
-      ];
-      for (var i = 0; i < numbers.length && i < order.length; i++) {
-        final id = order[i].ticketId;
-        _picked.add(id);
-        _phone(id).text = numbers[i];
+      // A row that already has a number keeps it: the pasted ones fill the empty rows in order.
+      final empty = sendable.where((p) => _picked.contains(p.ticketId) && _phone(p.ticketId).text.trim().isEmpty).toList();
+      for (var i = 0; i < guests.length && i < empty.length; i++) {
+        final id = empty[i].ticketId;
+        _phone(id).text = guests[i].phone;
+        if (guests[i].name != null && _name(id).text.trim().isEmpty) _name(id).text = guests[i].name!;
         _rowErrors.remove(id);
       }
+      final left = guests.length - empty.length;
+      _pasteNote = left > 0 ? t.shPasteLeftOut(formatCount(left, ref.read(langProvider))) : null;
       _error = null;
     });
   }
@@ -79,6 +81,12 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
         bad[p.ticketId] = t.shErrInvalidPhone;
         continue;
       }
+      // The same number on two rows is fine (a guest may get several places); your own number is not.
+      final mine = ref.read(sessionProvider).value?.phone;
+      if (mine != null && mine.isNotEmpty && phoneCore(mine) == phoneCore(phone)) {
+        bad[p.ticketId] = t.shErrOwnNumber;
+        continue;
+      }
       final name = _name(p.ticketId).text.trim();
       toSend.add((ticketId: p.ticketId, phone: phone, name: name.isEmpty ? null : name));
     }
@@ -87,11 +95,12 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
         ..clear()
         ..addAll(bad);
       _error = null;
+      _pasteNote = null;
     });
     if (bad.isNotEmpty || toSend.isEmpty) return;
     setState(() => _busy = true);
     try {
-      final sent = await ref.read(apiProvider).sendPlaces(widget.eventId, toSend, alsoText: _alsoText && view.textsPerPlace > 0);
+      final sent = await ref.read(apiProvider).sendPlaces(widget.eventId, toSend, alsoText: _alsoText && view.textsPerPlace > 0 && view.textsLeftToday > 0);
       refreshPlaces(ref, widget.eventId);
       if (!mounted) return;
       setState(() {
@@ -204,15 +213,18 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
               ),
           ],
           // Only when the server allows texts. Nothing here says which guests already use the app.
-          if (view.textsPerPlace > 0)
+          if (view.textsPerPlace > 0) ...[
             CheckboxListTile(
               key: const Key('alsoText'),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              value: _alsoText,
-              onChanged: _busy ? null : (v) => setState(() => _alsoText = v ?? false),
+              value: _alsoText && view.textsLeftToday > 0,
+              onChanged: _busy || view.textsLeftToday <= 0 ? null : (v) => setState(() => _alsoText = v ?? false),
               title: Text(t.shAlsoText(formatCount(view.textsLeftToday, lang))),
             ),
+            if (view.textsLeftToday <= 0) Text(t.shAlsoTextNone, key: const Key('alsoTextNone'), style: theme.textTheme.bodySmall),
+          ],
+          if (_pasteNote != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_pasteNote!, key: const Key('pasteNote'), style: theme.textTheme.bodySmall)),
           if (_error != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('sendError'), style: TextStyle(color: theme.colorScheme.error))),
           const SizedBox(height: 16),

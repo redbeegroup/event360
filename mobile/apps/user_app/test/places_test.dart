@@ -27,9 +27,17 @@ class PlacesApi extends GuideApi {
   final sentTo = <({String ticketId, String phone, String? name, bool alsoText})>[];
   final opened = <String>[];
   int viewCalls = 0;
+  int myPlacesCalls = 0;
+  Object? myPlacesError;
+  int openedAttempts = 0;
+  bool openedFails = false;
 
   @override
-  Future<List<PlacesEvent>> myPlaces() async => myPlacesData.map(PlacesEvent.fromJson).toList();
+  Future<List<PlacesEvent>> myPlaces() async {
+    myPlacesCalls++;
+    if (myPlacesError != null) throw myPlacesError!;
+    return myPlacesData.map(PlacesEvent.fromJson).toList();
+  }
 
   @override
   Future<PlacesView> eventPlaces(String eventId) async {
@@ -58,7 +66,11 @@ class PlacesApi extends GuideApi {
   }
 
   @override
-  Future<void> ticketOpened(String ticketId) async => opened.add(ticketId);
+  Future<void> ticketOpened(String ticketId) async {
+    openedAttempts++;
+    if (openedFails) throw ApiException(null, 'Network error');
+    opened.add(ticketId);
+  }
 
   @override
   Future<Inbox> notifications({DateTime? before, int limit = 30}) async => Inbox.fromJson({'items': inbox, 'unread': inbox.length});
@@ -380,15 +392,60 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('pasting more numbers than rows ticks the next free places', (tester) async {
-      final h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1');
-      expect(find.byKey(k('sendRow-s2')), findsNothing);
+    testWidgets('pasting fills only empty rows and says how many were left out', (tester) async {
+      final h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1,s2');
+      await tester.enterText(find.byKey(k('sendPhone-s1')), '09755555555');
       await tester.tap(find.byKey(k('pasteNumbers')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(k('pasteField')), '09711111111\n09722222222');
+      await tester.enterText(find.byKey(k('pasteField')), '09711111111\n09722222222။ 09733333333');
       await tester.tap(find.byKey(k('pasteApply')));
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(find.byKey(k('sendPhone-s2'))).controller!.text, '09722222222');
+      String phone(String id) => tester.widget<TextField>(find.byKey(k('sendPhone-$id'))).controller!.text;
+      expect(phone('s1'), '09755555555', reason: 'a typed number is never overwritten');
+      expect(phone('s2'), '09711111111');
+      expect(find.byKey(k('sendRow-s3')), findsNothing);
+      expect(find.text('2 left out (no empty row). Tick more places and paste again.'), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('a line with a name puts the name in the name field when it is empty', (tester) async {
+      final h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1,s2');
+      await tester.enterText(find.byKey(k('sendName-s2')), 'Typed');
+      await tester.tap(find.byKey(k('pasteNumbers')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(k('pasteField')), 'Ko Aung 09 7812 3456\nDaw Mya: 09722222222');
+      await tester.tap(find.byKey(k('pasteApply')));
+      await tester.pumpAndSettle();
+      String text(String key) => tester.widget<TextField>(find.byKey(k(key))).controller!.text;
+      expect(text('sendPhone-s1'), '09781234560'.substring(0, 0) + '0978123456');
+      expect(text('sendName-s1'), 'Ko Aung');
+      expect(text('sendPhone-s2'), '09722222222');
+      expect(text('sendName-s2'), 'Typed', reason: 'a typed name stays');
+      await h.finish();
+    });
+
+    testWidgets('your own number is refused on its row, the same number twice is not', (tester) async {
+      final h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1,s2');
+      final api = h.api as PlacesApi;
+      await tester.enterText(find.byKey(k('sendPhone-s1')), '+959790000001'); // the signed-in phone, written another way
+      await tester.enterText(find.byKey(k('sendPhone-s2')), '09722222222');
+      await tester.ensureVisible(find.byKey(k('sendConfirm')));
+      await tester.tap(find.byKey(k('sendConfirm')));
+      await tester.pumpAndSettle();
+      expect(api.sent, isEmpty);
+      expect(find.text("That's your own number. Enter your guest's number."), findsOneWidget);
+      await tester.enterText(find.byKey(k('sendPhone-s1')), '09722222222');
+      await tester.ensureVisible(find.byKey(k('sendConfirm')));
+      await tester.tap(find.byKey(k('sendConfirm')));
+      await tester.pumpAndSettle();
+      expect(api.sent.single.places.map((p) => p.phone), ['09722222222', '09722222222']);
+      await h.finish();
+    });
+
+    testWidgets('the text tick is off when no texts are left today', (tester) async {
+      final h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1', textsPerPlace: 2, more: (a) => a.view = viewJson(threeToSend, textsPerPlace: 2, textsLeftToday: 0));
+      expect(tester.widget<CheckboxListTile>(find.byKey(k('alsoText'))).onChanged, isNull);
+      expect(find.byKey(k('alsoTextNone')), findsOneWidget);
       await h.finish();
     });
 
@@ -454,7 +511,9 @@ void main() {
         expect(seen.add(e), isTrue, reason: '$code has its own words');
       }
       expect(placeErrorText(en, ApiException(null, 'Network error')), en.loadError);
-      expect(placeErrorText(en, ApiException(429, 'x')), en.communityTooMany);
+      expect(placeErrorText(en, ApiException(429, 'x')), en.shErrTooQuick);
+      expect(placeErrorText(my, ApiException(429, 'x')), my.shErrTooQuick);
+      expect(en.shErrTooQuick, contains('too quickly'));
       expect(placeErrorText(en, ApiException(500, 'x')), en.shErrFailed);
       expect(placeErrorText(en, StateError('x')), en.loadError);
     });
@@ -468,6 +527,9 @@ void main() {
       expect(parsePhoneList('09 711 111 111'), ['09711111111'], reason: 'one number written with spaces');
       expect(parsePhoneList('09-711-111-111, ၀၉ ၇၂၂ ၂၂၂ ၂၂၂'), ['09711111111', '09722222222']);
       expect(parsePhoneList(' \n,, names only'), isEmpty);
+      expect(parsePhoneList('09711111111။ 09722222222. 09733333333;'), ['09711111111', '09722222222', '09733333333']);
+      expect(parsePastedGuests('Ko Aung 09 7812 3456').single, (phone: '097812 3456'.replaceAll(' ', ''), name: 'Ko Aung'));
+      expect(parsePastedGuests('09711111111').single.name, isNull);
     });
 
     test('state colours differ', () {
@@ -579,6 +641,94 @@ void main() {
       });
       expect(find.byIcon(Icons.event_seat_outlined), findsOneWidget);
       expect(find.byIcon(Icons.undo), findsOneWidget);
+      await h.finish();
+    });
+  });
+
+  group('when the places cannot be loaded', () {
+    testWidgets('the tickets list says so with a retry, and a retry brings the group back', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) {
+        a.tickets = [];
+        a.myPlacesData = [placesEventJson('e1', places: 4, sent: 4)];
+        a.myPlacesError = ApiException(500, 'down');
+      });
+      final api = h.api as PlacesApi;
+      expect(find.byKey(k('placesLoadFailed')), findsOneWidget);
+      expect(find.byKey(k('ticketGroup-e1')), findsNothing);
+      api.myPlacesError = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(k('placesLoadFailed')), findsNothing);
+      expect(find.byKey(k('ticketGroup-e1')), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('no row for someone who simply has no places', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) => a.tickets = [ticketJson('tk1', 'e1', starts: const Duration(days: 3))]);
+      expect(find.byKey(k('placesLoadFailed')), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('the guide says it could not check, and does not send the host away', (tester) async {
+      final h = await open(tester, route: '/event/e1/guide', more: (a) {
+        a.tickets = [];
+        a.myPlacesData = [placesEventJson('e1', places: 4, sent: 4)];
+        a.myPlacesError = ApiException(null, 'Network error');
+      });
+      final api = h.api as PlacesApi;
+      expect(h.router.state.uri.path, '/event/e1/guide');
+      expect(find.text("Couldn't load. Check your connection."), findsOneWidget);
+      api.myPlacesError = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(k('guideList')), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('an ordinary ticket holder keeps the guide when places fail', (tester) async {
+      final h = await open(tester, route: '/event/e1/guide', more: (a) {
+        a.tickets = [ticketJson('tk1', 'e1', starts: const Duration(days: 3))];
+        a.myPlacesError = ApiException(null, 'Network error');
+      });
+      expect(find.byKey(k('guideList')), findsOneWidget);
+      await h.finish();
+    });
+
+    test('guideAccessOf: failed places are an error state, never no ticket', () {
+      final me = AsyncData<Me?>(Me(id: 'u1', phone: '+959790000001'));
+      const none = AsyncData<List<MyTicket>>(<MyTicket>[]);
+      expect(guideAccessOf(session: me, tickets: none, idOrSlug: 'e1', ticketsOwner: 'u1', placesFailed: true).access, GuideAccess.placesError);
+    });
+
+    testWidgets('pull to refresh on the tickets list reloads the places', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) => a.tickets = [ticketJson('tk1', 'e1', starts: const Duration(days: 3))]);
+      final api = h.api as PlacesApi;
+      final before = api.myPlacesCalls;
+      final shown = tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show();
+      await tester.pumpAndSettle();
+      await shown;
+      expect(api.myPlacesCalls, greaterThan(before));
+      await h.finish();
+    });
+  });
+
+  group('opened', () {
+    testWidgets('a failed call is tried once per visit, not on every rebuild', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) {
+        a.tickets = [ticketJson('tk-guest-1', 'e1', starts: const Duration(days: 3), extra: {'host': {'name': 'Daw Mya'}})];
+        a.openedFails = true;
+      });
+      final api = h.api as PlacesApi;
+      await h.go('/ticket/tk-guest-1');
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(api.openedAttempts, 1);
+      expect(find.text('Show this QR code at the entrance'), findsOneWidget);
+      h.router.pop();
+      await tester.pumpAndSettle();
+      await h.go('/ticket/tk-guest-1');
+      expect(api.openedAttempts, 2, reason: 'the next visit tries again');
       await h.finish();
     });
   });

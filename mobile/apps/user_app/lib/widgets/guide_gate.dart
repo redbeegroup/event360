@@ -60,6 +60,8 @@ class _GuideGateState extends ConsumerState<GuideGate> {
       case GuideAccess.signedOut:
         _leave('/login?from=${Uri.encodeQueryComponent(widget.from)}');
         return loading();
+      case GuideAccess.placesError:
+        return scaffold(MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(myPlacesProvider)));
       case GuideAccess.noTicket:
         _leave('/event/$id');
         return loading();

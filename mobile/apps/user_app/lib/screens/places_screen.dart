@@ -309,6 +309,8 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
     final t = L10n.of(context);
     final phone = normalizePhoneInput(_phone.text);
     if (!isValidMyanmarPhone(phone)) return setState(() => _error = t.shErrInvalidPhone);
+    final mine = ref.read(sessionProvider).value?.phone;
+    if (mine != null && mine.isNotEmpty && phoneCore(mine) == phoneCore(phone)) return setState(() => _error = t.shErrOwnNumber);
     setState(() {
       _busy = true;
       _error = null;

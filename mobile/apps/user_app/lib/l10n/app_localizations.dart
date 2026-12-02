@@ -2808,6 +2808,30 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'That didn\'t work. Try again.'**
   String get shErrFailed;
+
+  /// No description provided for @shAlsoTextNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No texts left today. Try again tomorrow.'**
+  String get shAlsoTextNone;
+
+  /// No description provided for @shPasteLeftOut.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} left out (no empty row). Tick more places and paste again.'**
+  String shPasteLeftOut(String n);
+
+  /// No description provided for @shPlacesLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your places.'**
+  String get shPlacesLoadFailed;
+
+  /// No description provided for @shErrTooQuick.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re doing that too quickly. Wait a minute and try again.'**
+  String get shErrTooQuick;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

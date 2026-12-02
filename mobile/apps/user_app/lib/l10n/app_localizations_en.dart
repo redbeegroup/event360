@@ -1610,4 +1610,19 @@ class L10nEn extends L10n {
 
   @override
   String get shErrFailed => 'That didn\'t work. Try again.';
+
+  @override
+  String get shAlsoTextNone => 'No texts left today. Try again tomorrow.';
+
+  @override
+  String shPasteLeftOut(String n) {
+    return '$n left out (no empty row). Tick more places and paste again.';
+  }
+
+  @override
+  String get shPlacesLoadFailed => 'Couldn\'t load your places.';
+
+  @override
+  String get shErrTooQuick =>
+      'You\'re doing that too quickly. Wait a minute and try again.';
 }

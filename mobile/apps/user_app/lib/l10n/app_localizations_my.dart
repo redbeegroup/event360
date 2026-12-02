@@ -1560,4 +1560,20 @@ class L10nMy extends L10n {
 
   @override
   String get shErrFailed => 'မအောင်မြင်ပါ။ ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get shAlsoTextNone =>
+      'ယနေ့ စာတိုပို့နိုင်သော အရေအတွက် မကျန်တော့ပါ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။';
+
+  @override
+  String shPasteLeftOut(String n) {
+    return '$n ခု ချန်ထားခဲ့ပါသည် (အကွက်လွတ် မရှိ)။ နေရာများ ထပ်ရွေး၍ ထပ်ကူးထည့်ပါ။';
+  }
+
+  @override
+  String get shPlacesLoadFailed => 'သင့်နေရာများကို မရယူနိုင်ပါ။';
+
+  @override
+  String get shErrTooQuick =>
+      'အလွန်မြန်မြန် လုပ်နေပါသည်။ တစ်မိနစ်ခန့် စောင့်ပြီး ထပ်ကြိုးစားပါ။';
 }

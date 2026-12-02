@@ -25,6 +25,8 @@ class TicketScreen extends ConsumerStatefulWidget {
 }
 
 class _TicketScreenState extends ConsumerState<TicketScreen> {
+  bool _openedTried = false;
+
   @override
   void initState() {
     super.initState();
@@ -115,7 +117,8 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
         : tickets.value?.where((x) => x.id == widget.ticketId).firstOrNull;
     // A ticket missing from the saved copy may be in the live list: wait for it.
     final waiting = tickets.isLoading || notifier.updating;
-    if (ticket != null && ticket.isHosted && ticket.status == 'VALID') {
+    if (ticket != null && ticket.isHosted && ticket.status == 'VALID' && !_openedTried) {
+      _openedTried = true; // one try per visit, not one per rebuild
       final id = ticket.id;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _opened(id);

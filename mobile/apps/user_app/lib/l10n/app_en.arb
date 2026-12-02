@@ -777,5 +777,10 @@
   "shErrSame": "That guest already has this place.",
   "shErrPlacesLimit": "You've reached today's limit for sending places. Try again tomorrow.",
   "shErrTextsLimit": "You've used today's text messages. Untick the text option, or try again tomorrow.",
-  "shErrFailed": "That didn't work. Try again."
+  "shErrFailed": "That didn't work. Try again.",
+  "shAlsoTextNone": "No texts left today. Try again tomorrow.",
+  "shPasteLeftOut": "{n} left out (no empty row). Tick more places and paste again.",
+  "@shPasteLeftOut": {"placeholders": {"n": {"type": "String"}}},
+  "shPlacesLoadFailed": "Couldn't load your places.",
+  "shErrTooQuick": "You're doing that too quickly. Wait a minute and try again."
 }

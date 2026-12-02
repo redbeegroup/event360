@@ -29,7 +29,17 @@ class TicketsScreen extends ConsumerWidget {
     final updating = ref.read(myTicketsProvider.notifier).updating;
     final today = ref.watch(todayEventsProvider);
     // The host's places (memory only, tagged to the signed-in person); none while loading or when they cannot be loaded.
-    final places = ownedPlaces(ref.watch(myPlacesProvider), ref.watch(communityUserProvider)) ?? const <PlacesEvent>[];
+    final placesAsync = ref.watch(myPlacesProvider);
+    final placesOwned = ownedPlaces(placesAsync, ref.watch(communityUserProvider));
+    final places = placesOwned ?? const <PlacesEvent>[];
+    // Only when the call failed (never for someone with no places) and the list on screen is live, not the saved copy shown offline.
+    final placesFailed = placesOwned == null && !placesAsync.isLoading && placesAsync.hasError && !fromCache;
+    Widget placesRetry() => ListTile(
+          key: const Key('placesLoadFailed'),
+          leading: const Icon(Icons.event_seat_outlined),
+          title: Text(t.shPlacesLoadFailed),
+          trailing: TextButton(onPressed: () => ref.invalidate(myPlacesProvider), child: Text(t.retry)),
+        );
     final pending = (ref.watch(pendingOrdersProvider).value ?? const <Order>[]).where((o) => o.isOpen).toList();
 
     Widget body;
@@ -49,6 +59,7 @@ class TicketsScreen extends ConsumerWidget {
           if (list.isEmpty && pending.isEmpty && placesOnly.isEmpty) {
             return Column(children: [
               const OfferBanner(),
+              if (placesFailed) placesRetry(),
               Expanded(child: MessageView(icon: Icons.confirmation_number_outlined, message: t.noTickets, actionLabel: t.explore, onAction: () => context.go('/explore'))),
             ]);
           }
@@ -80,10 +91,12 @@ class TicketsScreen extends ConsumerWidget {
             onRefresh: () async {
               ref.invalidate(pendingOrdersProvider);
               ref.invalidate(waitlistProvider);
+              ref.invalidate(myPlacesProvider);
               await ref.read(myTicketsProvider.notifier).refresh();
             },
             child: ListView(padding: const EdgeInsets.all(16), children: [
               const OfferBanner(padding: EdgeInsets.only(bottom: 12)),
+              if (placesFailed) placesRetry(),
               if (fromCache)
                 Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [const Icon(Icons.cloud_off, size: 18), const SizedBox(width: 6), Text(t.offlineReady)])),
               if (updating && !fromCache)

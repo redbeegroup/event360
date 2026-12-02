@@ -15,23 +15,47 @@ String _compact(String s) => latinDigits(s).replaceAll(RegExp(r'[\s\-()]'), '');
 /// A number as typed, ready to send: Latin digits, no spaces, dashes or brackets.
 String normalizePhoneInput(String s) => _compact(s);
 
-/// The phone numbers in pasted text: separated by new lines, commas or semicolons, or by spaces when every piece is a whole number
-/// (a number written with spaces, "09 711 111 111", stays one number). Myanmar digits become Latin; spaces, dashes and brackets are
-/// dropped; the 09… / +959… / 959… shapes are kept as typed. Pieces without a digit are left out.
-List<String> parsePhoneList(String pasted) {
-  final out = <String>[];
-  for (final chunk in pasted.split(RegExp(r'[\n\r,;၊]+'))) {
+/// One pasted guest: the number and, when the line had a name next to it ("Ko Aung 09 7812 3456"), the name.
+typedef PastedGuest = ({String phone, String? name});
+
+/// The guests in pasted text. Lines end at new lines, commas, semicolons, the Myanmar comma and full stop, or a full stop at the end of a
+/// number. A line of numbers separated by spaces is split when every piece is a whole number (a number written with spaces,
+/// "09 711 111 111", stays one). A line with a name and a number gives both. Myanmar digits become Latin; spaces, dashes and brackets are
+/// dropped from the number; pieces without a digit are left out.
+List<PastedGuest> parsePastedGuests(String pasted) {
+  final out = <PastedGuest>[];
+  for (final chunk in pasted.split(RegExp(r'[\n\r,;၊။]+|\.(?=\s|$)'))) {
     final text = latinDigits(chunk).trim();
     if (text.isEmpty) continue;
-    final words = text.split(RegExp(r'\s+'));
-    if (words.length > 1 && words.every((w) => _phoneShape.hasMatch(_compact(w)))) {
-      out.addAll(words.map(_compact));
-    } else {
-      final one = _compact(text);
-      if (RegExp(r'\d').hasMatch(one)) out.add(one);
+    final hasLetters = RegExp(r'[^\d\s\-()+.]').hasMatch(text);
+    if (!hasLetters) {
+      final words = text.split(RegExp(r'\s+'));
+      if (words.length > 1 && words.every((w) => _phoneShape.hasMatch(_compact(w)))) {
+        out.addAll(words.map((w) => (phone: _compact(w), name: null)));
+      } else {
+        final one = _compact(text);
+        if (RegExp(r'\d').hasMatch(one)) out.add((phone: one, name: null));
+      }
+      continue;
     }
+    final run = RegExp(r'\+?\d[\d\s\-()]*\d').firstMatch(text);
+    if (run == null) continue;
+    final name = text.replaceRange(run.start, run.end, ' ').replaceAll(RegExp(r'^[\s:\-]+|[\s:\-]+$'), '').replaceAll(RegExp(r'\s+'), ' ');
+    out.add((phone: _compact(run[0]!), name: name.isEmpty ? null : name));
   }
   return out;
+}
+
+/// The phone numbers in pasted text (see [parsePastedGuests]).
+List<String> parsePhoneList(String pasted) => [for (final g in parsePastedGuests(pasted)) g.phone];
+
+/// The part of a number that identifies the subscriber: 09…, +959… and 959… of the same number are equal.
+String phoneCore(String s) {
+  final c = _compact(s);
+  for (final prefix in const ['+959', '959', '09']) {
+    if (c.startsWith(prefix)) return c.substring(prefix.length);
+  }
+  return c;
 }
 
 /// The ready-made message a host shares through their own apps: the event, how many places went, and where to get the app.
@@ -84,7 +108,7 @@ String placeErrorText(L10n t, Object error) {
   if (error is! ApiException) return t.loadError;
   final known = placeReasonText(t, error.reasonCode);
   if (known != null) return known;
-  if (error.isRateLimited) return t.communityTooMany;
+  if (error.isRateLimited) return t.shErrTooQuick;
   if (error.isNetwork) return t.loadError;
   return t.shErrFailed;
 }

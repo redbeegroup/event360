@@ -188,7 +188,8 @@ GuideData? guideFor(GuideData? d, String? user) {
 }
 
 /// What the viewer may do on `/event/:id/guide`.
-enum GuideAccess { loading, error, signedOut, noTicket, allowed }
+/// [placesError]: the viewer has no ticket in the list and their places could not be loaded, so "no ticket" is not known (retry).
+enum GuideAccess { loading, error, signedOut, noTicket, placesError, allowed }
 
 /// The viewer's tickets that open the guide: VALID or CHECKED_IN for this event (id or slug), from the live list or the saved copy of it.
 bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.status == 'CHECKED_IN') && (t.eventId == idOrSlug || t.eventSlug == idOrSlug);
@@ -207,6 +208,7 @@ bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.st
   bool ticketsEarly = false,
   List<PlacesEvent> places = const [],
   bool placesPending = false,
+  bool placesFailed = false,
 }) {
   const loading = (access: GuideAccess.loading, tickets: <MyTicket>[]);
   final early = ticketsEarly && ticketsOwner != null && ticketsOwner.isNotEmpty && tickets.hasValue && !tickets.isLoading && !tickets.hasError;
@@ -225,6 +227,7 @@ bool isUsableTicket(MyTicket t, String idOrSlug) => (t.status == 'VALID' || t.st
     // A host who sent every place has no ticket of their own for the event, and keeps the guide ([places] is the host's own list).
     if (places.any((p) => p.places > 0 && (p.eventId == idOrSlug || p.slug == idOrSlug))) return (access: GuideAccess.allowed, tickets: const []);
     if (placesPending) return loading;
+    if (placesFailed) return (access: GuideAccess.placesError, tickets: const []);
     return ticketsEarly ? loading : (access: GuideAccess.noTicket, tickets: const []);
   }
   return (access: GuideAccess.allowed, tickets: usable);
