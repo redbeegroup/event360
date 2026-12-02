@@ -1471,16 +1471,6 @@ class L10nMy extends L10n {
   String get shClose => 'ပိတ်မည်';
 
   @override
-  String shMessageOne(String event, String link) {
-    return '$event အတွက် နေရာတစ်ခု ပို့ထားပါသည်။ ဤဖုန်းနံပါတ်ဖြင့် Event 360 သို့ ဝင်ပြီး လက်မှတ်ကို ကြည့်ပါ။ $link';
-  }
-
-  @override
-  String shMessageMany(String event, String count, String link) {
-    return '$event အတွက် နေရာ $count ခု ပို့ထားပါသည်။ ကျွန်ုပ်ထည့်ခဲ့သော ဖုန်းနံပါတ်ဖြင့် Event 360 သို့ ဝင်ပြီး မိမိလက်မှတ်ကို ကြည့်ပါ။ $link';
-  }
-
-  @override
   String shTableSemantics(String label, String n) {
     return 'စားပွဲ $label၊ နေရာ $n ခု';
   }
@@ -1548,7 +1538,7 @@ class L10nMy extends L10n {
       'ဤလက်မှတ်ကို ခွင့်ပြုထားသလောက် လွှဲပေးပြီးဖြစ်ပါသည်။';
 
   @override
-  String get shErrSame => 'ထိုဧည့်သည်တွင် ဤနေရာ ရှိပြီးသား ဖြစ်ပါသည်။';
+  String get shErrSame => 'ဤနေရာသည် ထိုနံပါတ်ထံ ရှိပြီးသား ဖြစ်ပါသည်';
 
   @override
   String get shErrPlacesLimit =>
@@ -1576,4 +1566,71 @@ class L10nMy extends L10n {
   @override
   String get shErrTooQuick =>
       'အလွန်မြန်မြန် လုပ်နေပါသည်။ တစ်မိနစ်ခန့် စောင့်ပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get shErrNameLooksPhone => 'အမည်တွင် ဖုန်းနံပါတ် ပါ၍ မရပါ';
+
+  @override
+  String get shErrCheckDetails => 'အချက်အလက်များကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ';
+
+  @override
+  String get shErrSendFailed => 'မပို့နိုင်ပါ — ထပ်ကြိုးစားပါ';
+
+  @override
+  String get shErrActionFailed => 'မလုပ်နိုင်ပါ — ထပ်ကြိုးစားပါ';
+
+  @override
+  String get shErrOtherNumber => 'ဤနေရာကို ပို့ခဲ့သော နံပါတ် မဟုတ်ပါ';
+
+  @override
+  String get shKeepOne =>
+      'သင့်ကိုယ်တိုင်အတွက် နေရာတစ်ခု ချန်ထားပါ — မရွေးပါနှင့်';
+
+  @override
+  String get shSendAllBody =>
+      'သင့်နေရာအားလုံးကို ပို့နေပါသည်။ သင့်ကိုယ်တိုင်အတွက် လက်မှတ် မကျန်တော့ပါ။';
+
+  @override
+  String get shSendAnyway => 'ဆက်လက်ပို့မည်';
+
+  @override
+  String shTableSemanticsYours(String label, String n, String yours) {
+    return 'စားပွဲ $label၊ နေရာ $n ခု၊ သင့်နေရာ $yours ခု';
+  }
+
+  @override
+  String get shChangeName => 'အမည်ပြောင်းမည်';
+
+  @override
+  String get shChangeNameBody =>
+      'ဧည့်သည်၏ နံပါတ်ကို ထပ်ရိုက်ပြီး အမည်အသစ် ထည့်ပါ။ ဧည့်သည်ကို အကြောင်းမကြားပါ။';
+
+  @override
+  String get shNameChanged => 'အမည်ပြောင်းပြီးပါပြီ';
+
+  @override
+  String get shPlacesNeedConnection =>
+      'သင့်နေရာများကို ကြည့်ရန် အင်တာနက် လိုအပ်ပါသည်';
+
+  @override
+  String get shFromYourHost => 'သင့်လက်မှတ်ပိုင်ရှင်၏ နေရာများမှ';
+
+  @override
+  String shAlsoTextSelected(String n) {
+    return 'အက်ပ်မရှိသော ဧည့်သည်များကိုလည်း စာတိုပို့မည် (ရွေးထားသော နေရာများအနက် $n ခုသည် စာတို ပို့နိုင်သေးသည်)';
+  }
+
+  @override
+  String get shAlsoTextNoneHere => 'ရွေးထားသော နေရာများအတွက် စာတို မကျန်တော့ပါ';
+
+  @override
+  String get shAlsoTextNoneThis => 'ဤနေရာအတွက် စာတို မကျန်တော့ပါ';
+
+  @override
+  String get shNoPlacesForEvent => 'ဤပွဲအတွက် သင့်တွင် နေရာ မရှိပါ';
+
+  @override
+  String shMessage(String event, String link) {
+    return '$event အတွက် Event 360 တွင် နေရာတစ်ခု ပို့ထားပါသည်။ အက်ပ်ကို ရယူပြီး ဤဖုန်းနံပါတ်ဖြင့်သာ ဝင်၍ သင့်လက်မှတ်ကို ကြည့်ပါ။ $link';
+  }
 }

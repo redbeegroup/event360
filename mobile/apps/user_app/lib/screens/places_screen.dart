@@ -24,9 +24,7 @@ class PlacesScreen extends ConsumerWidget {
     final view = ref.owned(async);
     Widget body;
     if (view == null) {
-      body = async.isLoading || (async.hasValue && !async.hasError)
-          ? const Center(child: CircularProgressIndicator())
-          : MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(eventPlacesProvider(eventId)));
+      body = placesLoadView(ref, async, eventId);
     } else {
       body = _PlacesBody(eventId: eventId, view: view);
     }
@@ -41,7 +39,8 @@ class PlacesScreen extends ConsumerWidget {
                 child: FilledButton(
                   key: const Key('sendPlaces'),
                   style: E360Buttons.gold.copyWith(minimumSize: const WidgetStatePropertyAll(Size.fromHeight(52))),
-                  onPressed: () => context.push('/event/$eventId/places/send?t=${view.places.where((p) => p.canSend).map((p) => p.ticketId).join(',')}'),
+                  // Nothing is ticked there: the host chooses the places to send (and keeps one for themselves).
+                  onPressed: () => context.push('/event/$eventId/places/send'),
                   child: Text(t.shSendPlaces, textAlign: TextAlign.center),
                 ),
               ),
@@ -49,6 +48,15 @@ class PlacesScreen extends ConsumerWidget {
           : null,
     );
   }
+}
+
+/// What shows while a host's places are not there: a spinner, "no places" for an event where the host has none (404), or a retry.
+Widget placesLoadView(WidgetRef ref, AsyncValue<PlacesView> async, String eventId) {
+  final t = L10n.of(ref.context);
+  final error = async.error;
+  if (async.isLoading || (async.hasValue && !async.hasError)) return const Center(child: CircularProgressIndicator());
+  if (error is ApiException && error.isNotFound) return MessageView(icon: Icons.event_seat_outlined, message: t.shNoPlacesForEvent);
+  return MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(eventPlacesProvider(eventId)));
 }
 
 class _PlacesBody extends ConsumerWidget {
@@ -62,10 +70,8 @@ class _PlacesBody extends ConsumerWidget {
     final lang = ref.watch(langProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final sorted = [...view.places]..sort((a, b) {
-        final c = (a.tableKey ?? '').compareTo(b.tableKey ?? '');
-        return c != 0 ? c : (a.place ?? 1 << 20).compareTo(b.place ?? 1 << 20);
-      });
+    final sorted = [...view.places]..sort(comparePlaces);
+    final tables = [...view.tables]..sort((a, b) => naturalCompare(a.key, b.key));
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(eventPlacesProvider(eventId));
@@ -80,7 +86,7 @@ class _PlacesBody extends ConsumerWidget {
           const SizedBox(height: 2),
           Text(formatEventDate(view.startsAt, lang), style: theme.textTheme.bodySmall),
           const SizedBox(height: 12),
-          for (final table in view.tables) _TablePicture(table: table, places: view.places, scheme: scheme),
+          for (final table in tables) _TablePicture(table: table, places: view.places, scheme: scheme),
           Wrap(
             key: const Key('placesLegend'),
             spacing: 14,
@@ -121,16 +127,23 @@ class _TablePicture extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final lang = Localizations.localeOf(context).languageCode;
+    // A table sold by the seat has places that are not the host's: they are drawn neutral (not in the legend), never as "given away".
+    final here = places.where((p) => p.tableKey == table.key).toList();
     final colors = [
       for (var n = 1; n <= table.places; n++)
-        placeStateColor(places.where((p) => p.tableKey == table.key && p.place == n).firstOrNull?.state ?? PlaceState.givenAway, scheme),
+        switch (here.where((p) => p.place == n).firstOrNull) {
+          final p? => placeStateColor(p.state, scheme),
+          null => placeNotYoursColor(scheme),
+        },
     ];
+    final yours = here.where((p) => p.state != PlaceState.givenAway).length;
+    final label = yours >= table.places ? t.shTableSemantics(table.label, formatCount(table.places, lang)) : t.shTableSemanticsYours(table.label, formatCount(table.places, lang), formatCount(yours, lang));
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Center(
         child: Semantics(
           key: Key('tablePicture-${table.key}'),
-          label: t.shTableSemantics(table.label, formatCount(table.places, lang)),
+          label: label,
           image: true,
           child: ExcludeSemantics(
             child: TablePicture(shape: table.shape == 'RECT' ? TableShape.rect : TableShape.round, places: table.places, placeColors: colors, label: table.label, size: 220),
@@ -204,14 +217,15 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
     await _run(() => ref.read(apiProvider).releasePlace(widget.eventId, widget.place.ticketId), t.shGivenAway);
   }
 
-  Future<void> _sendElse() async {
+  /// The send-to-someone-else form, or with [rename] the same form to change the name of the guest who has the place.
+  Future<void> _sendElse({bool rename = false}) async {
     final t = L10n.of(context);
     final done = await showDialog<bool>(
       context: context,
-      builder: (_) => _SendElseDialog(eventId: widget.eventId, view: widget.view, place: widget.place),
+      builder: (_) => _SendElseDialog(eventId: widget.eventId, view: widget.view, place: widget.place, rename: rename),
     );
     if (done == true) {
-      if (mounted) _say(t.shSentElse);
+      if (mounted) _say(rename ? t.shNameChanged : t.shSentElse);
       refreshPlaces(ref, widget.eventId);
     }
   }
@@ -227,7 +241,8 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
     final type = pickLang(lang, p.ticketTypeName, p.ticketTypeNameMy);
     final title = p.place != null ? t.shPlaceNumber(formatCount(p.place!, lang)) : (seat.isNotEmpty ? seat : type);
     final sentOut = p.state == PlaceState.sent || p.state == PlaceState.opened;
-    final giveAwayShown = sentOut || p.state == PlaceState.arrived;
+    // Not for a guest who has arrived: it could only be greyed out.
+    final giveAwayShown = sentOut;
     final blockText = p.canRelease ? null : placeReasonText(t, p.releaseBlock);
     ButtonStyle small(ButtonStyle s) => s.copyWith(minimumSize: const WidgetStatePropertyAll(Size(64, 44)), padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)));
     return Card(
@@ -268,6 +283,8 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
                 if (p.canTakeBack)
                   OutlinedButton(key: Key('placeTakeBack-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : _takeBack, child: Text(t.shTakeBack)),
                 if (sentOut && p.canTakeBack)
+                  OutlinedButton(key: Key('placeRename-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : () => _sendElse(rename: true), child: Text(t.shChangeName)),
+                if (sentOut && p.canTakeBack)
                   OutlinedButton(key: Key('placeSendElse-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : _sendElse, child: Text(t.shSendElse)),
                 if (giveAwayShown && (p.canRelease || blockText != null))
                   OutlinedButton(key: Key('placeGiveAway-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy || !p.canRelease ? null : _giveAway, child: Text(t.shGiveAway)),
@@ -281,20 +298,22 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
   }
 }
 
-/// One row form: take the place back and send it to someone else.
+/// One row form: take the place back and send it to someone else. With [rename], the same form to change the name only: the server renames
+/// when the number is the guest's own (nothing else changes and nobody is told), so the number is asked for again.
 class _SendElseDialog extends ConsumerStatefulWidget {
-  const _SendElseDialog({required this.eventId, required this.view, required this.place});
+  const _SendElseDialog({required this.eventId, required this.view, required this.place, this.rename = false});
   final String eventId;
   final PlacesView view;
   final PlaceItem place;
+  final bool rename;
   @override
   ConsumerState<_SendElseDialog> createState() => _SendElseDialogState();
 }
 
 class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
   final _phone = TextEditingController();
-  final _name = TextEditingController();
-  String? _error;
+  late final _name = TextEditingController(text: widget.rename ? widget.place.name ?? '' : '');
+  String? _error, _nameError;
   bool _busy = false;
   bool _alsoText = false;
 
@@ -305,63 +324,106 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
     super.dispose();
   }
 
+  bool get _canText => !widget.rename && textablePlaces(widget.view, [widget.place]) > 0;
+
   Future<void> _send() async {
     final t = L10n.of(context);
-    final phone = normalizePhoneInput(_phone.text);
-    if (!isValidMyanmarPhone(phone)) return setState(() => _error = t.shErrInvalidPhone);
-    final mine = ref.read(sessionProvider).value?.phone;
-    if (mine != null && mine.isNotEmpty && phoneCore(mine) == phoneCore(phone)) return setState(() => _error = t.shErrOwnNumber);
+    final phone = compactPhone(_phone.text);
+    final name = _name.text.trim();
+    String? phoneError;
+    if (!isValidMyanmarPhone(phone)) {
+      phoneError = t.shErrInvalidPhone;
+    } else if (isOwnNumber(ref.read(sessionProvider).value?.phone, phone)) {
+      phoneError = t.shErrOwnNumber;
+    } else if (widget.rename && !_isGuestNumber(phone)) {
+      // Another number would move the place to someone else instead of changing a name.
+      phoneError = t.shErrOtherNumber;
+    }
+    final nameError = nameLooksLikePhone(name) ? t.shErrNameLooksPhone : null;
+    if (phoneError != null || nameError != null) {
+      return setState(() {
+        _error = phoneError;
+        _nameError = nameError;
+      });
+    }
     setState(() {
       _busy = true;
-      _error = null;
+      _error = _nameError = null;
     });
     try {
-      final name = _name.text.trim();
-      await ref.read(apiProvider).sendPlaceTo(widget.eventId, widget.place.ticketId, phone, name: name.isEmpty ? null : name, alsoText: _alsoText);
+      // A rename sends the name as typed, empty included (the server clears it); a send leaves an empty name out.
+      await ref.read(apiProvider).sendPlaceTo(widget.eventId, widget.place.ticketId, phone, name: widget.rename || name.isNotEmpty ? name : null, alsoText: _alsoText && _canText);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      final nameRefused = e is ApiException && e.reasonCode == 'NAME_LOOKS_LIKE_PHONE';
       setState(() {
         _busy = false;
-        _error = placeErrorText(t, e);
+        if (nameRefused) {
+          _nameError = placeErrorText(t, e);
+        } else {
+          _error = placeErrorText(t, e, sending: !widget.rename);
+        }
       });
       refreshPlaces(ref, widget.eventId);
     }
+  }
+
+  /// The guest's number as the host sees it is masked ("•••• 1111"): the typed one must end in the same digits.
+  bool _isGuestNumber(String phone) {
+    final tail = RegExp(r'\d+$').firstMatch(latinDigits(widget.place.phone ?? ''))?.group(0) ?? '';
+    return tail.isEmpty || phone.endsWith(tail);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
+    final theme = Theme.of(context);
+    final rename = widget.rename;
     return AlertDialog(
-      title: Text(t.shSendElse),
+      title: Text(rename ? t.shChangeName : t.shSendElse),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t.shSendElseBody),
+          Text(rename ? t.shChangeNameBody : t.shSendElseBody),
           const SizedBox(height: 12),
           TextField(
             key: const Key('sendElsePhone'),
             controller: _phone,
             keyboardType: TextInputType.phone,
-            decoration: InputDecoration(labelText: t.phoneNumber, hintText: '09xxxxxxxxx', errorText: _error, errorMaxLines: 4),
+            enabled: !_busy,
+            decoration: InputDecoration(labelText: t.phoneNumber, hintText: '09xxxxxxxxx', helperText: rename ? widget.place.phone : null, errorText: _error, errorMaxLines: 4),
           ),
           const SizedBox(height: 8),
-          TextField(key: const Key('sendElseName'), controller: _name, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: t.shNameOptional)),
-          if (widget.view.textsPerPlace > 0)
+          TextField(
+            key: const Key('sendElseName'),
+            controller: _name,
+            enabled: !_busy,
+            maxLength: maxGuestNameLength,
+            buildCounter: noCounter,
+            textCapitalization: TextCapitalization.words,
+            decoration: InputDecoration(labelText: t.shNameOptional, errorText: _nameError, errorMaxLines: 4),
+          ),
+          if (!rename && widget.view.textsPerPlace > 0) ...[
             CheckboxListTile(
               key: const Key('sendElseText'),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              value: _alsoText,
-              onChanged: _busy ? null : (v) => setState(() => _alsoText = v ?? false),
+              value: _alsoText && _canText,
+              onChanged: _busy || !_canText ? null : (v) => setState(() => _alsoText = v ?? false),
               title: Text(t.shAlsoText(formatCount(widget.view.textsLeftToday, lang))),
             ),
+            if (!_canText) Text(widget.view.textsLeftToday <= 0 ? t.shAlsoTextNone : t.shAlsoTextNoneThis, style: theme.textTheme.bodySmall),
+          ],
         ]),
       ),
       actions: [
         TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(false), child: Text(t.cancel)),
-        FilledButton(key: const Key('sendElseConfirm'), style: E360Buttons.navy, onPressed: _busy ? null : _send, child: Text(t.send)),
+        FilledButton(key: const Key('sendElseConfirm'), style: E360Buttons.navy, onPressed: _busy ? null : _send, child: Text(rename ? t.profileSave : t.send)),
       ],
     );
   }
 }
+
+/// No "12/60" counter under a name field (the length is still limited).
+Widget? noCounter(BuildContext context, {required int currentLength, required bool isFocused, required int? maxLength}) => null;

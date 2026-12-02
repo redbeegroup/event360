@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app/format.dart';
 import '../app/places_providers.dart';
+import '../app/places_text.dart';
 import '../app/providers.dart';
 import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
@@ -236,7 +237,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                       if (x.isHosted) ...[
                         const SizedBox(height: 6),
                         Text(
-                          t.shFromHost(x.hostName!),
+                          hostNameIsMasked(x.hostName!) ? t.shFromYourHost : t.shFromHost(x.hostName!),
                           key: const Key('ticketHost'),
                           style: theme.textTheme.bodyMedium?.copyWith(color: E360Colors.ink, fontWeight: FontWeight.w700),
                         ),

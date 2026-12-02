@@ -2665,18 +2665,6 @@ abstract class L10n {
   /// **'Close'**
   String get shClose;
 
-  /// No description provided for @shMessageOne.
-  ///
-  /// In en, this message translates to:
-  /// **'I\'ve sent you a place for {event}. Sign in to Event 360 with this phone number to see your ticket: {link}'**
-  String shMessageOne(String event, String link);
-
-  /// No description provided for @shMessageMany.
-  ///
-  /// In en, this message translates to:
-  /// **'I\'ve sent {count} places for {event}. Sign in to Event 360 with the phone number I used to see your ticket: {link}'**
-  String shMessageMany(String event, String count, String link);
-
   /// No description provided for @shTableSemantics.
   ///
   /// In en, this message translates to:
@@ -2788,7 +2776,7 @@ abstract class L10n {
   /// No description provided for @shErrSame.
   ///
   /// In en, this message translates to:
-  /// **'That guest already has this place.'**
+  /// **'This place is already with that number'**
   String get shErrSame;
 
   /// No description provided for @shErrPlacesLimit.
@@ -2832,6 +2820,120 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'You\'re doing that too quickly. Wait a minute and try again.'**
   String get shErrTooQuick;
+
+  /// No description provided for @shErrNameLooksPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'A name can\'t contain a phone number'**
+  String get shErrNameLooksPhone;
+
+  /// No description provided for @shErrCheckDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the details and try again'**
+  String get shErrCheckDetails;
+
+  /// No description provided for @shErrSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send — try again'**
+  String get shErrSendFailed;
+
+  /// No description provided for @shErrActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t do that — try again'**
+  String get shErrActionFailed;
+
+  /// No description provided for @shErrOtherNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the number this place was sent to'**
+  String get shErrOtherNumber;
+
+  /// No description provided for @shKeepOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep a place for yourself — leave it unticked'**
+  String get shKeepOne;
+
+  /// No description provided for @shSendAllBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re sending all your places. You won\'t have a ticket for yourself.'**
+  String get shSendAllBody;
+
+  /// No description provided for @shSendAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Send anyway'**
+  String get shSendAnyway;
+
+  /// No description provided for @shTableSemanticsYours.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label}, {n} places, {yours} yours'**
+  String shTableSemanticsYours(String label, String n, String yours);
+
+  /// No description provided for @shChangeName.
+  ///
+  /// In en, this message translates to:
+  /// **'Change name'**
+  String get shChangeName;
+
+  /// No description provided for @shChangeNameBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Type the guest\'s number again and the new name. Your guest isn\'t told.'**
+  String get shChangeNameBody;
+
+  /// No description provided for @shNameChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Name changed'**
+  String get shNameChanged;
+
+  /// No description provided for @shPlacesNeedConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Your places need a connection'**
+  String get shPlacesNeedConnection;
+
+  /// No description provided for @shFromYourHost.
+  ///
+  /// In en, this message translates to:
+  /// **'From your host\'s places'**
+  String get shFromYourHost;
+
+  /// No description provided for @shAlsoTextSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Also text guests who don\'t have the app ({n} of the selected places can still get a text)'**
+  String shAlsoTextSelected(String n);
+
+  /// No description provided for @shAlsoTextNoneHere.
+  ///
+  /// In en, this message translates to:
+  /// **'No texts left for the selected places'**
+  String get shAlsoTextNoneHere;
+
+  /// No description provided for @shAlsoTextNoneThis.
+  ///
+  /// In en, this message translates to:
+  /// **'No texts left for this place'**
+  String get shAlsoTextNoneThis;
+
+  /// No description provided for @shNoPlacesForEvent.
+  ///
+  /// In en, this message translates to:
+  /// **'You have no places for this event'**
+  String get shNoPlacesForEvent;
+
+  /// No description provided for @shMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve sent you a place for {event} on Event 360. Get the app and sign in with THIS phone number to see your ticket: {link}'**
+  String shMessage(String event, String link);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

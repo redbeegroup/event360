@@ -30,15 +30,40 @@ class TicketsScreen extends ConsumerWidget {
     final today = ref.watch(todayEventsProvider);
     // The host's places (memory only, tagged to the signed-in person); none while loading or when they cannot be loaded.
     final placesAsync = ref.watch(myPlacesProvider);
-    final placesOwned = ownedPlaces(placesAsync, ref.watch(communityUserProvider));
-    final places = placesOwned ?? const <PlacesEvent>[];
-    // Only when the call failed (never for someone with no places) and the list on screen is live, not the saved copy shown offline.
-    final placesFailed = placesOwned == null && !placesAsync.isLoading && placesAsync.hasError && !fromCache;
-    Widget placesRetry() => ListTile(
+    final user = ref.watch(communityUserProvider);
+    final placesOwned = ownedPlaces(placesAsync, user);
+    // The last list that loaded for this person (memory only) stands in while the places cannot be loaded.
+    final lastGood = lastGoodPlaces(ref.watch(lastPlacesProvider), user);
+    final places = placesOwned ?? lastGood ?? const <PlacesEvent>[];
+    // Only when the call failed (never for someone with no places).
+    final placesUnavailable = placesOwned == null && !placesAsync.isLoading && placesAsync.hasError;
+    // With the list on screen live: a retry. With the saved copy shown offline: a quiet line, unless the last list stands in.
+    final placesFailed = placesUnavailable && !fromCache;
+    final placesOffline = placesUnavailable && fromCache && lastGood == null;
+    Widget placesNeedConnection() => Padding(
+          key: const Key('placesNeedConnection'),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(children: [
+            const Icon(Icons.event_seat_outlined, size: 18),
+            const SizedBox(width: 6),
+            Expanded(child: Text(t.shPlacesNeedConnection, style: Theme.of(context).textTheme.bodySmall)),
+          ]),
+        );
+    // Not a ListTile: at large text the message and the button must not have to share one line.
+    Widget placesRetry() => Padding(
           key: const Key('placesLoadFailed'),
-          leading: const Icon(Icons.event_seat_outlined),
-          title: Text(t.shPlacesLoadFailed),
-          trailing: TextButton(onPressed: () => ref.invalidate(myPlacesProvider), child: Text(t.retry)),
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.event_seat_outlined),
+              const SizedBox(width: 16),
+              Expanded(child: Text(t.shPlacesLoadFailed)),
+            ]),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(style: TextButton.styleFrom(minimumSize: const Size(48, 48)), onPressed: () => ref.invalidate(myPlacesProvider), child: Text(t.retry)),
+            ),
+          ]),
         );
     final pending = (ref.watch(pendingOrdersProvider).value ?? const <Order>[]).where((o) => o.isOpen).toList();
 
@@ -60,6 +85,7 @@ class TicketsScreen extends ConsumerWidget {
             return Column(children: [
               const OfferBanner(),
               if (placesFailed) placesRetry(),
+              if (placesOffline) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: placesNeedConnection()),
               Expanded(child: MessageView(icon: Icons.confirmation_number_outlined, message: t.noTickets, actionLabel: t.explore, onAction: () => context.go('/explore'))),
             ]);
           }
@@ -98,7 +124,8 @@ class TicketsScreen extends ConsumerWidget {
               const OfferBanner(padding: EdgeInsets.only(bottom: 12)),
               if (placesFailed) placesRetry(),
               if (fromCache)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [const Icon(Icons.cloud_off, size: 18), const SizedBox(width: 6), Text(t.offlineReady)])),
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(children: [const Icon(Icons.cloud_off, size: 18), const SizedBox(width: 6), Expanded(child: Text(t.offlineReady))])),
+              if (placesOffline) placesNeedConnection(),
               if (updating && !fromCache)
                 Padding(
                   key: const Key('ticketsUpdating'),
@@ -318,19 +345,6 @@ List<({MyTicket ticket, bool startsTable})> orderedTickets(List<MyTicket> ticket
     }
   }
   return out;
-}
-
-/// Compares text so that numbers inside it count by value: "Seat 2" before "Seat 10".
-int naturalCompare(String a, String b) {
-  final re = RegExp(r'\d+|\D+');
-  final pa = re.allMatches(a).map((m) => m[0]!).toList(), pb = re.allMatches(b).map((m) => m[0]!).toList();
-  for (var i = 0; i < pa.length && i < pb.length; i++) {
-    final x = pa[i], y = pb[i];
-    final nx = int.tryParse(x), ny = int.tryParse(y);
-    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
-    if (c != 0) return c;
-  }
-  return pa.length.compareTo(pb.length);
 }
 
 class _TicketRow extends ConsumerWidget {

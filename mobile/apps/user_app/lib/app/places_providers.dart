@@ -22,8 +22,24 @@ final myPlacesProvider = FutureProvider.autoDispose<List<PlacesEvent>>((ref) asy
     // on an older server) is an answer: no places.
     if (e.status == null || e.status! >= 500 || e.isRateLimited) rethrow;
   }
-  return tagOwner(list, me.id);
+  final tagged = tagOwner(list, me.id);
+  ref.read(lastPlacesProvider).list = tagged;
+  return tagged;
 }, retry: (_, __) => null); // an error shows at once, with its own retry
+
+/// The last list of [myPlacesProvider] that loaded, for the tickets list to show while the places cannot be loaded (offline). Memory only:
+/// it is never written to the phone, and a different signed-in person (or none) starts with nothing.
+class LastPlaces {
+  List<PlacesEvent>? list;
+}
+
+final lastPlacesProvider = Provider<LastPlaces>((ref) {
+  ref.watch(communityUserProvider);
+  return LastPlaces();
+});
+
+/// The last loaded list when it was fetched for [user]; none otherwise.
+List<PlacesEvent>? lastGoodPlaces(LastPlaces last, String? user) => ownedValue(last.list, user);
 
 /// One event's places for the host. Throws when it cannot be loaded (the screen shows a retry view).
 final eventPlacesProvider = FutureProvider.autoDispose.family<PlacesView, String>((ref, eventId) async {
@@ -34,14 +50,6 @@ final eventPlacesProvider = FutureProvider.autoDispose.family<PlacesView, String
 
 /// [a]'s places when they were fetched for the signed-in person; none otherwise (null while loading).
 List<PlacesEvent>? ownedPlaces(AsyncValue<List<PlacesEvent>> a, String? user) => ownedValue(a.value, user);
-
-/// The entry of [places] for an event given by id or slug, when the host has places there.
-PlacesEvent? placesEventFor(List<PlacesEvent> places, String idOrSlug) {
-  for (final p in places) {
-    if (p.places > 0 && (p.eventId == idOrSlug || p.slug == idOrSlug)) return p;
-  }
-  return null;
-}
 
 typedef GuideAccessResult = ({GuideAccess access, List<MyTicket> tickets});
 
@@ -106,3 +114,4 @@ final openedTicketsProvider = Provider<Set<String>>((ref) {
   ref.watch(communityUserProvider); // another account starts afresh
   return <String>{};
 });
+

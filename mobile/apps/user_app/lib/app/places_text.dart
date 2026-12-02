@@ -8,12 +8,44 @@ import 'format.dart';
 /// Where the app can be got, as in the event share text.
 const _webBase = String.fromEnvironment('WEB_APP_URL', defaultValue: 'https://app.dev.event360.app');
 
-final _phoneShape = RegExp(r'^(?:\+?959|09)\d{7,10}$');
+/// A typed guest name that holds a phone number: a run of 7 or more digits (Latin or Myanmar), with spaces or dashes between them. The
+/// server refuses such names (`NAME_LOOKS_LIKE_PHONE`); checking first saves the trip and shows the error under the name.
+bool nameLooksLikePhone(String name) => RegExp(r'\d(?:[\s\-]*\d){6,}').hasMatch(latinDigits(name));
 
-String _compact(String s) => latinDigits(s).replaceAll(RegExp(r'[\s\-()]'), '');
+/// A guest name is at most this long.
+const maxGuestNameLength = 60;
 
-/// A number as typed, ready to send: Latin digits, no spaces, dashes or brackets.
-String normalizePhoneInput(String s) => _compact(s);
+/// Whether a host's name is only a masked number ("•••• 1234") because the host has no profile name: "From your host's places" then.
+bool hostNameIsMasked(String name) => name.contains('•') || name.contains('*') || RegExp(r'^[\d\s+\-()]+$').hasMatch(latinDigits(name).trim());
+
+/// Places in the order they are shown: by table, then place number, with numbers counting by value (table 2 before table 10).
+int comparePlaces(PlaceItem a, PlaceItem b) {
+  final c = naturalCompare(a.tableKey ?? '', b.tableKey ?? '');
+  return c != 0 ? c : (a.place ?? 1 << 20).compareTo(b.place ?? 1 << 20);
+}
+
+/// Whether [phone] is the signed-in person's own number ([mine] is their number from the session; 09…, 959… and +959… are the same).
+bool isOwnNumber(String? mine, String phone) {
+  final core = myanmarPhoneCore(phone);
+  return mine != null && mine.isNotEmpty && core != null && myanmarPhoneCore(mine) == core;
+}
+
+/// The host has already kept or used a place of their own at this event: their checked-in place (it has no guest), or a place they hold
+/// that cannot be sent.
+bool hostKeepsAPlace(PlacesView v) => v.places.any((p) => (p.state == PlaceState.arrived && p.phone == null) || (p.state == PlaceState.notSent && !p.canSend));
+
+/// Sending the [picked] places would send every place the host still holds for the event (and they kept none): no ticket left for them.
+bool sendsAllPlaces(PlacesView v, Set<String> picked) {
+  final held = v.places.where((p) => p.state == PlaceState.notSent).toList();
+  return picked.isNotEmpty && !hostKeepsAPlace(v) && held.isNotEmpty && held.every((p) => picked.contains(p.ticketId));
+}
+
+/// How many of the [selected] places can still get a text (each has texts left, and today's texts are not used up).
+int textablePlaces(PlacesView v, Iterable<PlaceItem> selected) {
+  if (v.textsPerPlace <= 0 || v.textsLeftToday <= 0) return 0;
+  final n = selected.where((p) => p.textsLeft > 0).length;
+  return n < v.textsLeftToday ? n : v.textsLeftToday;
+}
 
 /// One pasted guest: the number and, when the line had a name next to it ("Ko Aung 09 7812 3456"), the name.
 typedef PastedGuest = ({String phone, String? name});
@@ -30,10 +62,10 @@ List<PastedGuest> parsePastedGuests(String pasted) {
     final hasLetters = RegExp(r'[^\d\s\-()+.]').hasMatch(text);
     if (!hasLetters) {
       final words = text.split(RegExp(r'\s+'));
-      if (words.length > 1 && words.every((w) => _phoneShape.hasMatch(_compact(w)))) {
-        out.addAll(words.map((w) => (phone: _compact(w), name: null)));
+      if (words.length > 1 && words.every(isValidMyanmarPhone)) {
+        out.addAll(words.map((w) => (phone: compactPhone(w), name: null)));
       } else {
-        final one = _compact(text);
+        final one = compactPhone(text);
         if (RegExp(r'\d').hasMatch(one)) out.add((phone: one, name: null));
       }
       continue;
@@ -41,29 +73,14 @@ List<PastedGuest> parsePastedGuests(String pasted) {
     final run = RegExp(r'\+?\d[\d\s\-()]*\d').firstMatch(text);
     if (run == null) continue;
     final name = text.replaceRange(run.start, run.end, ' ').replaceAll(RegExp(r'^[\s:\-]+|[\s:\-]+$'), '').replaceAll(RegExp(r'\s+'), ' ');
-    out.add((phone: _compact(run[0]!), name: name.isEmpty ? null : name));
+    out.add((phone: compactPhone(run[0]!), name: name.isEmpty ? null : name));
   }
   return out;
 }
 
-/// The phone numbers in pasted text (see [parsePastedGuests]).
-List<String> parsePhoneList(String pasted) => [for (final g in parsePastedGuests(pasted)) g.phone];
-
-/// The part of a number that identifies the subscriber: 09…, +959… and 959… of the same number are equal.
-String phoneCore(String s) {
-  final c = _compact(s);
-  for (final prefix in const ['+959', '959', '09']) {
-    if (c.startsWith(prefix)) return c.substring(prefix.length);
-  }
-  return c;
-}
-
-/// The ready-made message a host shares through their own apps: the event, how many places went, and where to get the app.
-String placesMessage(L10n t, PlacesView v, int count, String lang) {
-  final event = pickLang(lang, v.eventTitle, v.eventTitleMy);
-  const link = '$_webBase/#/tickets';
-  return count == 1 ? t.shMessageOne(event, link) : t.shMessageMany(event, formatCount(count, lang), link);
-}
+/// The ready-made message a host shares through their own apps: the event and where to get the app. One text that is true for every
+/// guest (it says nothing about how many places went or which number was used).
+String placesMessage(L10n t, PlacesView v, String lang) => t.shMessage(pickLang(lang, v.eventTitle, v.eventTitleMy), '$_webBase/#/tickets');
 
 String placeStateText(L10n t, PlaceState s) => switch (s) {
       PlaceState.notSent => t.shStateNotSent,
@@ -82,6 +99,9 @@ Color placeStateColor(PlaceState s, ColorScheme c) => switch (s) {
       PlaceState.givenAway => c.onSurfaceVariant.withValues(alpha: 0.4),
     };
 
+/// A place at a table that is not the host's (the table is sold by the seat): neutral, and not one of the states in the legend.
+Color placeNotYoursColor(ColorScheme c) => c.surfaceContainerHighest.withValues(alpha: 0.6);
+
 /// Plain words for a refusal code of the places routes (also the `releaseBlock` of a place).
 String? placeReasonText(L10n t, String? code) => switch ((code ?? '').toUpperCase()) {
       'INVALID_PHONE' => t.shErrInvalidPhone,
@@ -98,17 +118,21 @@ String? placeReasonText(L10n t, String? code) => switch ((code ?? '').toUpperCas
       'TRANSFER_CUTOFF' => t.shErrCutoff,
       'TRANSFER_LIMIT' => t.shErrTransferLimit,
       'SAME_GUEST' => t.shErrSame,
+      'NAME_LOOKS_LIKE_PHONE' => t.shErrNameLooksPhone,
       'DAILY_PLACES_LIMIT' => t.shErrPlacesLimit,
       'DAILY_TEXTS_LIMIT' => t.shErrTextsLimit,
       _ => null,
     };
 
-/// What to tell the host when a places call failed: the app's words for the server's reason, never its English message.
-String placeErrorText(L10n t, Object error) {
-  if (error is! ApiException) return t.loadError;
+/// What to tell the host when a places action (send, take back, give away, change name) failed: the app's words for the server's reason,
+/// never its English message. No connection or an unreadable answer says the action failed ("Couldn't send"), never "Couldn't load".
+String placeErrorText(L10n t, Object error, {bool sending = false}) {
+  final failed = sending ? t.shErrSendFailed : t.shErrActionFailed;
+  if (error is! ApiException) return failed;
   final known = placeReasonText(t, error.reasonCode);
   if (known != null) return known;
   if (error.isRateLimited) return t.shErrTooQuick;
-  if (error.isNetwork) return t.loadError;
+  if (error.isNetwork) return failed;
+  if (error.status == 400) return t.shErrCheckDetails;
   return t.shErrFailed;
 }

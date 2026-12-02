@@ -8,10 +8,12 @@ import 'package:user_app/app/community_providers.dart';
 import 'package:user_app/app/guide_providers.dart';
 import 'package:user_app/app/places_providers.dart';
 import 'package:user_app/app/places_text.dart';
+import 'package:user_app/app/providers.dart';
 import 'package:user_app/l10n/app_localizations.dart';
 import 'package:user_app/screens/notifications_screen.dart';
 
 import 'event_guide_test.dart' hide main;
+import 'tickets_saved_first_test.dart' show tagged;
 
 /// The fake API with a host's places: canned answers, and a record of every call.
 class PlacesApi extends GuideApi {
@@ -21,6 +23,11 @@ class PlacesApi extends GuideApi {
   Map<String, dynamic>? view;
   List<Map<String, dynamic>> inbox = [];
   Object? sendError;
+
+  /// Called when a send is about to fail, before the error is thrown (a send that went through but whose answer was lost).
+  void Function(List<PlaceToSend>)? onSendError;
+  Object? viewError;
+  Object? takeBackError;
   final sent = <({String eventId, List<PlaceToSend> places, bool alsoText})>[];
   final takenBack = <String>[];
   final released = <String>[];
@@ -42,19 +49,26 @@ class PlacesApi extends GuideApi {
   @override
   Future<PlacesView> eventPlaces(String eventId) async {
     viewCalls++;
+    if (viewError != null) throw viewError!;
     if (view == null) throw ApiException(500, 'nope');
     return PlacesView.fromJson(view!);
   }
 
   @override
   Future<int> sendPlaces(String eventId, List<PlaceToSend> places, {bool alsoText = false}) async {
-    if (sendError != null) throw sendError!;
+    if (sendError != null) {
+      onSendError?.call(places);
+      throw sendError!;
+    }
     sent.add((eventId: eventId, places: places, alsoText: alsoText));
     return places.length;
   }
 
   @override
-  Future<void> takeBackPlace(String eventId, String ticketId) async => takenBack.add(ticketId);
+  Future<void> takeBackPlace(String eventId, String ticketId) async {
+    if (takeBackError != null) throw takeBackError!;
+    takenBack.add(ticketId);
+  }
 
   @override
   Future<void> releasePlace(String eventId, String ticketId) async => released.add(ticketId);
@@ -88,7 +102,7 @@ Map<String, dynamic> placesEventJson(String id, {int places = 10, int sent = 6})
       'sent': sent,
     };
 
-Map<String, dynamic> placeJson(String id, String state, {int? place, String? name, String? phone, bool canSend = false, bool canTakeBack = false, bool canRelease = false, String? releaseBlock, String tableKey = 'A:1'}) => {
+Map<String, dynamic> placeJson(String id, String state, {int? place, String? name, String? phone, bool canSend = false, bool canTakeBack = false, bool canRelease = false, String? releaseBlock, String tableKey = 'A:1', int textsLeft = 2}) => {
       'ticketId': id,
       'seatLabel': place == null ? null : 'Table 1, seat $place',
       'tableKey': place == null ? null : tableKey,
@@ -101,6 +115,7 @@ Map<String, dynamic> placeJson(String id, String state, {int? place, String? nam
       'canTakeBack': canTakeBack,
       'canRelease': canRelease,
       'releaseBlock': releaseBlock,
+      'textsLeft': textsLeft,
     };
 
 Map<String, dynamic> viewJson(List<Map<String, dynamic>> places, {int textsPerPlace = 0, int textsLeftToday = 30, int tablePlaces = 5}) => {
@@ -150,6 +165,7 @@ Future<Harness> open(
   List<Map<String, dynamic>>? places,
   int textsPerPlace = 0,
   List<String>? shared,
+  Map<String, Object> prefs = const {},
   void Function(PlacesApi)? more,
 }) async {
   // A tall screen: the lists build every row, so each action can be reached without scrolling.
@@ -157,6 +173,7 @@ Future<Harness> open(
     tester,
     lang: lang,
     now: base,
+    prefs: prefs,
     makeApi: PlacesApi.new,
     setup: (a) {
       final api = a as PlacesApi;
@@ -330,8 +347,9 @@ void main() {
       // a complimentary ticket: disabled, with the reason
       expect(find.text("Complimentary tickets can't be given away fully."), findsOneWidget);
       expect(tester.widget<OutlinedButton>(find.byKey(k('placeGiveAway-g1'))).onPressed, isNull);
-      // an arrived guest: disabled, with the reason
-      expect(find.textContaining('has already arrived'), findsOneWidget);
+      // an arrived guest: no button at all (it could only be greyed out)
+      expect(find.byKey(k('placeGiveAway-p4')), findsNothing);
+      expect(find.byKey(k('placeGiveAwayWhy-p4')), findsNothing);
       await h.finish();
     });
   });
@@ -347,8 +365,15 @@ void main() {
       final h = await open(tester, places: threeToSend, shared: shared);
       final api = h.api as PlacesApi;
       await toSend(tester);
-      // the three places are ticked and have a row each
+      // nothing is ticked when the screen opens: no rows yet
       for (final id in ['s1', 's2', 's3']) {
+        expect(tester.widget<CheckboxListTile>(find.byKey(k('pick-$id'))).value, isFalse);
+        expect(find.byKey(k('sendRow-$id')), findsNothing);
+      }
+      expect(tester.widget<FilledButton>(find.byKey(k('sendConfirm'))).onPressed, isNull);
+      for (final id in ['s1', 's2', 's3']) {
+        await tester.tap(find.byKey(k('pick-$id')));
+        await tester.pumpAndSettle();
         expect(find.byKey(k('sendRow-$id')), findsOneWidget);
       }
       // pasting two numbers (the first in Myanmar digits) fills two rows with Latin digits
@@ -371,6 +396,11 @@ void main() {
       await tester.ensureVisible(find.byKey(k('sendConfirm')));
       await tester.tap(find.byKey(k('sendConfirm')));
       await tester.pumpAndSettle();
+      // every place the host holds goes: the host is asked first
+      expect(find.text("You're sending all your places. You won't have a ticket for yourself."), findsOneWidget);
+      expect(api.sent, isEmpty);
+      await tester.tap(find.byKey(k('sendAnyway')));
+      await tester.pumpAndSettle();
       expect(api.sent.length, 1);
       expect(api.sent.single.places, [
         (ticketId: 's1', phone: '09711111111', name: 'Aye Aye'),
@@ -378,10 +408,11 @@ void main() {
         (ticketId: 's3', phone: '09 733 333 333'.replaceAll(' ', ''), name: null),
       ]);
       expect(api.sent.single.alsoText, isFalse);
-      // the ready-made message opens, with the event and the count
+      // the ready-made message opens, with the event and where to get the app (one text, true for every guest)
       final message = tester.widget<SelectableText>(find.byKey(k('shareMessage'))).data!;
       expect(message, contains('Event e1'));
-      expect(message, contains('3 places'));
+      expect(message, contains('THIS phone number'));
+      expect(message, isNot(matches(RegExp(r'\d+ places'))));
       expect(message, contains('/#/tickets'));
       await tester.tap(find.byKey(k('shareMessageButton')));
       await tester.pumpAndSettle();
@@ -456,7 +487,7 @@ void main() {
       await h.finish();
       h = await open(tester, places: threeToSend, route: '/event/e1/places/send?t=s1', textsPerPlace: 2);
       final api = h.api as PlacesApi;
-      expect(find.text("Also text guests who don't have the app (30 left)"), findsOneWidget);
+      expect(find.text("Also text guests who don't have the app (1 of the selected places can still get a text)"), findsOneWidget);
       await tester.enterText(find.byKey(k('sendPhone-s1')), '09711111111');
       await tester.tap(find.byKey(k('alsoText')));
       await tester.pump();
@@ -497,6 +528,7 @@ void main() {
       'SAME_GUEST',
       'DAILY_PLACES_LIMIT',
       'DAILY_TEXTS_LIMIT',
+      'NAME_LOOKS_LIKE_PHONE',
     ];
     test('refusals in plain words', () {
       final en = lookupL10n(const Locale('en')), my = lookupL10n(const Locale('my'));
@@ -510,24 +542,30 @@ void main() {
         expect(m, isNot(my.shErrFailed), reason: code);
         expect(seen.add(e), isTrue, reason: '$code has its own words');
       }
-      expect(placeErrorText(en, ApiException(null, 'Network error')), en.loadError);
+      expect(placeErrorText(en, ApiException(null, 'Network error')), "Couldn't do that — try again");
+      expect(placeErrorText(en, ApiException(400, 'Bad request')), 'Check the details and try again');
+      expect(placeErrorText(en, ApiException(400, 'Bad request'), sending: true), 'Check the details and try again');
+      expect(placeErrorText(en, ApiException(null, 'Network error'), sending: true), "Couldn't send — try again");
+      expect(placeErrorText(my, ApiException(null, 'Network error'), sending: true), isNot("Couldn't send — try again"));
+      expect(placeErrorText(en, ApiException(409, 'x', reasonCode: 'SAME_GUEST')), 'This place is already with that number');
       expect(placeErrorText(en, ApiException(429, 'x')), en.shErrTooQuick);
       expect(placeErrorText(my, ApiException(429, 'x')), my.shErrTooQuick);
       expect(en.shErrTooQuick, contains('too quickly'));
       expect(placeErrorText(en, ApiException(500, 'x')), en.shErrFailed);
-      expect(placeErrorText(en, StateError('x')), en.loadError);
+      expect(placeErrorText(en, StateError('x')), "Couldn't do that — try again");
     });
   });
 
   group('text helpers', () {
-    test('parsePhoneList', () {
-      expect(parsePhoneList('၀၉၇၁၁၁၁၁၁၁၁, 09722222222'), ['09711111111', '09722222222']);
-      expect(parsePhoneList('09711111111\n+959722222222;959733333333'), ['09711111111', '+959722222222', '959733333333']);
-      expect(parsePhoneList('09711111111 09722222222'), ['09711111111', '09722222222']);
-      expect(parsePhoneList('09 711 111 111'), ['09711111111'], reason: 'one number written with spaces');
-      expect(parsePhoneList('09-711-111-111, ၀၉ ၇၂၂ ၂၂၂ ၂၂၂'), ['09711111111', '09722222222']);
-      expect(parsePhoneList(' \n,, names only'), isEmpty);
-      expect(parsePhoneList('09711111111။ 09722222222. 09733333333;'), ['09711111111', '09722222222', '09733333333']);
+    test('pasted guests', () {
+      List<String> phones(String t) => [for (final g in parsePastedGuests(t)) g.phone];
+      expect(phones('၀၉၇၁၁၁၁၁၁၁၁, 09722222222'), ['09711111111', '09722222222']);
+      expect(phones('09711111111\n+959722222222;959733333333'), ['09711111111', '+959722222222', '959733333333']);
+      expect(phones('09711111111 09722222222'), ['09711111111', '09722222222']);
+      expect(phones('09 711 111 111'), ['09711111111'], reason: 'one number written with spaces');
+      expect(phones('09-711-111-111, ၀၉ ၇၂၂ ၂၂၂ ၂၂၂'), ['09711111111', '09722222222']);
+      expect(phones(' \n,, names only'), isEmpty);
+      expect(phones('09711111111။ 09722222222. 09733333333;'), ['09711111111', '09722222222', '09733333333']);
       expect(parsePastedGuests('Ko Aung 09 7812 3456').single, (phone: '097812 3456'.replaceAll(' ', ''), name: 'Ko Aung'));
       expect(parsePastedGuests('09711111111').single.name, isNull);
     });
@@ -766,10 +804,55 @@ void main() {
           await see(t, k('sendConfirm'));
           await t.tap(find.byKey(k('sendConfirm')));
           await t.pumpAndSettle();
+          await t.tap(find.byKey(k('sendAnyway')));
+          await t.pumpAndSettle();
           expect(find.byKey(k('shareMessage')), findsOneWidget, reason: 'the sheet is open');
         },
         tick: true,
       ),
+      'send all dialog': (
+        route: '/event/e1/places/send?t=s1,s2,s3',
+        then: (t) async {
+          for (final id in ['s1', 's2', 's3']) {
+            await see(t, k('sendPhone-$id'));
+            await t.enterText(find.byKey(k('sendPhone-$id')), '0971111111${id.substring(1)}');
+          }
+          await see(t, k('sendConfirm'));
+          await t.tap(find.byKey(k('sendConfirm')));
+          await t.pumpAndSettle();
+          expect(find.byKey(k('sendAnyway')), findsOneWidget);
+        },
+        tick: false,
+      ),
+      'send to someone else dialog': (
+        route: '/event/e1/places',
+        then: (t) async {
+          await see(t, k('placeSendElse-p3'));
+          await t.tap(find.byKey(k('placeSendElse-p3')));
+          await t.pumpAndSettle();
+          await t.enterText(find.byKey(k('sendElsePhone')), '123');
+          await t.tap(find.byKey(k('sendElseConfirm')));
+          await t.pumpAndSettle();
+          expect(find.byKey(k('sendElsePhone')), findsOneWidget);
+        },
+        tick: true,
+      ),
+      'change name dialog': (
+        route: '/event/e1/places',
+        then: (t) async {
+          await see(t, k('placeRename-p3'));
+          await t.tap(find.byKey(k('placeRename-p3')));
+          await t.pumpAndSettle();
+          await t.enterText(find.byKey(k('sendElsePhone')), '123');
+          await t.tap(find.byKey(k('sendElseConfirm')));
+          await t.pumpAndSettle();
+          expect(find.byKey(k('sendElsePhone')), findsOneWidget);
+        },
+        tick: false,
+      ),
+      'places card': (route: '/tickets', then: null, tick: false),
+      "couldn't load your places line": (route: '/tickets', then: null, tick: false),
+      'places need a connection line': (route: '/tickets', then: null, tick: false),
       "guest's ticket": (route: '/ticket/tk-guest-1', then: null, tick: false),
       'take back dialog': (
         route: '/event/e1/places',
@@ -804,10 +887,17 @@ void main() {
             tester,
             lang: lang,
             textsPerPlace: entry.value.tick ? 2 : 0,
-            places: entry.key.startsWith('send') || entry.key == 'message sheet' || entry.key == 'paste dialog' ? threeToSend : fiveStates,
+            places: entry.key.startsWith('send') && entry.key != 'send to someone else dialog' || entry.key == 'message sheet' || entry.key == 'paste dialog' ? threeToSend : fiveStates,
             route: '/tickets',
+            prefs: entry.key == 'places need a connection line' ? {MyTicketsNotifier.cacheKey: tagged('u1', [ticketJson('tk-guest-1', 'e1', starts: const Duration(days: 3))]), SessionNotifier.userIdKey: 'u1'} : const {},
             more: (a) {
               a.tickets = [ticketJson('tk-guest-1', 'e1', starts: const Duration(days: 3), extra: {'host': {'name': 'Daw Khin Thida Aung Myint Soe'}})];
+              a.myPlacesData = [placesEventJson('e1')];
+              if (entry.key == "couldn't load your places line") a.myPlacesError = ApiException(500, 'down');
+              if (entry.key == 'places need a connection line') {
+                a.ticketsError = ApiException(null, 'Network error');
+                a.myPlacesError = ApiException(null, 'Network error');
+              }
             },
           );
           tester.view.physicalSize = const Size(390 * 3, 844 * 3);

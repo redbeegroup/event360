@@ -1520,16 +1520,6 @@ class L10nEn extends L10n {
   String get shClose => 'Close';
 
   @override
-  String shMessageOne(String event, String link) {
-    return 'I\'ve sent you a place for $event. Sign in to Event 360 with this phone number to see your ticket: $link';
-  }
-
-  @override
-  String shMessageMany(String event, String count, String link) {
-    return 'I\'ve sent $count places for $event. Sign in to Event 360 with the phone number I used to see your ticket: $link';
-  }
-
-  @override
   String shTableSemantics(String label, String n) {
     return 'Table $label, $n places';
   }
@@ -1598,7 +1588,7 @@ class L10nEn extends L10n {
       'This ticket has already been passed on as many times as allowed.';
 
   @override
-  String get shErrSame => 'That guest already has this place.';
+  String get shErrSame => 'This place is already with that number';
 
   @override
   String get shErrPlacesLimit =>
@@ -1625,4 +1615,70 @@ class L10nEn extends L10n {
   @override
   String get shErrTooQuick =>
       'You\'re doing that too quickly. Wait a minute and try again.';
+
+  @override
+  String get shErrNameLooksPhone => 'A name can\'t contain a phone number';
+
+  @override
+  String get shErrCheckDetails => 'Check the details and try again';
+
+  @override
+  String get shErrSendFailed => 'Couldn\'t send — try again';
+
+  @override
+  String get shErrActionFailed => 'Couldn\'t do that — try again';
+
+  @override
+  String get shErrOtherNumber =>
+      'That isn\'t the number this place was sent to';
+
+  @override
+  String get shKeepOne => 'Keep a place for yourself — leave it unticked';
+
+  @override
+  String get shSendAllBody =>
+      'You\'re sending all your places. You won\'t have a ticket for yourself.';
+
+  @override
+  String get shSendAnyway => 'Send anyway';
+
+  @override
+  String shTableSemanticsYours(String label, String n, String yours) {
+    return 'Table $label, $n places, $yours yours';
+  }
+
+  @override
+  String get shChangeName => 'Change name';
+
+  @override
+  String get shChangeNameBody =>
+      'Type the guest\'s number again and the new name. Your guest isn\'t told.';
+
+  @override
+  String get shNameChanged => 'Name changed';
+
+  @override
+  String get shPlacesNeedConnection => 'Your places need a connection';
+
+  @override
+  String get shFromYourHost => 'From your host\'s places';
+
+  @override
+  String shAlsoTextSelected(String n) {
+    return 'Also text guests who don\'t have the app ($n of the selected places can still get a text)';
+  }
+
+  @override
+  String get shAlsoTextNoneHere => 'No texts left for the selected places';
+
+  @override
+  String get shAlsoTextNoneThis => 'No texts left for this place';
+
+  @override
+  String get shNoPlacesForEvent => 'You have no places for this event';
+
+  @override
+  String shMessage(String event, String link) {
+    return 'I\'ve sent you a place for $event on Event 360. Get the app and sign in with THIS phone number to see your ticket: $link';
+  }
 }

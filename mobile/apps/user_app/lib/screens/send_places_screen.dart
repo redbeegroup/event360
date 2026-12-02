@@ -10,14 +10,16 @@ import '../app/places_providers.dart';
 import '../app/places_text.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import 'places_screen.dart' show noCounter, placesLoadView;
 
-/// Send places to guests: pick the places, one row per place (phone, optional name), then Send. Afterwards a sheet offers the
-/// ready-made message through the phone's share menu.
+/// Send places to guests: pick the places, one row per place (phone, optional name), then Send. Nothing is ticked when the screen opens:
+/// the host keeps a place for themselves unless they tick every one. Afterwards a sheet offers the ready-made message through the phone's
+/// share menu.
 class SendPlacesScreen extends ConsumerStatefulWidget {
   const SendPlacesScreen({super.key, required this.eventId, this.ticketIds = const []});
   final String eventId;
 
-  /// The places ticked when the screen opens.
+  /// The places ticked when the screen opens (none from the app's own buttons; a link may name some).
   final List<String> ticketIds;
   @override
   ConsumerState<SendPlacesScreen> createState() => _SendPlacesScreenState();
@@ -28,6 +30,7 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
   final _phones = <String, TextEditingController>{};
   final _names = <String, TextEditingController>{};
   final _rowErrors = <String, String>{};
+  final _nameErrors = <String, String>{};
   bool _alsoText = false;
   bool _busy = false;
 
@@ -74,56 +77,110 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     final t = L10n.of(context);
     final rows = sendable.where((p) => _picked.contains(p.ticketId)).toList();
     final toSend = <PlaceToSend>[];
-    final bad = <String, String>{};
+    final bad = <String, String>{}, badNames = <String, String>{};
+    final mine = ref.read(sessionProvider).value?.phone;
     for (final p in rows) {
-      final phone = normalizePhoneInput(_phone(p.ticketId).text);
+      final phone = compactPhone(_phone(p.ticketId).text);
+      final name = _name(p.ticketId).text.trim();
+      // A name that holds a phone number is refused here, as the server would, under that row's name.
+      if (nameLooksLikePhone(name)) badNames[p.ticketId] = t.shErrNameLooksPhone;
       if (!isValidMyanmarPhone(phone)) {
         bad[p.ticketId] = t.shErrInvalidPhone;
         continue;
       }
       // The same number on two rows is fine (a guest may get several places); your own number is not.
-      final mine = ref.read(sessionProvider).value?.phone;
-      if (mine != null && mine.isNotEmpty && phoneCore(mine) == phoneCore(phone)) {
+      if (isOwnNumber(mine, phone)) {
         bad[p.ticketId] = t.shErrOwnNumber;
         continue;
       }
-      final name = _name(p.ticketId).text.trim();
       toSend.add((ticketId: p.ticketId, phone: phone, name: name.isEmpty ? null : name));
     }
     setState(() {
       _rowErrors
         ..clear()
         ..addAll(bad);
+      _nameErrors
+        ..clear()
+        ..addAll(badNames);
       _error = null;
       _pasteNote = null;
     });
-    if (bad.isNotEmpty || toSend.isEmpty) return;
-    setState(() => _busy = true);
-    try {
-      final sent = await ref.read(apiProvider).sendPlaces(widget.eventId, toSend, alsoText: _alsoText && view.textsPerPlace > 0 && view.textsLeftToday > 0);
-      refreshPlaces(ref, widget.eventId);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _done = true;
-      });
-      final message = placesMessage(t, view, sent > 0 ? sent : toSend.length, ref.read(langProvider));
-      await showModalBottomSheet<void>(
+    if (bad.isNotEmpty || badNames.isNotEmpty || toSend.isEmpty) return;
+    // Every place the host holds: they would have no ticket for themselves. Ask first.
+    if (sendsAllPlaces(view, _picked)) {
+      final go = await showDialog<bool>(
         context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => MessageSheet(message: message),
+        builder: (c) => AlertDialog(
+          title: Text(t.shSendPlaces),
+          content: Text(t.shSendAllBody, key: const Key('sendAllWarning')),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
+            FilledButton(key: const Key('sendAnyway'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shSendAnyway)),
+          ],
+        ),
       );
-      if (mounted) context.canPop() ? context.pop() : context.go('/event/${widget.eventId}/places');
+      if (go != true || !mounted) return;
+    }
+    setState(() => _busy = true);
+    final selected = rows;
+    try {
+      final sent = await ref.read(apiProvider).sendPlaces(widget.eventId, toSend, alsoText: _alsoText && textablePlaces(view, selected) > 0);
+      refreshPlaces(ref, widget.eventId);
+      await _sent(view, sent > 0 ? sent : toSend.length);
     } catch (e) {
+      // No answer (a timeout, no connection): the send may have gone through. Ask for the places again; if the ones selected now show as
+      // sent, it worked.
+      if (e is ApiException && e.isNetwork && await _wasSent(toSend.map((p) => p.ticketId))) {
+        await _sent(view, toSend.length);
+        return;
+      }
       refreshPlaces(ref, widget.eventId);
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = placeErrorText(t, e);
+          _error = placeErrorText(t, e, sending: true);
         });
       }
     }
+  }
+
+  /// Reads the places again and says whether every one of [ids] is with a guest now.
+  Future<bool> _wasSent(Iterable<String> ids) async {
+    try {
+      ref.invalidate(eventPlacesProvider(widget.eventId));
+      final fresh = await ref.read(eventPlacesProvider(widget.eventId).future);
+      final byId = {for (final p in fresh.places) p.ticketId: p.state};
+      return ids.every((id) => const [PlaceState.sent, PlaceState.opened, PlaceState.arrived].contains(byId[id]));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The places went: clear the form, offer the ready-made message, then leave.
+  Future<void> _sent(PlacesView view, int count) async {
+    if (!mounted) return;
+    ref.invalidate(myPlacesProvider);
+    ref.read(myTicketsProvider.notifier).refresh();
+    setState(() {
+      _busy = false;
+      _done = true;
+      _picked.clear();
+      for (final c in [..._phones.values, ..._names.values]) {
+        c.clear();
+      }
+      _rowErrors.clear();
+      _nameErrors.clear();
+      _error = null;
+      _alsoText = false;
+    });
+    final message = placesMessage(L10n.of(context), view, ref.read(langProvider));
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => MessageSheet(message: message),
+    );
+    if (mounted) context.canPop() ? context.pop() : context.go('/event/${widget.eventId}/places');
   }
 
   @override
@@ -135,18 +192,9 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     final view = ref.owned(async);
     final title = Text(t.shSendPlaces);
     if (view == null) {
-      return Scaffold(
-        appBar: AppBar(title: title),
-        body: async.isLoading || (async.hasValue && !async.hasError)
-            ? const Center(child: CircularProgressIndicator())
-            : MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(eventPlacesProvider(widget.eventId))),
-      );
+      return Scaffold(appBar: AppBar(title: title), body: placesLoadView(ref, async, widget.eventId));
     }
-    final sendable = view.places.where((p) => p.canSend).toList()
-      ..sort((a, b) {
-        final c = (a.tableKey ?? '').compareTo(b.tableKey ?? '');
-        return c != 0 ? c : (a.place ?? 1 << 20).compareTo(b.place ?? 1 << 20);
-      });
+    final sendable = view.places.where((p) => p.canSend).toList()..sort(comparePlaces);
     String label(PlaceItem p) {
       final seat = pickLang(lang, p.seatLabel, p.seatLabelMy);
       final base = p.place != null ? t.shPlaceNumber(formatCount(p.place!, lang)) : (seat.isNotEmpty ? seat : pickLang(lang, p.ticketTypeName, p.ticketTypeNameMy));
@@ -154,6 +202,7 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     }
 
     final rows = sendable.where((p) => _picked.contains(p.ticketId)).toList();
+    final textable = textablePlaces(view, rows);
     return Scaffold(
       appBar: AppBar(title: title),
       body: ListView(
@@ -163,6 +212,8 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
           Text(pickLang(lang, view.eventTitle, view.eventTitleMy), style: theme.textTheme.titleMedium),
           const SizedBox(height: 12),
           Text(t.shChoosePlaces, style: theme.textTheme.titleSmall),
+          // Unless the host already kept or used a place of their own.
+          if (!hostKeepsAPlace(view) && sendable.isNotEmpty) Text(t.shKeepOne, key: const Key('keepOneHint'), style: theme.textTheme.bodySmall),
           for (final p in sendable)
             CheckboxListTile(
               key: Key('pick-${p.ticketId}'),
@@ -206,8 +257,10 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
                     key: Key('sendName-${p.ticketId}'),
                     controller: _name(p.ticketId),
                     enabled: !_busy,
+                    maxLength: maxGuestNameLength,
+                    buildCounter: noCounter,
                     textCapitalization: TextCapitalization.words,
-                    decoration: InputDecoration(labelText: t.shNameOptional),
+                    decoration: InputDecoration(labelText: t.shNameOptional, errorText: _nameErrors[p.ticketId], errorMaxLines: 4),
                   ),
                 ]),
               ),
@@ -218,11 +271,14 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
               key: const Key('alsoText'),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              value: _alsoText && view.textsLeftToday > 0,
-              onChanged: _busy || view.textsLeftToday <= 0 ? null : (v) => setState(() => _alsoText = v ?? false),
-              title: Text(t.shAlsoText(formatCount(view.textsLeftToday, lang))),
+              value: _alsoText && textable > 0,
+              onChanged: _busy || textable <= 0 ? null : (v) => setState(() => _alsoText = v ?? false),
+              title: Text(t.shAlsoTextSelected(formatCount(textable, lang))),
             ),
-            if (view.textsLeftToday <= 0) Text(t.shAlsoTextNone, key: const Key('alsoTextNone'), style: theme.textTheme.bodySmall),
+            if (view.textsLeftToday <= 0)
+              Text(t.shAlsoTextNone, key: const Key('alsoTextNone'), style: theme.textTheme.bodySmall)
+            else if (rows.isNotEmpty && textable == 0)
+              Text(t.shAlsoTextNoneHere, key: const Key('alsoTextNoneHere'), style: theme.textTheme.bodySmall),
           ],
           if (_pasteNote != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_pasteNote!, key: const Key('pasteNote'), style: theme.textTheme.bodySmall)),
           if (_error != null)
