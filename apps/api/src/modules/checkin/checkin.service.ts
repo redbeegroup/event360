@@ -1,13 +1,15 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, type CheckinMethod, type Event, type OrgRole, type TicketStatus } from '@prisma/client';
 import { createHash, randomInt } from 'crypto';
 import type { AuthUser } from '../../common/auth';
+import { MicroCache } from '../../common/micro-cache';
 import { MediaService } from '../media/media.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveGroups, toGroupDto, type GroupDto } from '../events/conference-groups';
 import { EventSeatsService } from '../seating/event-seats.service';
-import { tableKeyOf } from '../seating/tables';
+import type { TableOutline } from '../seating/layout';
+import { tableKeyOf, tableKeyOfSeatKey } from '../seating/tables';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 
 /** Roles that may scan tickets for their organization's events. */
@@ -36,9 +38,6 @@ export const normalizeCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g
 
 const ticketInclude = {
   holder: { select: { displayName: true, phone: true } },
-  // A sent place: who sent it (the door shows them) and the seat row it sits on (its table)
-  host: { select: { displayName: true, phone: true } },
-  eventSeat: { select: { sectionKey: true, rowLabel: true } },
   ticketType: { select: { id: true, name: true, nameMy: true, eventId: true } },
   checkins: {
     where: { isDuplicate: false, undoneAt: null },
@@ -51,9 +50,17 @@ type TicketRow = Prisma.TicketGetPayload<{ include: typeof ticketInclude }>;
 
 /** The table of a place at a table, as the door sees it: its live places (VALID or CHECKED_IN) and how many arrived. */
 export type DoorTable = { key: string; label: string; labelMy: string; arrived: number; places: number };
+/** What a door view adds for a place at a table (`table`) or a sent place (`hostName`). */
+type DoorExtras = { table?: DoorTable; hostName?: string };
+/** The fields of a ticket the door extras are worked out from. */
+type ExtrasSource = { id: string; seatKey: string | null; hostUserId: string | null; isComplimentary: boolean; guestName: string | null };
 
 @Injectable()
 export class CheckinService {
+  private readonly log = new Logger(CheckinService.name);
+  /** An event's table outlines (its map, which does not change under sold tickets): no query on a warm scan. */
+  private readonly outlines = new MicroCache<TableOutline[]>(60_000);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TicketTokenService,
@@ -192,8 +199,7 @@ export class CheckinService {
   }
 
   /** Who sent a place: their profile name, else (a guest ticket sent on) the guest the organizer named, else masked. */
-  private hostName(t: TicketRow) {
-    const h = t.host!;
+  private hostName(t: ExtrasSource, h: { displayName: string | null; phone: string | null }) {
     return h.displayName || (t.isComplimentary && t.guestName) || CheckinService.masked(h.phone);
   }
 
@@ -205,23 +211,24 @@ export class CheckinService {
 
   /**
    * The tables of `tickets` that sit at a table of the event's map (whole or by the seat), by key, with their counts.
-   * No query when none is seated; otherwise the event's map (cached) and one grouped count over the tables' seat rows
-   * (event_seats (event_id, section_key, row_label) index), however many tickets.
+   * No query for tickets without a seat; otherwise the event's outlines (cached) and, when any ticket is at a table,
+   * one grouped count over the tables' seat rows (event_seats (event_id, section_key, row_label) index), however many
+   * tickets.
    */
-  private async tablesOf(eventId: string, tickets: TicketRow[]): Promise<{ byTicket: Map<string, string>; tables: Map<string, DoorTable> }> {
+  private async tablesOf(eventId: string, tickets: { id: string; seatKey: string | null }[]): Promise<{ byTicket: Map<string, string>; tables: Map<string, DoorTable> }> {
     const byTicket = new Map<string, string>();
     const tables = new Map<string, DoorTable>();
-    const seated = tickets.filter((t) => t.eventSeat);
+    const seated = tickets.filter((t) => t.seatKey);
     if (!seated.length) return { byTicket, tables };
-    const outlines = await this.seating.tableOutlinesOfEvent(eventId);
+    const outlines = await this.outlines.get(eventId, () => this.seating.tableOutlinesOfEvent(eventId));
     if (!outlines.length) return { byTicket, tables };
     const outlineOf = new Map(outlines.map((o) => [o.key, o]));
-    const wanted = new Map<string, { sectionKey: string; rowLabel: string }>();
+    const wanted = new Map<string, TableOutline>();
     for (const t of seated) {
-      const key = tableKeyOf(t.eventSeat!);
-      if (!outlineOf.has(key)) continue;
-      byTicket.set(t.id, key);
-      wanted.set(key, t.eventSeat!);
+      const o = outlineOf.get(tableKeyOfSeatKey(t.seatKey!));
+      if (!o) continue;
+      byTicket.set(t.id, o.key);
+      wanted.set(o.key, o);
     }
     if (!wanted.size) return { byTicket, tables };
     const rows = await this.prisma.$queryRaw<{ section_key: string; row_label: string; places: number; arrived: number }[]>`
@@ -229,11 +236,10 @@ export class CheckinService {
         COUNT(*) FILTER (WHERE t.status IN ('VALID', 'CHECKED_IN'))::int AS places,
         COUNT(*) FILTER (WHERE t.status = 'CHECKED_IN')::int AS arrived
       FROM event_seats s JOIN tickets t ON t.id = s.ticket_id
-      WHERE s.event_id = ${eventId}::uuid AND (s.section_key, s.row_label) IN (${Prisma.join([...wanted.values()].map((w) => Prisma.sql`(${w.sectionKey}, ${w.rowLabel})`))})
+      WHERE s.event_id = ${eventId}::uuid AND (s.section_key, s.row_label) IN (${Prisma.join([...wanted.values()].map((o) => Prisma.sql`(${o.sectionKey}, ${o.label})`))})
       GROUP BY s.section_key, s.row_label`;
     const counts = new Map(rows.map((r) => [tableKeyOf({ sectionKey: r.section_key, rowLabel: r.row_label }), r]));
-    for (const key of wanted.keys()) {
-      const o = outlineOf.get(key)!;
+    for (const [key, o] of wanted) {
       const c = counts.get(key);
       // The map has no Myanmar name for a table: its label (a number or letter) in both languages
       tables.set(key, { key, label: o.label, labelMy: o.label, arrived: c?.arrived ?? 0, places: c?.places ?? 0 });
@@ -241,10 +247,36 @@ export class CheckinService {
     return { byTicket, tables };
   }
 
-  /** The door table of each ticket at a table (by ticket id). */
-  private async doorTables(eventId: string, tickets: TicketRow[]): Promise<Map<string, DoorTable>> {
-    const { byTicket, tables } = await this.tablesOf(eventId, tickets);
-    return new Map([...byTicket].map(([id, key]) => [id, tables.get(key)!]));
+  /**
+   * The door extras of `tickets` (by ticket id): the table and the host's name. Never throws: what the door is shown
+   * must never turn a committed check-in into an error, so a failure here only leaves the extras out. Queries: see
+   * tablesOf, plus one for the hosts when any ticket is a sent place.
+   */
+  private async extrasOf(eventId: string, tickets: ExtrasSource[]): Promise<Map<string, DoorExtras>> {
+    const out = new Map<string, DoorExtras>();
+    const add = (id: string, x: DoorExtras) => out.set(id, { ...out.get(id), ...x });
+    const [tables, hosts] = await Promise.all([
+      this.tablesOf(eventId, tickets).catch((err) => {
+        this.log.warn(`door tables of event ${eventId} left out: ${err}`);
+        return null;
+      }),
+      (async () => {
+        const ids = [...new Set(tickets.flatMap((t) => (t.hostUserId ? [t.hostUserId] : [])))];
+        if (!ids.length) return new Map<string, { displayName: string | null; phone: string | null }>();
+        const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true, phone: true } });
+        return new Map(users.map((u) => [u.id, u]));
+      })().catch((err) => {
+        this.log.warn(`door host names of event ${eventId} left out: ${err}`);
+        return null;
+      }),
+    ]);
+    for (const t of tickets) {
+      const key = tables?.byTicket.get(t.id);
+      if (key) add(t.id, { table: tables!.tables.get(key)! });
+      const h = t.hostUserId ? hosts?.get(t.hostUserId) : undefined;
+      if (h) add(t.id, { hostName: this.hostName(t, h) });
+    }
+    return out;
   }
 
   /**
@@ -255,14 +287,17 @@ export class CheckinService {
     return guide ? effectiveGroups(this.prisma, tickets, eventId ?? tickets[0]?.ticketType.eventId) : new Map();
   }
 
-  /** `known`: groups already computed for a batch (sync), so a view costs no query. */
-  private async viewOf(t: TicketRow, guide: boolean, known?: Map<string, GroupDto[]>) {
-    const [groups, tables] = await Promise.all([known ?? this.groupsFor(guide, [t]), this.doorTables(t.ticketType.eventId, [t])]);
-    return this.ticketView(t, groups.get(t.id) ?? [], tables.get(t.id));
+  /**
+   * `known`: groups already computed for a batch (sync), so a view costs no query. `later`: the door extras are added
+   * by the caller for the whole batch (sync), not here.
+   */
+  private async viewOf(t: TicketRow, guide: boolean, known?: Map<string, GroupDto[]>, later?: boolean) {
+    const [groups, extras] = await Promise.all([known ?? this.groupsFor(guide, [t]), later ? undefined : this.extrasOf(t.ticketType.eventId, [t])]);
+    return this.ticketView(t, groups.get(t.id) ?? [], extras?.get(t.id));
   }
 
   /** `table` only for a place at a table, `hostName` only for a sent place: other tickets read exactly as before. */
-  private ticketView(t: TicketRow, groups: GroupDto[], table?: DoorTable) {
+  private ticketView(t: TicketRow, groups: GroupDto[], extras?: DoorExtras) {
     const last = t.checkins[0];
     return {
       id: t.id,
@@ -279,9 +314,13 @@ export class CheckinService {
           ? { at: last.scannedAt, gate: last.gate, by: last.crewUser?.displayName ?? last.crewUser?.email ?? last.crewSession?.deviceName ?? null }
           : null,
       groups,
-      ...(table ? { table } : {}),
-      ...(t.hostUserId && t.host ? { hostName: this.hostName(t) } : {}),
+      ...CheckinService.extrasKeys(extras),
     };
+  }
+
+  /** The extras keys in their fixed order (`table`, then `hostName`), each only when present. */
+  private static extrasKeys(x?: DoorExtras) {
+    return { ...(x?.table ? { table: x.table } : {}), ...(x?.hostName ? { hostName: x.hostName } : {}) };
   }
 
   private async loadTicket(ticketId: string) {
@@ -301,7 +340,7 @@ export class CheckinService {
    * read (taken back, sent to someone else) is not checked in on the old code: INVALID / outdated_qr. Manual
    * check-ins by id pass no version.
    */
-  private async checkIn(actor: Actor, ticketId: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>, qrVersion?: number) {
+  private async checkIn(actor: Actor, ticketId: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>, qrVersion?: number, later?: boolean) {
     const at = this.clampTime(input.scannedAt);
     const base = {
       ticketId,
@@ -321,20 +360,20 @@ export class CheckinService {
       if (r.count === 1) await tx.checkin.create({ data: { ...base, eventId } });
       return r.count === 1;
     });
-    if (won) return { result: 'ACCEPTED' as ScanResult, ticket: await this.viewOf((await this.loadTicket(ticketId))!, guide, known) };
+    if (won) return { result: 'ACCEPTED' as ScanResult, ticket: await this.viewOf((await this.loadTicket(ticketId))!, guide, known, later) };
     const now = await this.loadTicket(ticketId);
     if (now!.status === 'CHECKED_IN') {
       await this.prisma.checkin.create({ data: { ...base, eventId, isDuplicate: true } });
-      return { result: 'ALREADY_CHECKED_IN' as ScanResult, ticket: await this.viewOf(now!, guide, known) };
+      return { result: 'ALREADY_CHECKED_IN' as ScanResult, ticket: await this.viewOf(now!, guide, known, later) };
     }
     if (now!.status === 'VALID' && qrVersion !== undefined && now!.qrVersion !== qrVersion) {
-      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(now!, guide, known) };
+      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(now!, guide, known, later) };
     }
-    return { result: now!.status as Exclude<TicketStatus, 'VALID' | 'CHECKED_IN'> as ScanResult, ticket: await this.viewOf(now!, guide, known) };
+    return { result: now!.status as Exclude<TicketStatus, 'VALID' | 'CHECKED_IN'> as ScanResult, ticket: await this.viewOf(now!, guide, known, later) };
   }
 
   /** Online scan of a ticket QR. */
-  async scan(actor: Actor, eventId: string, qr: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>) {
+  async scan(actor: Actor, eventId: string, qr: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>, later?: boolean) {
     const claims = this.tokens.verify(qr.trim());
     if (!claims) return { result: 'INVALID' as ScanResult, reason: 'signature', ticket: null };
     if (claims.eid !== eventId) {
@@ -345,10 +384,10 @@ export class CheckinService {
     if (!t || t.ticketType.eventId !== eventId) return { result: 'INVALID' as ScanResult, reason: 'unknown_ticket', ticket: null };
     if (t.qrVersion !== claims.v) {
       // A cancelled or revoked ticket bumps the version too: say what became of it, not that the QR is out of date
-      if (t.status === 'VOID' || t.status === 'REFUNDED') return { result: t.status as ScanResult, ticket: await this.viewOf(t, guide, known) };
-      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide, known) };
+      if (t.status === 'VOID' || t.status === 'REFUNDED') return { result: t.status as ScanResult, ticket: await this.viewOf(t, guide, known, later) };
+      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide, known, later) };
     }
-    return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide, known, claims.v);
+    return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide, known, claims.v, later);
   }
 
   private async batchGroups(eventId: string, scans: { qr?: string; ticketId?: string }[], guide: boolean) {
@@ -372,14 +411,32 @@ export class CheckinService {
     for (const s of ordered) {
       const input: ScanInput = { gate: s.gate, deviceId: s.deviceId, scannedAt: s.scannedAt, offline: true };
       let r;
-      if (s.qr) r = await this.scan(actor, eventId, s.qr, input, guide, known);
+      if (s.qr) r = await this.scan(actor, eventId, s.qr, input, guide, known, true);
       else if (s.ticketId) {
         const t = await this.loadTicket(s.ticketId);
-        r = !t || t.ticketType.eventId !== eventId ? { result: 'INVALID' as ScanResult, ticket: null } : await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' }, guide, known);
+        r = !t || t.ticketType.eventId !== eventId ? { result: 'INVALID' as ScanResult, ticket: null } : await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' }, guide, known, undefined, true);
       } else r = { result: 'INVALID' as ScanResult, ticket: null };
       results.push({ clientId: s.clientId, ...r });
     }
-    return { results };
+    return { results: await this.withExtras(eventId, results) };
+  }
+
+  /**
+   * Sync answers with the door extras of the whole batch, counted once after it (so `arrived` is as of the end of the
+   * batch): a constant number of queries however many scans. A failure leaves the extras out, never the answers.
+   */
+  private async withExtras<R extends { ticket: { id: string } | null }>(eventId: string, results: R[]): Promise<R[]> {
+    const ids = [...new Set(results.flatMap((r) => (r.ticket ? [r.ticket.id] : [])))];
+    if (!ids.length) return results;
+    let extras: Map<string, DoorExtras>;
+    try {
+      const rows = await this.prisma.ticket.findMany({ where: { id: { in: ids } }, select: { id: true, seatKey: true, hostUserId: true, isComplimentary: true, guestName: true } });
+      extras = await this.extrasOf(eventId, rows);
+    } catch (err) {
+      this.log.warn(`door extras of a sync batch left out: ${err}`);
+      return results;
+    }
+    return results.map((r) => (r.ticket && extras.has(r.ticket.id) ? { ...r, ticket: { ...r.ticket, ...CheckinService.extrasKeys(extras.get(r.ticket.id)) } } : r));
   }
 
   async manualCheckin(actor: Actor, eventId: string, ticketId: string, input: ScanInput, guide: boolean) {
@@ -421,8 +478,8 @@ export class CheckinService {
       )
       ORDER BY t.created_at LIMIT 20`;
     const tickets = await this.prisma.ticket.findMany({ where: { id: { in: rows.map((r) => r.id) } }, include: ticketInclude });
-    const [groups, tables] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.doorTables(eventId, tickets)]);
-    return tickets.map((t) => this.ticketView(t, groups.get(t.id) ?? [], tables.get(t.id)));
+    const [groups, extras] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.extrasOf(eventId, tickets)]);
+    return tickets.map((t) => this.ticketView(t, groups.get(t.id) ?? [], extras.get(t.id)));
   }
 
   /** Everything a device needs to check tickets without the network. */
@@ -432,7 +489,11 @@ export class CheckinService {
       this.prisma.ticket.findMany({ where: { ticketType: { eventId } }, include: ticketInclude }),
       guide ? this.prisma.eventGroup.findMany({ where: { eventId } }) : [],
     ]);
-    const [groups, { byTicket, tables }] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.tablesOf(eventId, tickets)]);
+    const noTables = (err: unknown) => {
+      this.log.warn(`manifest tables of event ${eventId} left out: ${err}`);
+      return { byTicket: new Map<string, string>(), tables: new Map<string, DoorTable>() };
+    };
+    const [groups, { byTicket, tables }] = await Promise.all([this.groupsFor(guide, tickets, eventId), this.tablesOf(eventId, tickets).catch(noTables)]);
     // Tables only for an event whose tickets sit at tables; an offline device counts arrivals from the tickets
     const tableList = [...tables.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })).map(({ key, label, labelMy, places }) => ({ key, label, labelMy, places }));
     return {

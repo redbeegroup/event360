@@ -4,8 +4,13 @@
  * of", a masked number for a hosted guest). Real PostgreSQL; assertions only on this suite's own rows. Skipped when
  * DATABASE_URL is not set.
  */
+import { JwtService } from '@nestjs/jwt';
+import { PrismaClient } from '@prisma/client';
 import { maskPhone } from '../src/common/util';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
+import { CheckinService } from '../src/modules/checkin/checkin.service';
+import { MediaService } from '../src/modules/media/media.module';
+import { EventSeatsService } from '../src/modules/seating/event-seats.service';
 import { SmsService } from '../src/modules/notifications/sms.service';
 import { TicketTokenService } from '../src/modules/tickets/ticket-token.service';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
@@ -236,5 +241,106 @@ run('Sharing: door and organizer views', () => {
     const print = (await ctx.http.get(`${org(comp.eventId)}/seating/comps/print`).query({ ids: comp.places.slice(0, 2).join(',') }).set(ctx.O).expect(200)).body;
     expect(print.tickets.find((t: any) => t.id === comp.places[0]).guestName).toBe(`Comp Typed ${ctx.tag}`);
     expect(print.tickets.find((t: any) => t.id === comp.places[1]).guestName).toBe('Daw Mya');
+  });
+
+  /**
+   * Query cost of an accepted scan, counted with Prisma query logging on a service of its own (warm: the event's table
+   * outlines are cached). 17 is what an accepted scan made before table sharing (measured on that code): a ticket not
+   * at a table makes exactly that, a table ticket one more (the count), a sent place at a table two more (+ its host).
+   */
+  describe('door cost', () => {
+    let db: PrismaClient;
+    let svc: CheckinService;
+    let n = 0;
+    const BEFORE = 17;
+    beforeAll(async () => {
+      db = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+      (db as unknown as { $on: (e: 'query', f: () => void) => void }).$on('query', () => n++);
+      svc = new CheckinService(db as never, ctx.app.get(TicketTokenService), ctx.app.get(JwtService), ctx.app.get(MediaService), ctx.app.get(EventSeatsService));
+    });
+    afterAll(async () => {
+      await db?.$disconnect();
+    });
+    const counted = async <T>(f: () => Promise<T>) => {
+      n = 0;
+      const r = await f();
+      return { r, n };
+    };
+    const actor = () => ({ userId: ctx.ownerId });
+
+    it('an accepted scan costs what it did before, at most two queries more at a table', async () => {
+      const T = await ctx.tableEvent();
+      const rows = await directSale(T.eventId, ['S:1:5', 'S:1:6']);
+      const free = await ctx.freeEvent(4);
+      const B = await ctx.login();
+      await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 1 }).expect(201);
+      const [ga] = await ctx.prisma.ticket.findMany({ where: { holderUserId: B.user.id, ticketType: { eventId: free.eventId } } });
+      const G = await ctx.login();
+      await send(T.host, T.eventId, [{ ticketId: T.places[1], phone: G.phone, name: 'Cost' }]);
+      await svc.scan(actor(), T.eventId, await qrOf(rows[1]), {}, false); // warms the event's outlines
+
+      const a = await counted(async () => svc.scan(actor(), free.eventId, await qrOf(ga.id), {}, false));
+      const b = await counted(async () => svc.scan(actor(), T.eventId, await qrOf(rows[0]), {}, false));
+      const c = await counted(async () => svc.scan(actor(), T.eventId, await qrOf(T.places[0]), {}, false));
+      const d = await counted(async () => svc.scan(actor(), T.eventId, await qrOf(T.places[1]), {}, false));
+      for (const x of [a, b, c, d]) expect(x.r.result).toBe('ACCEPTED');
+      expect(c.r.ticket).toHaveProperty('table');
+      expect(d.r.ticket).toHaveProperty('hostName');
+      // qrOf reads the ticket once through the app's client, which is not counted
+      expect([a.n, b.n, c.n, d.n]).toEqual([BEFORE, BEFORE, BEFORE + 1, BEFORE + 2]);
+    });
+
+    it('a sync batch computes the tables once', async () => {
+      const T = await ctx.tableEvent();
+      const batch = async (ids: string[]) => Promise.all(ids.map(async (id, i) => ({ clientId: `c${i}`, qr: await qrOf(id), scannedAt: new Date(Date.now() - 1000 + i).toISOString() })));
+      await svc.scan(actor(), T.eventId, await qrOf(T.places[9]), {}, false); // warm
+      const two = await batch(T.places.slice(0, 2));
+      const four = await batch(T.places.slice(2, 6));
+      const x = await counted(() => svc.sync(actor(), T.eventId, two, false));
+      const y = await counted(() => svc.sync(actor(), T.eventId, four, false));
+      expect(y.r.results.map((r: any) => r.result)).toEqual(['ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED']);
+      // Each answer has its table, counted after the whole batch
+      for (const r of y.r.results as any[]) expect(r.ticket.table).toEqual({ key: 'T:12', label: '12', labelMy: '12', arrived: 7, places: 10 });
+      // Two more scans cost two plain scans: the extras are a constant per batch
+      expect(y.n - x.n).toBe(2 * BEFORE);
+    });
+  });
+
+  it('a failure building the door extras never fails a check-in', async () => {
+    const T = await ctx.tableEvent();
+    const G = await ctx.login();
+    await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G.phone, name: 'Safe' }]);
+    const door = ctx.app.get(CheckinService) as unknown as { outlines: { clear(): void } };
+    door.outlines.clear();
+    const seating = ctx.app.get(EventSeatsService);
+    const outlines = jest.spyOn(seating, 'tableOutlinesOfEvent').mockRejectedValue(new Error('map unavailable'));
+    const users = jest.spyOn(ctx.prisma.user, 'findMany').mockRejectedValue(new Error('hosts unavailable'));
+    try {
+      const a = await scan(T.eventId, T.places[0]);
+      expect(a.result).toBe('ACCEPTED');
+      expect(Object.keys(a.ticket)).toEqual(VIEW_KEYS);
+      const b = await scan(T.eventId, T.places[1]);
+      expect(b.result).toBe('ACCEPTED');
+      expect('table' in b.ticket).toBe(false);
+      // Sync: every entry answered
+      const scans = await Promise.all(T.places.slice(2, 5).map(async (id, i) => ({ clientId: `f${i}`, qr: await qrOf(id) })));
+      const s = (await ctx.http.post(`${crew(T.eventId)}/sync`).set(ctx.C).send({ scans }).expect(200)).body;
+      expect(s.results.map((r: any) => [r.clientId, r.result])).toEqual([
+        ['f0', 'ACCEPTED'],
+        ['f1', 'ACCEPTED'],
+        ['f2', 'ACCEPTED'],
+      ]);
+      for (const r of s.results) expect('table' in r.ticket).toBe(false);
+      // Search and the manifest answer too
+      expect((await search(T.eventId, code(T.places[0])))[0].id).toBe(T.places[0]);
+      const m = (await ctx.http.get(`${crew(T.eventId)}/manifest`).set(ctx.C).expect(200)).body;
+      expect('tables' in m).toBe(false);
+    } finally {
+      outlines.mockRestore();
+      users.mockRestore();
+      door.outlines.clear();
+    }
+    // Back to normal
+    expect((await scan(T.eventId, T.places[5])).ticket.table.arrived).toBe(6);
   });
 });
