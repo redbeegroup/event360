@@ -44,6 +44,9 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// What this client can draw and buy; sent as `X-E360-Caps` on every request so the server can tell a current app from an older one.
+const kClientCaps = 'tables';
+
 final _photoPath = RegExp(r'^/v1/me(/[A-Za-z0-9_-]+)+(\?v=[A-Za-z0-9_-]+)?$');
 
 /// The organizer's photo route for one person of an event's attendee view, and nothing else.
@@ -77,7 +80,7 @@ class Event360Api {
         final access = await tokens.accessToken();
         if (access != null && options.extra['auth'] != false) options.headers['Authorization'] = 'Bearer $access';
         // Tells the server this app draws and buys tables (read by nothing yet)
-        options.headers['X-E360-Caps'] = 'tables';
+        options.headers['X-E360-Caps'] = kClientCaps;
         handler.next(options);
       },
       onError: (e, handler) async {
