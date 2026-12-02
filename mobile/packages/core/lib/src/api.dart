@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'app_config.dart';
 import 'community.dart';
+import 'org_community.dart';
 import 'crew.dart';
 import 'streams.dart';
 import 'models.dart';
@@ -38,6 +39,9 @@ class ApiException implements Exception {
 }
 
 final _photoPath = RegExp(r'^/v1/me(/[A-Za-z0-9_-]+)+(\?v=[A-Za-z0-9_-]+)?$');
+
+/// The organizer's photo route for one person of an event's attendee view, and nothing else.
+final _staffPhotoPath = RegExp(r'^/v1/organizations/[A-Za-z0-9-]+/events/[A-Za-z0-9-]+/community/attendees/[A-Za-z0-9-]+/photo(\?v=[A-Za-z0-9_-]+)?$');
 
 /// Typed client for the Event 360 API. Adds the access token, refreshes it once on 401, and
 /// converts errors to [ApiException].
@@ -689,6 +693,55 @@ class Event360Api {
         () => _dio.delete('/organizations/$orgId/events/$eventId/tickets/$ticketId/groups'),
         (d) => TicketGroups.fromJson(d as Map<String, dynamic>),
       );
+
+  // ───── Organizer: event community moderation (owners and managers; one page at a time, nothing is exported) ─────
+
+  String _staffCommunity(String orgId, String eventId) => '/organizations/$orgId/events/$eventId/community';
+
+  /// One page of the attendee view (listed and removed people), server-side search by name or company.
+  Future<CommunityPage<StaffPerson>> staffPeople(String orgId, String eventId, {String? q, String? cursor}) => _call(
+        () => _dio.get('${_staffCommunity(orgId, eventId)}/attendees', queryParameters: {if (q != null && q.isNotEmpty) 'q': q, if (cursor != null && cursor.isNotEmpty) 'cursor': cursor}),
+        (d) => CommunityPage.fromJson(d as Map<String, dynamic>, StaffPerson.fromJson),
+      );
+
+  /// One person, with the contact details they chose to show. Costs one of the staff member's daily views and is audited by the server.
+  Future<StaffPerson> staffPerson(String orgId, String eventId, String userId) => _call(
+        () => _dio.get('${_staffCommunity(orgId, eventId)}/attendees/${Uri.encodeComponent(userId)}'),
+        (d) => StaffPerson.fromJson(d as Map<String, dynamic>),
+      );
+
+  Future<StaffListing> staffRemovePerson(String orgId, String eventId, String userId) => _call(
+        () => _dio.post('${_staffCommunity(orgId, eventId)}/attendees/${Uri.encodeComponent(userId)}/remove'),
+        (d) => StaffListing.fromJson(d as Map<String, dynamic>),
+      );
+
+  Future<StaffListing> staffRestorePerson(String orgId, String eventId, String userId) => _call(
+        () => _dio.post('${_staffCommunity(orgId, eventId)}/attendees/${Uri.encodeComponent(userId)}/restore'),
+        (d) => StaffListing.fromJson(d as Map<String, dynamic>),
+      );
+
+  /// One page of the posts: reported ones first, removed and author-deleted ones included.
+  Future<CommunityPage<StaffPost>> staffPosts(String orgId, String eventId, {String? cursor}) => _call(
+        () => _dio.get('${_staffCommunity(orgId, eventId)}/posts', queryParameters: {if (cursor != null && cursor.isNotEmpty) 'cursor': cursor}),
+        (d) => CommunityPage.fromJson(d as Map<String, dynamic>, StaffPost.fromJson),
+      );
+
+  Future<StaffPost> staffRemovePost(String orgId, String eventId, String postId) => _call(
+        () => _dio.post('${_staffCommunity(orgId, eventId)}/posts/${Uri.encodeComponent(postId)}/remove'),
+        (d) => StaffPost.fromJson(d as Map<String, dynamic>),
+      );
+
+  /// A listed person's photo from the `photoUrl` the staff routes gave. Fetched with the bearer token as bytes, only for showing: never
+  /// write them to disk or a network image cache. Only `/v1/organizations/<id>/events/<id>/community/attendees/<id>/photo` with an
+  /// optional `?v=` is accepted, so the token cannot be sent anywhere else.
+  Future<Uint8List> staffPhoto(String path) async {
+    final rel = _staffPhotoPath.hasMatch(path) ? path.substring(3) : null;
+    if (rel == null) throw ArgumentError.value(path, 'path', 'not a staff photo path');
+    return await _call(
+      () => _dio.get<List<int>>(rel, options: Options(responseType: ResponseType.bytes)),
+      (d) => Uint8List.fromList((d as List).cast<int>()),
+    );
+  }
 
   Future<OrgSeating> orgSeating(String orgId, String eventId) =>
       _call(() => _dio.get('/organizations/$orgId/events/$eventId/seating'), (d) => OrgSeating.fromJson(d as Map<String, dynamic>));
