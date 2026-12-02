@@ -28,7 +28,7 @@ import '../l10n/app_localizations.dart';
 }
 
 /// Big, glanceable result of the last scan.
-class ResultCard extends StatelessWidget {
+class ResultCard extends StatefulWidget {
   const ResultCard({super.key, required this.outcome, required this.lang, this.onUndo, this.onClose});
   final ScanOutcome outcome;
   final String lang;
@@ -36,15 +36,31 @@ class ResultCard extends StatelessWidget {
   final VoidCallback? onClose;
 
   @override
+  State<ResultCard> createState() => _ResultCardState();
+}
+
+class _ResultCardState extends State<ResultCard> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final outcome = widget.outcome, lang = widget.lang, onUndo = widget.onUndo, onClose = widget.onClose;
     final t = L10n.of(context);
     final theme = Theme.of(context);
     final s = resultStyle(t, outcome, brightness: theme.brightness);
     final tk = outcome.ticket;
     final ci = tk?.checkedIn;
+    // What a volunteer needs on a duplicate (when, which gate, by whom) leads the scrolling body: it is the last thing to scroll away.
+    final duplicate = outcome.result == 'ALREADY_CHECKED_IN' && ci != null
+        ? [t.checkedInAt(formatTime(ci.at, lang)), if (ci.gate != null && ci.gate!.isNotEmpty) t.atGate(ci.gate!), if (ci.by != null) t.byWho(ci.by!)].join(' ')
+        : null;
     final details = <String>[
-      if (outcome.result == 'ALREADY_CHECKED_IN' && ci != null)
-        [t.checkedInAt(formatTime(ci.at, lang)), if (ci.gate != null && ci.gate!.isNotEmpty) t.atGate(ci.gate!), if (ci.by != null) t.byWho(ci.by!)].join(' '),
       if (outcome.otherEventTitle != null) t.otherEvent(outcome.otherEventTitle!),
       if (outcome.reason == 'not_in_list') t.notInList,
       if (outcome.offline) t.offlineChecked,
@@ -93,9 +109,16 @@ class ResultCard extends StatelessWidget {
                 ),
               ),
               Flexible(
-                child: SingleChildScrollView(
+                // A scrollbar shows (and stays) whenever the body is taller than the space it has: nothing hides unseen below the fold
+                child: Scrollbar(
+                  key: const Key('resultScrollbar'),
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
                   key: const Key('resultBody'),
+                  controller: _scroll,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (duplicate != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(duplicate, key: const Key('resultDuplicate'), style: TextStyle(color: ink))),
                     if (tk != null) ...[
                       if (large && seat != null) Padding(padding: const EdgeInsets.only(top: 6), child: seat),
                       Text('${pickLang(lang, tk.ticketTypeName, tk.ticketTypeNameMy)} · #${tk.code}', style: TextStyle(fontSize: 15, color: ink)),
@@ -107,6 +130,7 @@ class ResultCard extends StatelessWidget {
                     ],
                     for (final d in details) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, style: TextStyle(color: ink))),
                   ]),
+                ),
                 ),
               ),
               if (onUndo != null)

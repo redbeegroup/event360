@@ -1,7 +1,12 @@
 import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
+import 'package:crew_app/l10n/app_localizations.dart';
 import 'package:crew_app/main.dart';
+import 'package:crew_app/widgets/result_card.dart';
+import 'package:event360_core/event360_core.dart';
+import 'package:event360_ui/event360_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -206,4 +211,40 @@ void main() {
       }
     }
   }
+
+  testWidgets('already checked in, four groups, short viewport at normal text: when, gate and who are visible without scrolling, and the body shows a scrollbar', (tester) async {
+    tester.view.physicalSize = const Size(390, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final o = ScanOutcome.fromJson({
+      'result': 'ALREADY_CHECKED_IN',
+      'ticket': {
+        ...ticketJson('cccccccc-0000-0000-0000-000000000004', status: 'CHECKED_IN', checkedIn: {'at': '2027-01-15T11:00:00.000Z', 'gate': 'Main gate', 'by': 'Door Aung'}),
+        'holderName': 'Daw Khin Aye',
+        'groups': longGroups,
+      },
+    });
+    const locale = Locale('en');
+    await tester.pumpWidget(MaterialApp(
+      theme: Event360Theme.light(locale: locale),
+      locale: locale,
+      supportedLocales: L10n.supportedLocales,
+      localizationsDelegates: const [L10n.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
+      // a banner and the soft keyboard's space take most of the screen, as they can at the door
+      home: Scaffold(body: Column(children: [const SizedBox(height: 250), Expanded(child: Padding(padding: const EdgeInsets.all(12), child: ResultCard(outcome: o, lang: 'en')))])),
+    ));
+    await tester.pumpAndSettle();
+    final body = tester.getRect(find.byKey(const Key('resultBody')));
+    final when = tester.getRect(find.byKey(const Key('resultDuplicate')));
+    expect(find.textContaining('Main gate'), findsOneWidget);
+    expect(find.textContaining('Door Aung'), findsOneWidget);
+    expect(when.top, greaterThanOrEqualTo(body.top), reason: 'first in the body');
+    expect(when.bottom, lessThanOrEqualTo(body.bottom), reason: 'seen without scrolling: body $body, details $when');
+    final ticketLine = tester.getRect(find.textContaining('#CCCCCCCC'));
+    expect(when.bottom, lessThanOrEqualTo(ticketLine.top), reason: 'before the ticket type and the groups');
+    final scrollable = tester.state<ScrollableState>(find.descendant(of: find.byKey(const Key('resultBody')), matching: find.byType(Scrollable)));
+    expect(scrollable.position.maxScrollExtent, greaterThan(0), reason: 'the body overflows here, so something is below');
+    expect(tester.widget<Scrollbar>(find.byKey(const Key('resultScrollbar'))).thumbVisibility, isTrue);
+    expect(find.byType(Scrollbar), paints..rrect(), reason: 'the scrollbar thumb is drawn');
+  });
 }
