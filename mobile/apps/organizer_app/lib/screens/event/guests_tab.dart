@@ -623,8 +623,11 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
           ]),
           const SizedBox(height: 12),
           if (phone.isNotEmpty) ...[
-            SelectableText(phone, key: const Key('guestPhone'), style: theme.textTheme.titleMedium),
-            // a number a host typed is shown masked: there is nothing to call
+            // a number a host typed is shown masked, as plain text: there is nothing to copy or call
+            if (a.phoneMasked)
+              Text(phone, key: const Key('guestPhone'), style: theme.textTheme.titleMedium)
+            else
+              SelectableText(phone, key: const Key('guestPhone'), style: theme.textTheme.titleMedium),
             if (!kIsWeb && !a.phoneMasked)
               Align(
                 alignment: Alignment.centerLeft,

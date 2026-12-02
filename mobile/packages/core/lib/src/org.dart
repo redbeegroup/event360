@@ -238,11 +238,12 @@ class Attendee {
     this.guestName,
     this.holderName,
     this.phone,
+    bool phoneIsMasked = false,
     this.groups = const [],
     this.groupsOverridden = false,
     this.shareName,
     this.guestOf,
-  });
+  }) : _phoneIsMasked = phoneIsMasked;
   final String id, status;
   final DateTime createdAt;
   final String? seatLabel, seatLabelMy, guestName, holderName, phone;
@@ -257,8 +258,10 @@ class Attendee {
   /// For a place a host sent: the name the host typed, and the host's name ("guest of …"). Null for every other ticket.
   final String? shareName, guestOf;
 
-  /// The phone number is shown masked ("0912•••123"), as for a guest of a host.
-  bool get phoneMasked => phone != null && phone!.contains('•');
+  final bool _phoneIsMasked;
+
+  /// The number to show: the holder's, or the masked one ("0912•••123") of a guest of a host.
+  bool get phoneMasked => _phoneIsMasked || (phone != null && phone!.contains('•'));
 
   /// The holder's name, else the guest's, else the phone number, else ''.
   String get displayName {
@@ -283,7 +286,10 @@ class Attendee {
       isComplimentary: j['isComplimentary'] == true,
       guestName: j['guestName'] as String?,
       holderName: holder?['displayName'] as String?,
-      phone: holder?['phone'] as String?,
+      // A hosted guest's row has `holder.phone` null and the masked number in `holder.maskedPhone` (older servers: the masked value in
+      // `phone`, which holds a bullet). Either way `phone` is the number to show and [phoneMasked] says it is masked.
+      phone: _maskedPhone(holder) ?? holder?['phone'] as String?,
+      phoneIsMasked: _maskedPhone(holder) != null,
       ticketTypeName: (j['ticketType'] as Map<String, dynamic>?)?['name'] as String? ?? '',
       groups: _groups(j['groups']),
       groupsOverridden: j['groupsOverridden'] == true,
@@ -291,6 +297,11 @@ class Attendee {
       guestOf: j['guestOf'] is String ? j['guestOf'] as String : null,
     );
   }
+}
+
+String? _maskedPhone(Map<String, dynamic>? holder) {
+  final v = holder?['maskedPhone'];
+  return v is String && v.isNotEmpty ? v : null;
 }
 
 List<EventGroup> _groups(Object? v) => v is List ? [for (final g in v) if (g is Map<String, dynamic>) EventGroup.fromJson(g)] : const [];

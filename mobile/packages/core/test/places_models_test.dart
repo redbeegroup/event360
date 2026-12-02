@@ -340,6 +340,32 @@ void main() {
       expect(loaded.tickets.first.tableKey, isNull);
     });
 
+    test('a hosted guest\'s number: maskedPhone (new) or a masked phone (today), and a real phone stays real', () {
+      Map<String, dynamic> row(Map<String, dynamic>? holder) => {'id': 'a', 'status': 'VALID', 'createdAt': '2027-01-01T00:00:00.000Z', 'ticketType': {'name': 'Gold'}, if (holder != null) 'holder': holder};
+      // the new shape: phone null, the masked number in maskedPhone (it need not hold a bullet)
+      final n = Attendee.fromJson(row({'displayName': null, 'phone': null, 'maskedPhone': '0912***123'}));
+      expect(n.phoneMasked, isTrue);
+      expect(n.phone, '0912***123', reason: 'the number to show');
+      expect(n.displayName, '0912***123');
+      // maskedPhone wins when both are there
+      final both = Attendee.fromJson(row({'phone': '09123456789', 'maskedPhone': '0912•••789'}));
+      expect(both.phoneMasked, isTrue);
+      expect(both.phone, '0912•••789');
+      // today's shape: the masked value is in phone
+      final old = Attendee.fromJson(row({'phone': '0912•••123'}));
+      expect(old.phoneMasked, isTrue);
+      expect(old.phone, '0912•••123');
+      // a real number, a null one and no holder
+      final real = Attendee.fromJson(row({'phone': '09123456789', 'maskedPhone': null}));
+      expect(real.phoneMasked, isFalse);
+      expect(real.phone, '09123456789');
+      final none = Attendee.fromJson(row({'phone': null, 'maskedPhone': null}));
+      expect(none.phoneMasked, isFalse);
+      expect(none.phone, isNull);
+      expect(Attendee.fromJson(row({'phone': '09123456789', 'maskedPhone': ''})).phoneMasked, isFalse, reason: 'an empty maskedPhone is no masked number');
+      expect(Attendee.fromJson(row(null)).phoneMasked, isFalse);
+    });
+
     test('organizer attendee and guest ticket keys, absent means null', () {
       final a = Attendee.fromJson({'id': 'a', 'status': 'VALID', 'createdAt': '2027-01-01T00:00:00.000Z', 'ticketType': {'name': 'Gold'}, 'holder': {'displayName': null, 'phone': '0912•••123'}});
       expect(a.shareName, isNull);

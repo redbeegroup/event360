@@ -7,6 +7,12 @@ import 'guests_tab_test.dart' hide main;
 import 'seats_tab_test.dart' hide main;
 import 'widget_test.dart' hide main;
 
+/// The row of a hosted guest as the server will send it: `holder.phone` null and the masked number in `holder.maskedPhone`.
+Map<String, dynamic> hostedNew(String id, {String? profile, String? typed, String masked = '0978•••567'}) => {
+      ...hosted(id, profile: profile, typed: typed),
+      'holder': {'displayName': profile, 'phone': null, 'maskedPhone': masked},
+    };
+
 Map<String, dynamic> hosted(String id, {String? profile, String? typed, String guestOf = 'Daw Mya', String phone = '0978•••567', String status = 'VALID'}) => {
       'id': id,
       'status': status,
@@ -51,7 +57,8 @@ void main() {
     expect(find.descendant(of: find.byType(AttendeeSheet), matching: find.text('Ko Typed Only')), findsOneWidget);
     expect(find.byKey(const Key('guestOf')), findsOneWidget);
     expect(find.descendant(of: find.byType(AttendeeSheet), matching: find.text('Guest of Daw Mya')), findsOneWidget);
-    expect(tester.widget<SelectableText>(find.byKey(const Key('guestPhone'))).data, '0978•••567');
+    expect(tester.widget<Text>(find.byKey(const Key('guestPhone'))).data, '0978•••567');
+    expect(find.byType(SelectableText), findsNothing, reason: 'a masked number is plain text: there is nothing to copy or call');
     expect(find.byKey(const Key('guestCall')), findsNothing);
     expect(find.byKey(const Key('guestCheckIn')), findsOneWidget, reason: 'the check-in action is unchanged');
     await tester.tapAt(const Offset(10, 10));
@@ -60,6 +67,33 @@ void main() {
     expect(find.byKey(const Key('guestCall')), findsOneWidget);
     expect(find.byKey(const Key('guestOf')), findsNothing);
     expect(find.text('09 912 345 67'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the new server shape (maskedPhone, phone null) reads the same: masked number as plain text, no Call', (tester) async {
+    await openGuests(tester, setup: (a) => a.attendeesList.addAll([
+          hostedNew('n1', typed: 'Ko New'),
+          hostedNew('n2', masked: '0978***567'),
+        ]));
+    Finder inRow(String id, String text) => find.descendant(of: find.byKey(Key('guestRow-$id')), matching: find.text(text));
+    expect(inRow('n2', '0978***567'), findsOneWidget, reason: 'the masked number stands in for a missing name');
+    await openRow(tester, 'n1');
+    expect(tester.widget<Text>(find.byKey(const Key('guestPhone'))).data, '0978•••567');
+    expect(find.byType(SelectableText), findsNothing);
+    expect(find.byKey(const Key('guestCall')), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await openRow(tester, 'n2');
+    expect(tester.widget<Text>(find.byKey(const Key('guestPhone'))).data, '0978***567', reason: 'masked without a bullet is still masked');
+    expect(find.byKey(const Key('guestCall')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('search never matches the digits of a masked number in the new shape either', (tester) async {
+    await openGuests(tester, setup: (a) => a.attendeesList.add(hostedNew('n1', typed: 'Ko New', masked: '0978***567')));
+    await tester.enterText(find.byKey(const Key('guestSearch')), '567');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('guestRow-n1')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
