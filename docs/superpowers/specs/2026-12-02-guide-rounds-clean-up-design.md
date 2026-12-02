@@ -1,6 +1,27 @@
 # Clean-up after the three guide rounds — design
 
-Date: 2026-12-02. Status: approved.
+Date: 2026-12-02. Status: approved and built.
+
+Changes during the build:
+- **Sign-in grace period.** The two sign-ins that come out of a grace period exclude each other (see the decision
+  below; changed after the security review). The app had to change too: it retries a lost renewal once, only when
+  the server has announced that it supports the grace period, and it never presents the same key a third time.
+  Honest cost: if a thief uses a stolen key first and the owner's app presents it within 60 seconds, the theft is
+  caught at the next renewal (up to about 15 minutes) instead of at once.
+- **"Check only" requests** are refused on every route that does not support them, so a check can never save.
+- **Saves and approvals take turns** on an event, so a change saved during an approval goes back to review.
+- **Seat numbers were left alone.** Only "N tickets left" uses Myanmar digits; tickets and the seat picker keep
+  showing the same seat labels.
+- **Countdown:** minutes and hours round to the nearest unit; days are calendar days in Myanmar time.
+- The event details form sends only what changed, and line breaks are normalised, so a save with no edits never
+  asks for review.
+- Run-through on a local copy only.
+
+Known and left for later: the seat map editor still decides on review without taking its turn with approvals; a
+change saved just before an approval is published with it (would need the review page to check a version); the
+portal can still sign a staff member out everywhere if three or more of its requests renew at the same instant
+(was already so; two no longer do it); sign-in records are never cleaned up; the index on sign-in records is built
+in one step (fine while that table is small); a small gap under "+N more" on the home banner.
 
 The event guide, the conference guide and the event community are live. This pass closes the leftovers recorded in
 those three designs. No new features.
