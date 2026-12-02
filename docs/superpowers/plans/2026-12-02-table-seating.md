@@ -147,11 +147,11 @@ export function expandSeats(l: Layout): ExpandedSeat[];    // every SEATED row s
 ```
 Ballroom fixture: stage; section `T` "Ballroom"/"ခန်းမ" (`TABLES`, first in the file) with tables `1`–`10` ROUND 10,
 `11` RECT 4, `12` ROUND 10; section `S` "Stalls" (`SEATED`, 2 rows × 10); `B` "Bar" `STANDING` 50; section `V` "VIP"
-(`TABLES`, rotation 90) with `A` RECT 6 (rotation 15, `attrs: ['WHEELCHAIR']`) and `B` RECT 5. 146 places.
+(`TABLES`, rotation 90) with `A` RECT 6 (rotation 15, `attrs: ['WHEELCHAIR']`) and `B` RECT 5. 145 places.
 - [ ] **Step 1:** Before touching code, write `theatre.expanded.json` with the unchanged `expandSeats` through
   `scripts/expand-layout.ts`. Tests (fail first) in `layout.spec.ts`: `theatre expands exactly as before` (deep
   equal to the snapshot, no `tableKey` key anywhere); `row seats keep their index; table places come after`
-  (ballroom `[0]` `S:1:1`, `[19]` `S:2:10`, `[20]` `T:1:1`, `[145]` `V:B:5`); `T:12:3` label
+  (ballroom `[0]` `S:1:1`, `[19]` `S:2:10`, `[20]` `T:1:1`, `[144]` `V:B:5`); `T:12:3` label
   `Ballroom · Table 12 · Seat 3`, labelMy `ခန်းမ · စားပွဲ 12 · ခုံ 3`, `tableKey` `T:12`; round 10: place 1 straight
   above the centre at distance `max(24, 240/2π)`, places 24 apart within 1e-9 of the chord; rect 5: 3 top, 2 bottom;
   `V:A:*` carry `WHEELCHAIR`; `expandTables` gives 14 outlines with the decided sizes; validation: 1 and 25 places,
@@ -195,7 +195,7 @@ class MapTable { final String key, sectionKey, label; final TableShape shape; fi
 // SeatMapPainter: draws each table outline + label under its places; SeatMapView gains
 //   final void Function(MapTable table)? onTableTap;  // zoomed in: a place → onSeatTap, else inside an outline → onTableTap
 ```
-- [ ] **Step 1:** Tests (fail first): `ballroom parity with the API` (146 seats; every key, label, labelMy, position
+- [ ] **Step 1:** Tests (fail first): `ballroom parity with the API` (145 seats; every key, label, labelMy, position
   within 1e-9 and every outline vs `ballroom.expanded.json`); theatre group in `seat_layout_test.dart` still passes
   untouched; `today's parser reads a map with tables` (legacy `SeatLayout.fromJson(ballroom)`: no throw, 20 seats,
   indexes 0–19 equal the new parser's keys, 4 sections, no seat inside any table outline); `tableAt` hits inside an
@@ -239,7 +239,7 @@ class MapTable { final String key, sectionKey, label; final TableShape shape; fi
   `type change refused while held or sold` (guest hold, checkout hold, sold, comp, waitlist hold each → 409
   `TABLE_IN_USE`; a row change in the same save is not refused alone); `unit cannot change once used` (seats, sold,
   waitlist); `table-only types are listed apart` (rows-and-tables event: `types` ids = row types, `tableTypes` = the
-  rest, `seatTypes` length 146, first 20 chars equal to a rows-only copy of the map); `a TABLE type is never sold by
+  rest, `seatTypes` length 145, first 20 chars equal to a rows-only copy of the map); `a TABLE type is never sold by
   quantity` (registerFree, items line); new `TABLE` type defaults to 2 per order.
 - [ ] **Step 2–4:** Run (fails); migration SQL by hand, `npx prisma generate`, `npx prisma db push` on the local DB;
   implement; `npx tsc --noEmit && npx jest`. Commit `api: table ticket types and counters`.
