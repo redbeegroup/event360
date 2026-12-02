@@ -1,11 +1,12 @@
 'use client';
 
-import { ReactNode, useActionState, useEffect, useRef } from 'react';
+import { ReactNode, useActionState, useEffect, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { FormState } from '../actions';
 
-function SubmitButton({ label, variant }: { label: string; variant?: 'secondary' | 'danger' | 'gold' }) {
-  const { pending } = useFormStatus();
+function SubmitButton({ label, variant, busy }: { label: string; variant?: 'secondary' | 'danger' | 'gold'; busy?: boolean }) {
+  const { pending: sending } = useFormStatus();
+  const pending = sending || !!busy;
   return (
     <button type="submit" className={variant === 'gold' ? 'btn-gold' : variant} disabled={pending} aria-busy={pending}>
       {pending ? '…' : label}
@@ -20,12 +21,14 @@ export function ActionForm({
   children,
   variant,
   confirm,
+  reviewConfirm,
   errorText,
   okText,
   inviteLabels,
   className,
   id,
   scrollResult,
+  submitHidden,
 }: {
   action: (state: FormState, fd: FormData) => Promise<FormState>;
   submitLabel: string;
@@ -33,6 +36,12 @@ export function ActionForm({
   /** gold = the page's single main action; omitted = navy filled. */
   variant?: 'secondary' | 'danger' | 'gold';
   confirm?: string;
+  /**
+   * For a save that can send a published event to review. On submit the same action is first called with `dryRun=1`
+   * (nothing is written); only when it answers `wouldReview` is this text asked, and cancelling keeps every typed value.
+   * A dry run that fails (network, validation) goes straight to the ordinary save so its usual error shows.
+   */
+  reviewConfirm?: string;
   errorText?: Record<string, string>;
   okText?: Record<string, string>;
   /** When the action returns data.inviteUrl, show it with these labels and a copy button. */
@@ -42,9 +51,16 @@ export function ActionForm({
   id?: string;
   /** Scroll the result message into view when the action returns (for forms submitted from a far-away button). */
   scrollResult?: boolean;
+  /** Keeps the form (and its result message) but takes the button away, e.g. a reset that has nothing left to reset. */
+  submitHidden?: boolean;
 }) {
-  const [state, formAction, isPending] = useActionState(action, {} as FormState);
+  const [actionState, formAction, isPending] = useActionState(action, {} as FormState);
+  // A "dry run" the server answered as a finished save (no dry-run key in its reply) is shown as that save, never repeated
+  const [finished, setFinished] = useState<FormState | null>(null);
+  const state = finished ?? actionState;
   const result = useRef<HTMLDivElement>(null);
+  const [checking, setChecking] = useState(false);
+  const checked = useRef(false); // the next submit already passed the review check
   useEffect(() => {
     if (scrollResult && (state.error || state.ok || state.problems?.length)) result.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [scrollResult, state]);
@@ -52,10 +68,40 @@ export function ActionForm({
     <form
       action={formAction}
       id={id}
-      data-pending={isPending ? 'true' : undefined}
+      data-pending={isPending || checking ? 'true' : undefined}
       className={className}
       onSubmit={(e) => {
-        if (confirm && !window.confirm(confirm)) e.preventDefault();
+        if (checked.current) {
+          checked.current = false;
+          setFinished(null);
+          return;
+        }
+        if (confirm && !window.confirm(confirm)) {
+          e.preventDefault();
+          return;
+        }
+        if (!reviewConfirm) return;
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (checking) return;
+        setFinished(null);
+        const fd = new FormData(form);
+        fd.set('dryRun', '1');
+        // The question never carries the picture itself: a one-byte stand-in is enough for "a new file was chosen"
+        for (const [k, v] of [...fd.entries()]) if (v instanceof File) fd.set(k, v.size > 0 ? new File([new Uint8Array(1)], v.name) : v);
+        setChecking(true);
+        action({}, fd)
+          .then((r) => {
+            if (r.ok === 'wouldReview') return window.confirm(reviewConfirm);
+            if (r.ok && r.ok !== 'noReview' && !r.error && !r.problems?.length) { setFinished(r); return false; }
+            return true;
+          }, () => true)
+          .then((go) => {
+            setChecking(false);
+            if (!go) return;
+            checked.current = true;
+            form.requestSubmit();
+          });
       }}
     >
       <div ref={result}>
@@ -75,7 +121,7 @@ export function ActionForm({
       )}
       </div>
       {children}
-      <SubmitButton label={submitLabel} variant={variant} />
+      {!submitHidden && <SubmitButton label={submitLabel} variant={variant} busy={checking} />}
     </form>
   );
 }

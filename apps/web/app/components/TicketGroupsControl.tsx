@@ -27,6 +27,7 @@ export function TicketGroupsControl({
   editing,
   labels,
   okText,
+  groupFilter,
 }: {
   orgId: string;
   eventId: string;
@@ -39,9 +40,17 @@ export function TicketGroupsControl({
   editing: boolean;
   labels: TicketGroupsLabels;
   okText: Record<string, string>;
+  /** The guest list's `?group=` filter, kept in the links so changing one guest does not drop it. */
+  groupFilter?: string | null;
 }) {
   const name = (g: { name: string; nameMy: string | null }) => (lang === 'my' && g.nameMy) || g.name;
   const base = `/organizer/${orgId}/events/${eventId}`;
+  const keep = groupFilter ? `group=${groupFilter}` : '';
+  const openHref = `${base}?${keep ? `${keep}&` : ''}guest=${ticketId}#guest-${ticketId}`;
+  const closeHref = `${base}${keep ? `?${keep}` : ''}#guest-${ticketId}`;
+  // The checkbox list is rebuilt when the saved groups change (so it shows them after a reset), the form around it is not:
+  // remounting the form would drop its "Saved" message
+  const groupsKey = `${groups.map((g) => g.id).join(',')}:${overridden ? 1 : 0}`;
   const hidden = (
     <>
       <input type="hidden" name="orgId" value={orgId} />
@@ -58,22 +67,23 @@ export function TicketGroupsControl({
         {overridden && <span className="badge badge-gold">{labels.byHand}</span>}
       </div>
       {canEdit && allGroups.length > 0 && !editing && (
-        <p style={{ margin: '6px 0 0' }}><Link href={`${base}?guest=${ticketId}#guest-${ticketId}`} scroll={false}>{labels.edit}</Link></p>
+        <p style={{ margin: '6px 0 0' }}><Link href={openHref} scroll={false}>{labels.edit}</Link></p>
       )}
       {canEdit && editing && (
         <div style={{ marginTop: 6 }}>
           <ActionForm action={setTicketGroupsAction} submitLabel={labels.save} variant="secondary" okText={okText}>
             {hidden}
-            {allGroups.map((g) => (
-              <label key={g.id} className="check">
-                <input type="checkbox" name="groupIds" value={g.id} defaultChecked={groups.some((x) => x.id === g.id)} /> {name(g)}
-              </label>
-            ))}
+            <div key={groupsKey}>
+              {allGroups.map((g) => (
+                <label key={g.id} className="check">
+                  <input type="checkbox" name="groupIds" value={g.id} defaultChecked={groups.some((x) => x.id === g.id)} /> {name(g)}
+                </label>
+              ))}
+            </div>
           </ActionForm>
-          {overridden && (
-            <ActionForm action={resetTicketGroupsAction} submitLabel={labels.reset} variant="secondary" okText={okText}>{hidden}</ActionForm>
-          )}
-          <p style={{ margin: '6px 0 0' }}><Link href={`${base}#guest-${ticketId}`} scroll={false}>{labels.close}</Link></p>
+          {/* Stays mounted after it has reset (button gone) so its "Saved" message is not lost with it */}
+          <ActionForm action={resetTicketGroupsAction} submitLabel={labels.reset} variant="secondary" okText={okText} submitHidden={!overridden}>{hidden}</ActionForm>
+          <p style={{ margin: '6px 0 0' }}><Link href={closeHref} scroll={false}>{labels.close}</Link></p>
         </div>
       )}
     </div>

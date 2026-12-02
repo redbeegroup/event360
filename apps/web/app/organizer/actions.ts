@@ -13,6 +13,13 @@ const str = (fd: FormData, k: string) => {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
 };
 
+/** `?dryRun=1` in the form: ask the API whether this save would send the event to review, and write nothing. */
+const isDry = (fd: FormData) => fd.get('dryRun') === '1';
+const dryQ = (fd: FormData) => (isDry(fd) ? '?dryRun=1' : '');
+/** A reply counts as a dry-run answer only when it says `dryRun: true`; without it the save really happened and is finished as one. */
+const dryAnswer = (reReviewRequired: boolean): FormState => ({ ok: reReviewRequired ? 'wouldReview' : 'noReview' });
+const hasNewFile = (fd: FormData) => [...fd.entries()].some(([k, v]) => k !== 'dryRun' && v instanceof File && v.size > 0);
+
 async function uploadCover(fd: FormData): Promise<string | undefined> {
   const file = fd.get('cover');
   if (!(file instanceof File) || file.size === 0) return undefined;
@@ -81,15 +88,56 @@ export async function createEventAction(_: FormState, fd: FormData): Promise<For
   redirect(`/organizer/${orgId}/events/${id}`);
 }
 
+/**
+ * The details save sends only what the organizer changed: the API counts a reviewed field that is merely SENT as a change,
+ * so an untouched form must not name them. Compared with the stored event, "" and nothing entered are the same.
+ */
+async function changedPayload(orgId: string, id: string, fd: FormData, coverImageKey?: string) {
+  const stored = (await api<Record<string, unknown>>(`/organizations/${orgId}/events/${id}`)) as Record<string, unknown> & {
+    category?: { id: string }; venue?: Record<string, unknown> | null; startsAt: string; endsAt: string;
+  };
+  const full = eventPayload(fd, coverImageKey) as Record<string, unknown> & { venue?: Record<string, unknown>; startsAt?: string; endsAt?: string };
+  const blank = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(v));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(full)) {
+    if (v === undefined) continue;
+    if (k === 'categoryId') { if (v !== stored.category?.id) out[k] = v; continue; }
+    if (k === 'startsAt' || k === 'endsAt') {
+      const before = new Date(String(stored[k])).getTime();
+      const after = new Date(String(v)).getTime();
+      // the form shows whole minutes: a stored time with seconds is not "changed" by saving it as shown
+      if (Math.floor(before / 60000) !== Math.floor(after / 60000)) out[k] = v;
+      continue;
+    }
+    if (k === 'venue') {
+      const sv = stored.venue ?? {};
+      const nv = v as Record<string, unknown>;
+      if (!stored.venue || Object.keys(nv).some((f) => blank(nv[f]) !== blank(sv[f]))) out[k] = v;
+      continue;
+    }
+    if (k === 'coverImageKey') { out[k] = v; continue; }
+    if (k === 'transfersEnabled' || k === 'transferCutoffHours' || k === 'format' || k === 'visibility') {
+      if (v !== stored[k]) out[k] = v;
+      continue;
+    }
+    if (typeof v === 'number') { if (v !== stored[k]) out[k] = v; continue; }
+    if (blank(v) !== blank(stored[k])) out[k] = v;
+  }
+  return out;
+}
+
 export async function updateEventAction(_: FormState, fd: FormData): Promise<FormState> {
   const orgId = String(fd.get('orgId'));
   const id = String(fd.get('eventId'));
   try {
-    const cover = await uploadCover(fd);
-    const r = await api<{ reReviewRequired?: boolean }>(`/organizations/${orgId}/events/${id}`, {
+    // A dry run never uploads: a new cover is a reviewed change by itself
+    if (isDry(fd) && hasNewFile(fd)) return dryAnswer(true);
+    const cover = isDry(fd) ? undefined : await uploadCover(fd);
+    const r = await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(`/organizations/${orgId}/events/${id}${dryQ(fd)}`, {
       method: 'PATCH',
-      json: eventPayload(fd, cover),
+      json: await changedPayload(orgId, id, fd, cover),
     });
+    if (isDry(fd) && r.dryRun === true) return dryAnswer(!!r.reReviewRequired);
     revalidatePath(`/organizer/${orgId}/events/${id}`);
     return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
   } catch (e) {
@@ -178,6 +226,8 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
   const kind = String(fd.get('kind'));
   if (!['sessions', 'performers', 'media', 'faqs'].includes(kind)) return { error: 'bad kind' };
   try {
+    // A dry run never uploads: a new image changes the line-up or gallery, which is reviewed
+    if (isDry(fd) && hasNewFile(fd)) return dryAnswer(true);
     const rows = JSON.parse(String(fd.get('items') ?? '[]')) as Record<string, string>[];
     const items: Record<string, unknown>[] = [];
     for (const [i, row] of rows.entries()) {
@@ -186,7 +236,7 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
       // Image fields: a newly chosen file replaces the stored key
       for (const field of ['photoKey', 'key']) {
         const file = fd.get(`file_${i}_${field}`);
-        if (file instanceof File && file.size > 0) {
+        if (file instanceof File && file.size > 0 && !isDry(fd)) {
           const body = new FormData();
           body.set('file', file, file.name);
           item[field] = (await api<{ key: string }>('/media/images', { method: 'POST', body })).key;
@@ -211,7 +261,8 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
       if (kind === 'faqs' && (!item.question || !item.answer)) continue;
       items.push(item);
     }
-    const r = await api<{ reReviewRequired?: boolean }>(`/organizations/${orgId}/events/${id}/${kind}`, { method: 'PUT', json: { items } });
+    const r = await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(`/organizations/${orgId}/events/${id}/${kind}${dryQ(fd)}`, { method: 'PUT', json: { items } });
+    if (isDry(fd) && r.dryRun === true) return dryAnswer(!!r.reReviewRequired);
     revalidatePath(`/organizer/${orgId}/events/${id}`);
     return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
   } catch (e) {
@@ -222,7 +273,8 @@ export async function saveListAction(_: FormState, fd: FormData): Promise<FormSt
 // ───────────── Conference guide ─────────────
 
 const guideUrl = (fd: FormData, path: string) => `/organizations/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}/${path}`;
-const guideDone = (fd: FormData, r: { reReviewRequired?: boolean }): FormState => {
+const guideDone = (fd: FormData, r: { reReviewRequired?: boolean; dryRun?: boolean }): FormState => {
+  if (isDry(fd) && r.dryRun === true) return dryAnswer(!!r.reReviewRequired);
   revalidatePath(`/organizer/${String(fd.get('orgId'))}/events/${String(fd.get('eventId'))}`);
   return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
 };
@@ -231,7 +283,7 @@ const parseItems = (fd: FormData) => JSON.parse(String(fd.get('items') ?? '[]'))
 
 export async function setConferenceGuideAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'conference-guide'), { method: 'PUT', json: { enabled: fd.get('enabled') === 'true' } }));
+    return guideDone(fd, await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(guideUrl(fd, 'conference-guide'), { method: 'PUT', json: { enabled: fd.get('enabled') === 'true' } }));
   } catch (e) {
     return err(e);
   }
@@ -248,7 +300,7 @@ export async function saveGroupsAction(_: FormState, fd: FormData): Promise<Form
         ...(text(g.color) ? { color: text(g.color) } : {}),
         ticketTypeIds: Array.isArray(g.ticketTypeIds) ? g.ticketTypeIds : [],
       }));
-    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'groups'), { method: 'PUT', json: { items } }));
+    return guideDone(fd, await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(guideUrl(fd, 'groups') + dryQ(fd), { method: 'PUT', json: { items } }));
   } catch (e) {
     return err(e);
   }
@@ -271,7 +323,7 @@ export async function saveDayNotesAction(_: FormState, fd: FormData): Promise<Fo
       const bodyMy = text(fd.get(`bodyMy_${day}`));
       return [{ day, body, ...(title ? { title } : {}), ...(titleMy ? { titleMy } : {}), ...(bodyMy ? { bodyMy } : {}) }];
     });
-    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'day-notes'), { method: 'PUT', json: { items } }));
+    return guideDone(fd, await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(guideUrl(fd, 'day-notes') + dryQ(fd), { method: 'PUT', json: { items } }));
   } catch (e) {
     return err(e);
   }
@@ -303,7 +355,7 @@ export async function saveInfoCardsAction(_: FormState, fd: FormData): Promise<F
           isPublic: kind !== 'CONTACT' && c.isPublic === true,
         };
       });
-    return guideDone(fd, await api<{ reReviewRequired?: boolean }>(guideUrl(fd, 'info-cards'), { method: 'PUT', json: { items } }));
+    return guideDone(fd, await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(guideUrl(fd, 'info-cards') + dryQ(fd), { method: 'PUT', json: { items } }));
   } catch (e) {
     return err(e);
   }
@@ -346,7 +398,7 @@ export async function setCommunityAction(_: FormState, fd: FormData): Promise<Fo
     if (fd.has('needsLeadsSet')) body.needsLeads = fd.get('needsLeads') === 'on';
     if (fd.has('companiesPublicSet')) body.companiesPublic = fd.get('companiesPublic') === 'on';
     if (Object.keys(body).length === 0) return { error: tr.cmErrInvalid };
-    const r = await api<{ reReviewRequired?: boolean }>(communityUrl(fd, 'community'), { method: 'PUT', json: body });
+    const r = await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(communityUrl(fd, 'community'), { method: 'PUT', json: body });
     revalidatePath(eventPath(fd));
     return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
   } catch (e) {
@@ -394,6 +446,11 @@ export async function saveCompaniesAction(_: FormState, fd: FormData): Promise<F
     }
     if (problems.length) return { problems };
     if (items.length > 200) return { error: tr.cmCompaniesFull };
+    if (isDry(fd) && hasNewFile(fd)) {
+      // No upload for a question: a new logo changes the public companies exactly when they are public
+      const stored = await api<{ companiesPublic?: boolean }>(`/organizations/${eventIds(fd)[0]}/events/${eventIds(fd)[1]}`);
+      return dryAnswer(!!stored.companiesPublic);
+    }
     for (const item of items) {
       const at = item._file;
       delete item._file;
@@ -404,7 +461,8 @@ export async function saveCompaniesAction(_: FormState, fd: FormData): Promise<F
         item.logoKey = (await api<{ key: string }>('/media/images', { method: 'POST', body })).key;
       }
     }
-    const r = await api<{ reReviewRequired?: boolean }>(communityUrl(fd, 'companies'), { method: 'PUT', json: { items } });
+    const r = await api<{ reReviewRequired?: boolean; dryRun?: boolean }>(communityUrl(fd, 'companies') + dryQ(fd), { method: 'PUT', json: { items } });
+    if (isDry(fd) && r.dryRun === true) return dryAnswer(!!r.reReviewRequired);
     revalidatePath(eventPath(fd));
     return { ok: r.reReviewRequired ? 'rereview' : 'saved' };
   } catch (e) {

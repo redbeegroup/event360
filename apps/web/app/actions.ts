@@ -8,7 +8,8 @@ import { LANG_COOKIE } from './lib/i18n';
 export interface FormState {
   error?: string;
   problems?: string[];
-  ok?: string;
+  /** A message key; an editor's dry run answers 'wouldReview' (this save sends a published event back to review) or 'noReview'. */
+  ok?: 'wouldReview' | 'noReview' | (string & {});
   data?: Record<string, unknown>;
 }
 

@@ -5,11 +5,13 @@ import { SaveBar } from '../../../../components/SaveBar';
 import { EventHeader } from '../../../../components/EventHeader';
 import { StatTile } from '../../../../components/StatTile';
 import { ApiError, api, getMe } from '../../../../lib/api';
+import { isUuid } from '../../../../lib/community';
 import { ListEditor, type FieldDef } from '../../../../components/ListEditor';
 import { GroupsEditor } from '../../../../components/GroupsEditor';
 import { CommunityModeForm } from '../../../../components/CommunityModeForm';
 import { CommunityModeration } from '../../../../components/CommunityModeration';
 import { InfoCardsEditor } from '../../../../components/InfoCardsEditor';
+import { GroupFilter } from '../../../../components/GroupFilter';
 import { TicketGroupsControl } from '../../../../components/TicketGroupsControl';
 import { AttendanceLive, CrewCodeForm, type CrewLabels } from '../../../../components/CrewCheckin';
 import { LiveStudio } from '../../../../components/LiveStudio';
@@ -122,14 +124,19 @@ interface Sales {
   recent: { id: string; status: string; createdAt: string; totalMmk: number; quantity: number; buyer: string | null }[];
 }
 
-export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string; community?: string; cursor?: string; person?: string; post?: string; done?: string }> }) {
+export default async function EventEditPage({ params, searchParams }: { params: Promise<{ orgId: string; id: string }>; searchParams: Promise<{ guest?: string; group?: string; community?: string; cursor?: string; person?: string; post?: string; done?: string }> }) {
   const { orgId, id } = await params;
-  const { guest: editingGuest, ...sp } = await searchParams;
+  const { guest: editingGuest, group: groupParam, ...sp } = await searchParams;
+  const wantedGroup = isUuid(groupParam) ? groupParam : null;
   const [tr, e, categories, attendees, attendance, codes, streaming, sales, ann, promos, seatMaps, waitlist, me] = await Promise.all([
     t(),
     api<EventDto>(`/organizations/${orgId}/events/${id}`),
     api<CategoryDto[]>('/categories', { auth: false }),
-    api<Attendee[]>(`/organizations/${orgId}/events/${id}/attendees`),
+    api<Attendee[]>(`/organizations/${orgId}/events/${id}/attendees${wantedGroup ? `?group=${wantedGroup}` : ''}`).catch((err) => {
+      // A group that is gone (400) or a guide that was switched off (409): show everyone instead of an error page
+      if (wantedGroup && err instanceof ApiError && (err.status === 400 || err.status === 409)) return api<Attendee[]>(`/organizations/${orgId}/events/${id}/attendees`);
+      throw err;
+    }),
     api<AttendanceStats>(`/organizations/${orgId}/events/${id}/attendance`).catch(() => null),
     api<CrewCode[]>(`/organizations/${orgId}/events/${id}/crew-codes`).catch(() => null), // null = not an editor
     api<StreamingOverview>(`/organizations/${orgId}/events/${id}/streaming`).catch(() => null),
@@ -163,10 +170,13 @@ export default async function EventEditPage({ params, searchParams }: { params: 
     </>
   );
   const closed = ['CANCELLED', 'COMPLETED'].includes(e.status);
+  // Only an unverified organizer's published event goes back to review on a save; the API's dry run says whether this one would
+  const reviewConfirm = e.status === 'PUBLISHED' && me.organizations.find((o) => o.id === orgId)?.kycStatus !== 'APPROVED' ? tr.reviewConfirm : undefined;
   // One gold button per page: the in-card "Submit for review" while the event is a draft, otherwise the bar's "Save".
   const awaitingSubmit = ['DRAFT', 'REJECTED'].includes(e.status);
   const seatedList = attendees.some((a) => a.seatLabel);
   const guideOn = !!e.conferenceGuide;
+  const groupFilter = guideOn && wantedGroup && (e.groups ?? []).some((g) => g.id === wantedGroup) ? wantedGroup : null;
   const groupOptions = (e.groups ?? []).map((g) => ({ value: g.id, label: pick(tr.lang, g.name, g.nameMy) }));
   const speakerOptions = (e.performers ?? []).map((p) => ({ value: p.id, label: pick(tr.lang, p.name, p.nameMy) }));
   const speakerSessions: Record<string, number> = {};
@@ -278,7 +288,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                 </ActionForm>
               </div>
               <div className="card">
-                <ActionForm action={saveCompaniesAction} submitLabel={tr.cmSaveCompanies} okText={okText}>
+                <ActionForm action={saveCompaniesAction} reviewConfirm={reviewConfirm} submitLabel={tr.cmSaveCompanies} okText={okText}>
                   {hidden}
                   <ListEditor
                     key={rowsKey(companyRows)}
@@ -714,12 +724,14 @@ export default async function EventEditPage({ params, searchParams }: { params: 
             <section>
               <h2>{sec.title}</h2>
               <div className="card">
-                <ActionForm action={saveListAction} submitLabel={tr.saveList} okText={okText}>
+                <ActionForm action={saveListAction} reviewConfirm={reviewConfirm} submitLabel={tr.saveList} okText={okText}>
                   {hidden}
                   <input type="hidden" name="kind" value={sec.kind} />
                   {sec.kind === 'sessions' && guideOn && <input type="hidden" name="guide" value="1" />}
                   <ListEditor
-                    key={rowsKey(sec.initial)}
+                    // Speaker and group ticks are left out of the key: removing a speaker or group elsewhere changes them on the server, and
+                    // that must not rebuild the form and discard what is typed (ticks of people no longer listed are dropped by the editor)
+                    key={rowsKey(sec.kind === 'sessions' ? sec.initial.map(({ performerIds: _p, groupIds: _g, ...r }: Record<string, string>) => r) : sec.initial)}
                     fields={[...sec.fields]}
                     initial={sec.initial.map((r) => ({ ...r }))}
                     labels={{ add: tr.add, remove: tr.remove, up: tr.moveUp, empty: tr.nothingYet }}
@@ -751,7 +763,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                     <h3>{tr.cgGroups}</h3>
                     <div className="card">
                       <p className="muted">{tr.cgGroupsHint}</p>
-                      <ActionForm action={saveGroupsAction} submitLabel={tr.cgSaveGroups} okText={okText}>
+                      <ActionForm action={saveGroupsAction} reviewConfirm={reviewConfirm} submitLabel={tr.cgSaveGroups} okText={okText}>
                         {hidden}
                         <GroupsEditor
                           key={rowsKey(e.groups)}
@@ -767,7 +779,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                     <h3>{tr.cgDays}</h3>
                     <div className="card">
                       <p className="muted">{tr.cgDaysHint}</p>
-                      <ActionForm action={saveDayNotesAction} submitLabel={tr.cgSaveDays} okText={okText} errorText={{ needsText: tr.cgDayNeedsText, outsideNotConfirmed: tr.cgDayOutsideConfirm }}>
+                      <ActionForm action={saveDayNotesAction} reviewConfirm={reviewConfirm} submitLabel={tr.cgSaveDays} okText={okText} errorText={{ needsText: tr.cgDayNeedsText, outsideNotConfirmed: tr.cgDayOutsideConfirm }}>
                         {hidden}
                         <input type="hidden" name="days" value={JSON.stringify(eventDays)} />
                         <input type="hidden" name="outside" value={JSON.stringify(outsideNotes.map((n) => n.day))} />
@@ -799,7 +811,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                     <h3>{tr.cgInfo}</h3>
                     <div className="card">
                       <p className="muted">{tr.cgInfoHint}</p>
-                      <ActionForm action={saveInfoCardsAction} submitLabel={tr.cgSaveCards} okText={okText} errorText={{ phoneNeedsLabel: tr.cgPhoneLabelRequired }}>
+                      <ActionForm action={saveInfoCardsAction} reviewConfirm={reviewConfirm} submitLabel={tr.cgSaveCards} okText={okText} errorText={{ phoneNeedsLabel: tr.cgPhoneLabelRequired }}>
                         {hidden}
                         <InfoCardsEditor
                           key={rowsKey(e.infoCards)}
@@ -825,7 +837,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
 
           <h2>{tr.save}</h2>
           <div className="card">
-            <ActionForm action={updateEventAction} submitLabel={tr.save} id="event-main-form" scrollResult okText={okText}>
+            <ActionForm action={updateEventAction} reviewConfirm={reviewConfirm} submitLabel={tr.save} id="event-main-form" scrollResult okText={okText}>
               {hidden}
               <EventFields tr={tr} categories={categories} event={e} />
             </ActionForm>
@@ -894,8 +906,16 @@ export default async function EventEditPage({ params, searchParams }: { params: 
 
       <div className="section-head">
         <h2>{tr.attendees} ({attendees.length})</h2>
-        {attendees.length > 0 && <a className="btn btn-outline" href={`/organizer/${orgId}/events/${id}/attendees.csv`}>{tr.downloadAttendees}</a>}
+        {(attendees.length > 0 || groupFilter) && <a className="btn btn-outline" href={`/organizer/${orgId}/events/${id}/attendees.csv`}>{tr.downloadAttendees}</a>}
       </div>
+      {guideOn && (e.groups ?? []).length > 0 && (
+        <GroupFilter
+          selected={groupFilter ?? ''}
+          label={tr.cgFilterGroup}
+          allLabel={tr.cgAllGroups}
+          groups={(e.groups ?? []).map((g) => ({ value: g.id, label: pick(tr.lang, g.name, g.nameMy) }))}
+        />
+      )}
       {attendees.length === 0 ? (
         <div className="card"><p className="muted">{tr.noAttendees}</p></div>
       ) : (
@@ -915,7 +935,8 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                   {guideOn && (
                     <td>
                       <TicketGroupsControl
-                        key={`${a.id}:${(a.groups ?? []).map((g) => g.id).join(',')}:${a.groupsOverridden ? 1 : 0}`}
+                        key={a.id}
+                        groupFilter={groupFilter}
                         orgId={orgId}
                         eventId={id}
                         ticketId={a.id}
