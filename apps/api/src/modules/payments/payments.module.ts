@@ -59,6 +59,13 @@ class RecordPayoutDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) note?: string;
 }
 
+class RecordReceivedDto {
+  @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) amountMmk: number;
+  @ApiProperty() @IsDateString() receivedAt: string;
+  @ApiProperty({ description: 'Transfer reference' }) @IsString() @Length(1, 200) reference: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) note?: string;
+}
+
 class VoidPayoutDto {
   @ApiProperty() @IsString() @Length(3, 500) reason: string;
 }
@@ -289,6 +296,17 @@ export class AdminFinanceController {
     return this.payouts.list(orgId);
   }
 
+  /** Money the organizer paid Event 360 (a negative balance); never more than they owe (409 MORE_THAN_OWED). */
+  @Post('finance/organizations/:orgId/payments-received')
+  recordReceived(@Param('orgId', ParseUUIDPipe) orgId: string, @Body() dto: RecordReceivedDto, @CurrentUser() u: AuthUser) {
+    return this.payouts.recordReceived(orgId, dto, u.sub);
+  }
+
+  @Get('finance/organizations/:orgId/payments-received')
+  listReceived(@Param('orgId', ParseUUIDPipe) orgId: string) {
+    return this.payouts.listReceived(orgId);
+  }
+
   @Post('finance/payouts/:id/void')
   @HttpCode(200)
   voidPayout(@Param('id', ParseUUIDPipe) id: string, @Body() dto: VoidPayoutDto, @CurrentUser() u: AuthUser) {
@@ -333,8 +351,26 @@ export class AdminFinanceController {
     const rows = await this.payments.balances();
     const esc = (v: unknown) => `"${String(v).replace(/"/g, '""')}"`;
     const csv = [
-      'organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk',
-      ...rows.map((r) => [r.organization, r.organizationId, r.orders, r.grossMmk, r.refundedMmk, r.commissionMmk, r.paidOutMmk, r.owedMmk].map(esc).join(',')),
+      'organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk',
+      ...rows.map((r) =>
+        [
+          r.organization,
+          r.organizationId,
+          r.orders,
+          r.grossMmk,
+          r.refundedMmk,
+          r.commissionMmk,
+          r.paidOutMmk,
+          r.owedMmk,
+          r.directSaleFeesMmk,
+          r.receivedMmk,
+          r.directSales?.count ?? 0,
+          r.directSales?.amountMmk ?? 0,
+          r.directSales?.listedPriceMmk ?? 0,
+        ]
+          .map(esc)
+          .join(','),
+      ),
     ].join('\n');
     res.type('text/csv').setHeader('Content-Disposition', 'attachment; filename="event360-balances.csv"');
     res.send(csv);
@@ -469,8 +505,8 @@ export class OrgPayoutsController {
       'event,gross_mmk,discount_mmk,commission_mmk,refunds_mmk,net_mmk',
       ...s.events.map((e) => [e.title, e.grossMmk, e.discountMmk, e.commissionMmk, e.refundsMmk, e.netMmk].map(esc).join(',')),
       '',
-      'earned_mmk,paid_out_mmk,owed_mmk',
-      [s.earnedMmk, s.paidOutMmk, s.owedMmk].map(esc).join(','),
+      'earned_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk',
+      [s.earnedMmk, s.paidOutMmk, s.owedMmk, s.directSaleFeesMmk, s.receivedMmk].map(esc).join(','),
       '',
       'paid_at,amount_mmk,method,reference,note,voided',
       ...s.payouts.map((p) => [p.paidAt.toISOString(), p.amountMmk, p.method, p.reference, p.note, p.voidedAt ? 'yes' : 'no'].map(esc).join(',')),

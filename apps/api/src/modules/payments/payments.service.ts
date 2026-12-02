@@ -27,7 +27,7 @@ import { commission, pickRule } from './fee';
 import { chooseDiscount, currentPrice, priceView } from './pricing';
 import { applyPromo, normalizeCode } from './promo';
 import { ACC, journal } from './ledger';
-import { orgFigures } from './payouts.service';
+import { directSalesView, orgFigures } from './payouts.service';
 import { KbzPayProvider } from './providers/kbzpay.provider';
 import { MockProvider } from './providers/mock.provider';
 import { InvalidSignatureError, PaymentProvider, ProviderStatus } from './providers/provider';
@@ -1166,6 +1166,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         commissionMmk: mmk(f.commissionMmk),
         paidOutMmk: mmk(f.paidOutMmk),
         owedMmk: mmk(f.owedMmk),
+        directSaleFeesMmk: mmk(f.directSaleFeesMmk),
+        receivedMmk: mmk(f.receivedMmk),
+        // Per organizer, next to online sales: typed amounts, listed price and fees (an organizer who types low shows)
+        ...directSalesView(f.directSales),
       }))
       .sort((a, b) => b.owedMmk - a.owedMmk);
   }

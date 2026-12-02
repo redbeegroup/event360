@@ -614,4 +614,101 @@ run('Direct sales', () => {
       expect('directSaleFeeBp' in (await http.get(`/v1/organizations/${org.orgId}`).set(org.O).expect(200)).body).toBe(false);
     });
   });
+  describe('balances', () => {
+    const summary = (org: Org, h?: H) => http.get(`/v1/organizations/${org.orgId}/payouts/summary`).set(h ?? org.O).expect(200);
+    const adminSummary = (org: Org) => http.get(`/v1/admin/finance/organizations/${org.orgId}/summary`).set(A).expect(200);
+    const balanceOf = async (org: Org) => (await http.get('/v1/admin/finance/balances').set(A).expect(200)).body.find((b: any) => b.organizationId === org.orgId);
+    const payout = (org: Org, amountMmk: number) => http.post(`/v1/admin/finance/organizations/${org.orgId}/payouts`).set(A).send({ amountMmk, paidAt: new Date().toISOString(), method: 'BANK' });
+    const received = (org: Org, amountMmk: number, h: H = A) =>
+      http.post(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(h).send({ amountMmk, receivedAt: new Date().toISOString(), reference: 'KBZ-77', note: 'fees' });
+
+    it('balance goes negative, shows as owed, recovers through an online sale', async () => {
+      const org = await makeOrg();
+      await setRate(org, 1_000);
+      const ev = await ballroomEvent(org, 'Negative');
+      await record(ev, sale(await keysOf(ev.id, 'T', '12'), { expectedFeeMmk: 30_000, amountMmk: 280_000 })).expect(201);
+      let s = (await summary(org)).body;
+      expect(s).toMatchObject({ earnedMmk: 0, directSaleFeesMmk: 30_000, receivedMmk: 0, paidOutMmk: 0, owedMmk: -30_000, reconciled: true, events: [] });
+      expect(s.directSales).toEqual({ count: 1, amountMmk: 280_000, listedPriceMmk: 300_000, feesMmk: 30_000 });
+      expect((await adminSummary(org)).body.owedMmk).toBe(-30_000);
+      expect(await balanceOf(org)).toMatchObject({ owedMmk: -30_000, directSaleFeesMmk: 30_000, grossMmk: 0, commissionMmk: 0 });
+      // no payout while negative
+      const refused = await payout(org, 1_000).expect(409);
+      expect(refused.body).toMatchObject({ reasonCode: 'BALANCE_NEGATIVE', owedMmk: -30_000 });
+      expect(await prisma.payout.count({ where: { organizationId: org.orgId } })).toBe(0);
+      // recording another direct sale still works
+      await record(ev, sale(['S:1:1'], { expectedFeeMmk: 1_000 })).expect(201);
+      expect((await summary(org)).body.owedMmk).toBe(-31_000);
+      // a paid online order pays it down: a table at 300,000, 5 % commission → earned 285,000
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '11') }).expect(201);
+      await pay(B, o.body.id);
+      s = (await summary(org)).body;
+      expect(s).toMatchObject({ earnedMmk: 285_000, directSaleFeesMmk: 31_000, owedMmk: 254_000, reconciled: true });
+      expect(s.events).toEqual([expect.objectContaining({ eventId: ev.id, grossMmk: 300_000, commissionMmk: 15_000, netMmk: 285_000 })]);
+      const ok = await payout(org, 254_000).expect(201);
+      expect(ok.body.owedMmk).toBe(0);
+      // over-paying from zero stays allowed (as today); from below zero it is refused
+      expect((await payout(org, 1_000).expect(201)).body.owedMmk).toBe(-1_000);
+      await payout(org, 1_000).expect(409);
+      // the organizer's CSV adds the new columns after today's
+      const csv = (await http.get(`/v1/organizations/${org.orgId}/payouts/summary.csv`).set(org.O).expect(200)).text as string;
+      expect(csv).toContain('earned_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk');
+      expect(csv).toContain('"285000","255000","-1000","31000","0"');
+    });
+
+    it('admin records a payment received', async () => {
+      const org = await makeOrg();
+      await setRate(org, 1_000);
+      const ev = await ballroomEvent(org, 'Received');
+      await record(ev, sale(await keysOf(ev.id, 'T', '12'), { expectedFeeMmk: 30_000 })).expect(201);
+      for (const h of [org.O, org.M, org.F, org.C]) await received(org, 1_000, h).expect(403);
+      for (const h of [org.O, org.F]) await http.get(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(h).expect(403);
+      await received(org, 0).expect(400);
+      await http.post(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(A).send({ amountMmk: 1_000, receivedAt: new Date().toISOString() }).expect(400); // reference needed
+      expect((await received(org, 30_001).expect(409)).body).toMatchObject({ reasonCode: 'MORE_THAN_OWED', owedMmk: -30_000 });
+      const r = await received(org, 10_000).expect(201);
+      expect(r.body).toMatchObject({ amountMmk: 10_000, reference: 'KBZ-77', note: 'fees', owedMmk: -20_000 });
+      const lines = await prisma.ledgerEntry.findMany({ where: { refType: 'org_payment', refId: r.body.id } });
+      expect(lines.map((l) => [l.account, l.debitMmk, l.creditMmk]).sort()).toEqual([[`organizer_payable:${org.orgId}`, 0n, 10_000n], ['payouts_cash', 10_000n, 0n]].sort());
+      expect(await prisma.auditLog.count({ where: { action: 'org_payment.record', entityId: r.body.id, actorId: adminId } })).toBe(1);
+      expect((await summary(org)).body).toMatchObject({ receivedMmk: 10_000, directSaleFeesMmk: 30_000, owedMmk: -20_000 });
+      expect(await balanceOf(org)).toMatchObject({ receivedMmk: 10_000, owedMmk: -20_000 });
+      // two at once for the rest of the debt: one only
+      const both = await Promise.all([received(org, 20_000), received(org, 20_000)]);
+      expect(both.map((x) => x.status).sort()).toEqual([201, 409]);
+      expect((await summary(org)).body.owedMmk).toBe(0);
+      await received(org, 1).expect(409);
+      const list = (await http.get(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(A).expect(200)).body;
+      expect(list).toHaveLength(2);
+      expect(list[0]).toMatchObject({ amountMmk: expect.any(Number), reference: 'KBZ-77' });
+      await http.get('/v1/admin/finance/organizations/00000000-0000-4000-8000-000000000000/payments-received').set(A).expect(404);
+      await received({ ...org, orgId: '00000000-0000-4000-8000-000000000000' }, 5).expect(404);
+    });
+
+    it('admin finance per organizer: count, typed amount, listed price, fees', async () => {
+      const org = await makeOrg();
+      const ev = await ballroomEvent(org, 'Per org');
+      // a free organizer with direct sales only still shows
+      await record(ev, sale(['S:1:1', 'S:1:2'], { amountMmk: 5_000 })).expect(201);
+      expect(await balanceOf(org)).toMatchObject({ owedMmk: 0, orders: 0, directSaleFeesMmk: 0, directSales: { count: 1, amountMmk: 5_000, listedPriceMmk: 20_000, feesMmk: 0 } });
+      await setRate(org, 500);
+      const t = await record(ev, sale(await keysOf(ev.id, 'T', '12'), { amountMmk: 1, expectedFeeMmk: 15_000 })).expect(201);
+      const c = await record(ev, sale(['S:2:1'], { amountMmk: 9_000, expectedFeeMmk: 500 })).expect(201);
+      await cancel(ev, c.body.orderId, 'ON_SALE').expect(200); // cancelled: out of every figure
+      const row = await balanceOf(org);
+      expect(row).toMatchObject({ directSaleFeesMmk: 15_000, owedMmk: -15_000, directSales: { count: 2, amountMmk: 5_001, listedPriceMmk: 320_000, feesMmk: 15_000 } });
+      expect(t.body.feeMmk).toBe(15_000);
+      const csv = (await http.get('/v1/admin/finance/balances.csv').set(A).expect(200)).text as string;
+      expect(csv.split('\n')[0]).toBe('organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk');
+      expect(csv).toContain(`"${org.orgId}","0","0","0","0","0","-15000","15000","0","2","5001","320000"`);
+      // an organizer with no direct sales has no directSales key
+      const plain = await makeOrg();
+      await http.post(`/v1/admin/finance/organizations/${plain.orgId}/payouts`).set(A).send({ amountMmk: 1, paidAt: new Date().toISOString(), method: 'CASH' }).expect(201);
+      const p = await balanceOf(plain);
+      expect(p).toBeDefined();
+      expect('directSales' in p).toBe(false);
+      expect('directSales' in (await summary(plain)).body).toBe(false);
+    });
+  });
 });
