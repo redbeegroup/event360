@@ -245,4 +245,36 @@ class L10nEn extends L10n {
   String shGuestOf(String host) {
     return 'Guest of $host';
   }
+
+  @override
+  String get syncNotValid => 'Synced: some check-ins were not valid';
+
+  @override
+  String syncNotValidRow(String reason) {
+    return 'Not valid after sync — $reason';
+  }
+
+  @override
+  String get syncWhyChangedHands => 'this place went to someone else';
+
+  @override
+  String get syncWhyOutdated => 'the QR code was out of date';
+
+  @override
+  String get syncWhySignature => 'the QR code was not genuine';
+
+  @override
+  String get syncWhyUnknown => 'the ticket was not found';
+
+  @override
+  String get syncWhyInvalid => 'the ticket was not valid';
+
+  @override
+  String get syncWhyVoid => 'the ticket was cancelled';
+
+  @override
+  String get syncWhyRefunded => 'the ticket was refunded';
+
+  @override
+  String get syncWhyDuplicate => 'already checked in at another gate';
 }

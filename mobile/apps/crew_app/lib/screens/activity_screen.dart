@@ -29,6 +29,20 @@ class ActivityScreen extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(children: [Expanded(child: title), const SizedBox(width: 12), trailing]),
         );
+    // Offline check-ins the server did not honour after the sync lead the recent scans, each with its reason.
+    final problems = <Widget>[
+      if (st.conflicts.isNotEmpty)
+        Column(key: const Key('syncProblems'), children: [
+          for (final c in st.conflicts)
+            ListTile(
+              key: Key('syncProblem-${c.clientId ?? c.ticket?.id}'),
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.warning_amber_rounded, color: warnInk),
+              title: Text(c.ticket?.holderName ?? '?'),
+              subtitle: Text(syncProblemText(t, c)),
+            ),
+        ]),
+    ];
     return Scaffold(
       appBar: AppBar(title: Text(t.activity), actions: [
         IconButton(icon: const Icon(Icons.refresh), tooltip: t.retry, onPressed: () => ref.read(checkinProvider.notifier).refresh()),
@@ -55,7 +69,8 @@ class ActivityScreen extends ConsumerWidget {
             if (s.byGate.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(t.noScans)),
             for (final g in s.byGate) row(Text(g.gate ?? t.noGate), Text('${g.checkedIn}', style: theme.textTheme.titleSmall)),
             heading(t.recentScans),
-            if (s.recent.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(t.noScans)),
+            ...problems,
+            if (s.recent.isEmpty && problems.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(t.noScans)),
             for (final r in s.recent)
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -78,6 +93,9 @@ class ActivityScreen extends ConsumerWidget {
                     ? TextButton(onPressed: () => confirmUndo(context, ref, r.ticketId, r.holderName), child: Text(t.undo))
                     : null,
               ),
+          ] else if (problems.isNotEmpty) ...[
+            heading(t.recentScans),
+            ...problems,
           ] else if (st.online)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         ]),

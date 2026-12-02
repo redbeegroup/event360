@@ -138,5 +138,16 @@
  "shTableArrivedAtLeast": "Table {label} · at least {arrived} of {places} here",
  "@shTableArrivedAtLeast": {"placeholders": {"label": {"type": "String"}, "arrived": {"type": "String"}, "places": {"type": "String"}}},
  "shGuestOf": "Guest of {host}",
- "@shGuestOf": {"placeholders": {"host": {"type": "String"}}}
+ "@shGuestOf": {"placeholders": {"host": {"type": "String"}}},
+ "syncNotValid": "Synced: some check-ins were not valid",
+ "syncNotValidRow": "Not valid after sync — {reason}",
+ "@syncNotValidRow": {"placeholders": {"reason": {"type": "String"}}},
+ "syncWhyChangedHands": "this place went to someone else",
+ "syncWhyOutdated": "the QR code was out of date",
+ "syncWhySignature": "the QR code was not genuine",
+ "syncWhyUnknown": "the ticket was not found",
+ "syncWhyInvalid": "the ticket was not valid",
+ "syncWhyVoid": "the ticket was cancelled",
+ "syncWhyRefunded": "the ticket was refunded",
+ "syncWhyDuplicate": "already checked in at another gate"
 }

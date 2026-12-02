@@ -246,4 +246,36 @@ class L10nMy extends L10n {
   String shGuestOf(String host) {
     return '$host ၏ ဧည့်သည်';
   }
+
+  @override
+  String get syncNotValid => 'စင့်ခ်ပြီး: ဝင်ခွင့်စစ်ဆေးမှု အချို့ မမှန်ကန်ပါ';
+
+  @override
+  String syncNotValidRow(String reason) {
+    return 'စင့်ခ်ပြီးနောက် မမှန်ကန်ပါ — $reason';
+  }
+
+  @override
+  String get syncWhyChangedHands => 'ဤနေရာကို အခြားသူထံ ပေးလိုက်ပြီး';
+
+  @override
+  String get syncWhyOutdated => 'QR သက်တမ်းမမှန်ပါ';
+
+  @override
+  String get syncWhySignature => 'QR မှာ မှန်ကန်ခြင်း မရှိပါ';
+
+  @override
+  String get syncWhyUnknown => 'လက်မှတ်ကို ရှာမတွေ့ပါ';
+
+  @override
+  String get syncWhyInvalid => 'လက်မှတ် မမှန်ကန်ပါ';
+
+  @override
+  String get syncWhyVoid => 'လက်မှတ်ကို ပယ်ဖျက်ထားသည်';
+
+  @override
+  String get syncWhyRefunded => 'လက်မှတ်ကို ငွေပြန်အမ်းထားသည်';
+
+  @override
+  String get syncWhyDuplicate => 'အခြားဂိတ်တွင် ဝင်ပြီးသား';
 }

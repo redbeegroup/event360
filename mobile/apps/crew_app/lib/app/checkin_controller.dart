@@ -21,6 +21,10 @@ const scanTimeout = Duration(seconds: 4);
 /// A hung list download gives up, so later ticks can fetch.
 const manifestTimeout = Duration(seconds: 20);
 
+/// What the server may answer to a scan the device accepted offline that makes it a problem to show the door (the check-in stands on the
+/// device, but the server does not honour it).
+const notValidAfterSync = {'ALREADY_CHECKED_IN', 'INVALID', 'VOID', 'REFUNDED'};
+
 /// How many places of a table this device knows have arrived: the saved list's checked-in marks, plus tickets this
 /// device checked in since (each counted once). It cannot see other doors' scans since the list was saved, so it is a
 /// floor, never the exact count.
@@ -51,7 +55,8 @@ class CheckinState {
   /// Ticket ids checked in on this device while offline (id → time).
   final Map<String, DateTime> localChecked;
 
-  /// Offline check-ins the server reported as already checked in elsewhere.
+  /// Offline check-ins the server did not accept after all: already checked in elsewhere, invalid (any reason, such as a place that
+  /// changed hands), cancelled or refunded.
   final List<ScanOutcome> conflicts;
   final bool busy;
 
@@ -112,7 +117,7 @@ class CheckinController extends Notifier<CheckinState> {
     );
     if (ref.read(autoSyncProvider)) {
       _timers.add(Timer.periodic(const Duration(seconds: 20), (_) => refresh()));
-      _timers.add(Timer.periodic(const Duration(minutes: 1), (_) => refreshManifest()));
+      _timers.add(Timer.periodic(const Duration(minutes: 2), (_) => refreshManifest()));
       Future.microtask(() async {
         await refreshManifest();
         await refresh();
@@ -189,7 +194,7 @@ class CheckinController extends Notifier<CheckinState> {
     final conflicts = [
       ...state.conflicts,
       for (final s in batch)
-        if (s['_accepted'] == true && byId[s['clientId']]?.result == 'ALREADY_CHECKED_IN') byId[s['clientId']]!,
+        if (s['_accepted'] == true && notValidAfterSync.contains(byId[s['clientId']]?.result)) byId[s['clientId']]!,
     ];
     final sent = batch.map((s) => s['clientId']).toSet();
     final remaining = state.pending.where((s) => !sent.contains(s['clientId'])).toList();

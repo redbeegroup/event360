@@ -87,7 +87,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           backgroundColor: warnBg,
           dividerColor: Colors.transparent,
           leading: Icon(Icons.warning_amber_rounded, color: warnInk),
-          content: Text('${t.syncConflict}: ${st.conflicts.map((c) => c.ticket?.holderName ?? '?').join(', ')}', style: TextStyle(color: warnInk)),
+          // Only duplicates keep the old words; any other problem (invalid, cancelled, refunded) says some check-ins were not valid.
+          content: Text('${st.conflicts.every((c) => c.result == 'ALREADY_CHECKED_IN') ? t.syncConflict : t.syncNotValid}: ${st.conflicts.map((c) => c.ticket?.holderName ?? '?').join(', ')}', style: TextStyle(color: warnInk)),
           actions: [TextButton(onPressed: () => ref.read(checkinProvider.notifier).clearConflicts(), child: Text(t.ok))],
         ),
     ];

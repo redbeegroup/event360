@@ -516,6 +516,66 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Guest of {host}'**
   String shGuestOf(String host);
+
+  /// No description provided for @syncNotValid.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced: some check-ins were not valid'**
+  String get syncNotValid;
+
+  /// No description provided for @syncNotValidRow.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid after sync — {reason}'**
+  String syncNotValidRow(String reason);
+
+  /// No description provided for @syncWhyChangedHands.
+  ///
+  /// In en, this message translates to:
+  /// **'this place went to someone else'**
+  String get syncWhyChangedHands;
+
+  /// No description provided for @syncWhyOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'the QR code was out of date'**
+  String get syncWhyOutdated;
+
+  /// No description provided for @syncWhySignature.
+  ///
+  /// In en, this message translates to:
+  /// **'the QR code was not genuine'**
+  String get syncWhySignature;
+
+  /// No description provided for @syncWhyUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'the ticket was not found'**
+  String get syncWhyUnknown;
+
+  /// No description provided for @syncWhyInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'the ticket was not valid'**
+  String get syncWhyInvalid;
+
+  /// No description provided for @syncWhyVoid.
+  ///
+  /// In en, this message translates to:
+  /// **'the ticket was cancelled'**
+  String get syncWhyVoid;
+
+  /// No description provided for @syncWhyRefunded.
+  ///
+  /// In en, this message translates to:
+  /// **'the ticket was refunded'**
+  String get syncWhyRefunded;
+
+  /// No description provided for @syncWhyDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'already checked in at another gate'**
+  String get syncWhyDuplicate;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

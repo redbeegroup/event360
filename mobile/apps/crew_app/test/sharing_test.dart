@@ -416,12 +416,16 @@ void main() {
     });
   });
 
-  testWidgets('the list refreshes every minute', (tester) async {
+  testWidgets('the list refreshes every two minutes (a minute doubled the mobile data of a long shift)', (tester) async {
     final api = await pumpSharing(tester, prefs: readySession(), autoSync: true);
     await tester.pump(const Duration(milliseconds: 1)); // the first download, at start
     final atStart = api.manifestFetches;
     expect(atStart, 1);
-    await tester.pump(const Duration(minutes: 2, seconds: 5));
+    await tester.pump(const Duration(minutes: 1, seconds: 55));
+    expect(api.manifestFetches - atStart, 0, reason: 'nothing at a minute');
+    await tester.pump(const Duration(seconds: 10));
+    expect(api.manifestFetches - atStart, 1, reason: 'one at two minutes');
+    await tester.pump(const Duration(minutes: 2));
     expect(api.manifestFetches - atStart, 2);
     // stop the timers
     await tester.pumpWidget(const SizedBox());

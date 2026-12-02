@@ -42,3 +42,20 @@ String tableLine(L10n t, String lang, ({String key, String label, String? labelM
       table: tk.table == null || tk.table!.places <= 0 ? null : tableLine(t, lang, tk.table!, approximate: approximate),
       guestOf: tk.hostName == null || tk.hostName!.trim().isEmpty ? null : t.shGuestOf(tk.hostName!),
     );
+
+/// Why an offline check-in is not valid after the sync, in plain words ("this place went to someone else"). [c] is the server's answer.
+String syncReason(L10n t, ScanOutcome c) => switch (c.result) {
+      'VOID' => t.syncWhyVoid,
+      'REFUNDED' => t.syncWhyRefunded,
+      'ALREADY_CHECKED_IN' => t.syncWhyDuplicate,
+      _ => switch (c.reason) {
+          'changed_hands' => t.syncWhyChangedHands,
+          'outdated_qr' => t.syncWhyOutdated,
+          'signature' => t.syncWhySignature,
+          'unknown_ticket' => t.syncWhyUnknown,
+          _ => t.syncWhyInvalid,
+        },
+    };
+
+/// "Not valid after sync — this place went to someone else".
+String syncProblemText(L10n t, ScanOutcome c) => t.syncNotValidRow(syncReason(t, c));
