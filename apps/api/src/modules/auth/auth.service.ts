@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import type { OrgRole, PlatformRole } from '@prisma/client';
+import type { OrgRole, PlatformRole, Prisma } from '@prisma/client';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { hashPassword, verifyPassword } from '../../common/util';
 import { SmsService } from '../notifications/sms.service';
@@ -22,6 +22,11 @@ const RESEND_COOLDOWN_MS = 60_000;
 export const OTP_PER_PHONE_WINDOW_MS = 10 * 60_000;
 export const OTP_PER_PHONE_MAX = 5;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
+/**
+ * After a normal refresh swaps a token, the swapped token is accepted once more for strictly less than this many
+ * seconds (database clock), so a lost reply does not sign the person out. Anything else is treated as reuse.
+ */
+export const REFRESH_GRACE_SECONDS = 60;
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 export interface TokenPair {
@@ -122,6 +127,15 @@ export class AuthService {
     return this.issueTokens(user);
   }
 
+  /**
+   * Swaps a refresh token for a new pair. A token swapped by a normal refresh may be presented once more within
+   * REFRESH_GRACE_SECONDS of the swap (a lost reply: the app retries with the key it still holds) and gets a fresh
+   * pair, while the pair from the first swap stays valid. Any other presentation of a revoked token (a second retry,
+   * one at or after the grace period, or a token revoked by sign-out or reuse detection) is treated as theft:
+   * every refresh token of the user is revoked and their grace closed. Every check is a conditional update on the
+   * database clock, under a lock on the user row, so concurrent presentations cannot both pass and a pair being
+   * issued is never missed by a concurrent revocation.
+   */
   async refresh(refreshToken: string): Promise<TokenPair> {
     const stored = await this.prisma.refreshToken.findUnique({
       where: { tokenHash: sha256(refreshToken) },
@@ -130,21 +144,48 @@ export class AuthService {
     if (!stored || stored.expiresAt < new Date() || !stored.user.isActive) {
       throw new UnauthorizedException('Invalid refresh token');
     }
-    if (stored.revokedAt) {
-      // Reuse of a rotated token → likely theft: revoke the whole family for this user.
-      await this.prisma.refreshToken.updateMany({
-        where: { userId: stored.userId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-      throw new UnauthorizedException('Refresh token reused');
-    }
-    await this.prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
-    return this.issueTokens(stored.user);
+    const pair = await this.prisma.$transaction(async (tx) => {
+      await this.lockUser(tx, stored.userId);
+      const rotated = await tx.$executeRaw`
+        UPDATE refresh_tokens SET revoked_at = now(), rotated_at = now() WHERE id = ${stored.id}::uuid AND revoked_at IS NULL`;
+      if (rotated === 1) return this.issueTokens(stored.user, tx);
+      const graced = await tx.$executeRaw`
+        UPDATE refresh_tokens SET grace_used_at = now() WHERE id = ${stored.id}::uuid AND grace_used_at IS NULL
+          AND rotated_at > now() - make_interval(secs => ${REFRESH_GRACE_SECONDS}::int)`;
+      if (graced === 1) return this.issueTokens(stored.user, tx);
+      // Reuse of a revoked token → likely theft: revoke the whole family for this user and close every grace.
+      await tx.$executeRaw`
+        UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, now()), grace_used_at = COALESCE(grace_used_at, now())
+          WHERE user_id = ${stored.userId}::uuid AND (revoked_at IS NULL OR grace_used_at IS NULL)`;
+      return null; // thrown after the commit, so the revocation is kept
+    });
+    if (!pair) throw new UnauthorizedException('Refresh token reused');
+    return pair;
   }
 
-  /** Ends a session: revokes the given refresh token (unknown tokens are ignored). */
+  /**
+   * Ends a session: revokes the given refresh token (unknown tokens are ignored) and closes the grace of the user's
+   * tokens swapped within the grace period, so a key replaced just before sign-out cannot bring the session back.
+   */
   async logout(refreshToken: string) {
-    await this.prisma.refreshToken.updateMany({ where: { tokenHash: sha256(refreshToken), revokedAt: null }, data: { revokedAt: new Date() } });
+    const tokenHash = sha256(refreshToken);
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
+    if (!stored) return;
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockUser(tx, stored.userId);
+      await tx.refreshToken.updateMany({ where: { tokenHash, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.$executeRaw`
+        UPDATE refresh_tokens SET grace_used_at = now() WHERE user_id = ${stored.userId}::uuid AND grace_used_at IS NULL
+          AND rotated_at > now() - make_interval(secs => ${REFRESH_GRACE_SECONDS}::int)`;
+    });
+  }
+
+  /**
+   * Serialises refresh, reuse detection and sign-out per user, so a revocation always sees a pair issued just
+   * before it. FOR NO KEY UPDATE, not FOR UPDATE: it must not block inserts elsewhere that reference the user.
+   */
+  private async lockUser(tx: Prisma.TransactionClient, userId: string) {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
   }
 
   /** Portal staff (admins, organizer members) sign in with email + password. */
@@ -271,10 +312,13 @@ export class AuthService {
     };
   }
 
-  private async issueTokens(user: { id: string; phone: string | null; platformRoles: string[] }): Promise<TokenPair> {
+  private async issueTokens(
+    user: { id: string; phone: string | null; platformRoles: string[] },
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<TokenPair> {
     const accessToken = await this.jwt.signAsync({ sub: user.id, roles: user.platformRoles });
     const refreshToken = randomBytes(48).toString('base64url');
-    await this.prisma.refreshToken.create({
+    await db.refreshToken.create({
       data: {
         userId: user.id,
         tokenHash: sha256(refreshToken),
