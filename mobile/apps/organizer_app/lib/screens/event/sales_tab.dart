@@ -476,7 +476,7 @@ class _TypeRow extends StatelessWidget {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Text(pickLang(lang, type.name, type.nameMy))),
           const SizedBox(width: 8),
-          Text(formatMmk(type.priceMmk, lang)),
+          Flexible(child: Text(type.isTable ? t.pricePerTable(formatMmk(type.priceMmk, lang)) : formatMmk(type.priceMmk, lang), textAlign: TextAlign.end)),
         ]),
         if (nextPrice != null && nextAt != null) Text(t.nextPriceLine(formatMmk(nextPrice, lang), formatDayTime(nextAt, lang)), style: sub),
         const SizedBox(height: 4),

@@ -87,9 +87,8 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
   late final Set<String> _selected = {...widget.initialSelected};
   bool _busy = false;
   bool _dialogOpen = false;
-  // 0 Map, 1 Guests, 2 Direct sales (built the first time it is opened, so nothing is fetched before)
+  // 0 Map, 1 Guests, 2 Direct sales (built only while shown: nothing is fetched before, and leaving drops what it fetched)
   int _view = 0;
-  bool _directVisited = false;
   final _barKey = GlobalKey();
   double _barHeight = 0;
 
@@ -592,7 +591,6 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
               selected: {_view},
               onSelectionChanged: (s) => setState(() {
                 _view = s.first;
-                if (_view == 2) _directVisited = true;
               }),
             ),
           ),
@@ -610,7 +608,8 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
                 onRevoke: _revoke,
                 wholeOnly: _wholeGuest,
               ),
-              _directVisited ? DirectSalesView(k: widget.k, canEdit: widget.canEdit, eventStarted: started, eventCancelled: cancelledEvent) : const SizedBox.shrink(),
+              // Built only while it is the shown view: leaving it drops the buyers' names and phones
+              _view == 2 ? DirectSalesView(k: widget.k, canEdit: widget.canEdit, eventStarted: started, eventCancelled: cancelledEvent) : const SizedBox.shrink(),
             ],
           ),
         ),

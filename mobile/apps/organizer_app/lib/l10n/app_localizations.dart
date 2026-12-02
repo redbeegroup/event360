@@ -2077,12 +2077,6 @@ abstract class L10n {
   /// **'Fee {fee} on a listed price of {listed}'**
   String directFeeLine(String fee, String listed);
 
-  /// No description provided for @directStarted.
-  ///
-  /// In en, this message translates to:
-  /// **'This event has started, so a sale can no longer be cancelled here.'**
-  String get directStarted;
-
   /// No description provided for @tableName.
   ///
   /// In en, this message translates to:
@@ -2197,8 +2191,38 @@ abstract class L10n {
   /// No description provided for @reasonEventStarted.
   ///
   /// In en, this message translates to:
-  /// **'This event has started, so the sale can no longer be cancelled.'**
+  /// **'This event has started, so only Event 360 support can cancel this sale now.'**
   String get reasonEventStarted;
+
+  /// No description provided for @reasonFeeNotPreviewed.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the fee before saving'**
+  String get reasonFeeNotPreviewed;
+
+  /// No description provided for @reasonDirectChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This sale was changed by someone else. Refresh and try again.'**
+  String get reasonDirectChanged;
+
+  /// No description provided for @reasonDirectNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This sale could not be found.'**
+  String get reasonDirectNotFound;
+
+  /// No description provided for @reasonUnknownSeat.
+  ///
+  /// In en, this message translates to:
+  /// **'One of those seats is not on this event\'s seat map.'**
+  String get reasonUnknownSeat;
+
+  /// No description provided for @pricePerTable.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} per table'**
+  String pricePerTable(String price);
 
   /// No description provided for @reasonDirectCancelled.
   ///

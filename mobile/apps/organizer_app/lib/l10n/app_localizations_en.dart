@@ -1149,10 +1149,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get directStarted =>
-      'This event has started, so a sale can no longer be cancelled here.';
-
-  @override
   String tableName(String label) {
     return 'Table $label';
   }
@@ -1268,7 +1264,26 @@ class L10nEn extends L10n {
 
   @override
   String get reasonEventStarted =>
-      'This event has started, so the sale can no longer be cancelled.';
+      'This event has started, so only Event 360 support can cancel this sale now.';
+
+  @override
+  String get reasonFeeNotPreviewed => 'Check the fee before saving';
+
+  @override
+  String get reasonDirectChanged =>
+      'This sale was changed by someone else. Refresh and try again.';
+
+  @override
+  String get reasonDirectNotFound => 'This sale could not be found.';
+
+  @override
+  String get reasonUnknownSeat =>
+      'One of those seats is not on this event\'s seat map.';
+
+  @override
+  String pricePerTable(String price) {
+    return '$price per table';
+  }
 
   @override
   String get reasonDirectCancelled => 'This sale was already cancelled.';

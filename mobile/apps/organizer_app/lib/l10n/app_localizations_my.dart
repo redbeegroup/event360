@@ -1012,7 +1012,7 @@ class L10nMy extends L10n {
 
   @override
   String get directSaleHelp =>
-      'Event 360 အပြင်ဘက်တွင် ရောင်းချခဲ့သော ထိုင်ခုံ သို့မဟုတ် စားပွဲများအတွက် ဖြစ်ပါသည်။ ဝယ်သူသည် ဤနံပါတ်ဖြင့် ဝင်ပြီးနောက် Event 360 အက်ပ်တွင် လက်မှတ်များကို တွေ့ရမည်။ SMS မပို့ပါ။';
+      'Event 360 ပြင်ပတွင် ရောင်းချခဲ့သော ထိုင်ခုံ သို့မဟုတ် စားပွဲများအတွက် ဖြစ်ပါသည်။ ဝယ်သူသည် ဤနံပါတ်ဖြင့် ဝင်ပြီးနောက် Event 360 အက်ပ်တွင် လက်မှတ်များကို တွေ့ရမည်။ SMS မပို့ပါ။';
 
   @override
   String get buyerPhoneField => 'ဝယ်သူ ဖုန်းနံပါတ်';
@@ -1049,14 +1049,14 @@ class L10nMy extends L10n {
   String get directCheckTitle => 'မသိမ်းမီ စစ်ဆေးပါ';
 
   @override
-  String get directListed => 'စာရင်းသွင်း စျေးနှုန်း';
+  String get directListed => 'သတ်မှတ်ဈေး';
 
   @override
   String get directRate => 'ကြေးနှုန်း';
 
   @override
   String directRateValue(String rate) {
-    return 'စာရင်းသွင်းစျေးနှုန်း၏ $rate%';
+    return 'သတ်မှတ်ဈေး၏ $rate%';
   }
 
   @override
@@ -1070,7 +1070,7 @@ class L10nMy extends L10n {
 
   @override
   String get directFeeNote =>
-      'ကြေးကို မှတ်တမ်းတင်သော ပမာဏမှမဟုတ်ဘဲ စာရင်းသွင်းစျေးနှုန်းမှ တွက်ပါသည်။ Event 360 က သင့်ကို ပေးရန်ရှိသောငွေမှ ဖြတ်ယူပါမည်။';
+      'ကြေးကို မှတ်တမ်းတင်သော ပမာဏမှမဟုတ်ဘဲ သတ်မှတ်ဈေးမှ တွက်ပါသည်။ Event 360 က သင့်ကို ပေးရန်ရှိသောငွေမှ ဖြတ်ယူပါမည်။';
 
   @override
   String get directSave => 'ရောင်းချမှုကို သိမ်းမည်';
@@ -1125,12 +1125,8 @@ class L10nMy extends L10n {
 
   @override
   String directFeeLine(String fee, String listed) {
-    return 'စာရင်းသွင်းစျေး $listed အပေါ် ကြေး $fee';
+    return 'သတ်မှတ်ဈေး $listed အပေါ် ကြေး $fee';
   }
-
-  @override
-  String get directStarted =>
-      'ဤပွဲ စတင်ပြီးဖြစ်သဖြင့် ရောင်းချမှုကို ဤနေရာတွင် ပယ်ဖျက်၍ မရတော့ပါ။';
 
   @override
   String tableName(String label) {
@@ -1166,7 +1162,7 @@ class L10nMy extends L10n {
   }
 
   @override
-  String get paidOutside => 'Event 360 အပြင်ဘက်တွင် ပေးချေသည်';
+  String get paidOutside => 'Event 360 ပြင်ပတွင် ပေးချေသည်';
 
   @override
   String paidOutsideLine(
@@ -1214,7 +1210,26 @@ class L10nMy extends L10n {
 
   @override
   String get reasonEventStarted =>
-      'ဤပွဲ စတင်ပြီးဖြစ်သဖြင့် ရောင်းချမှုကို ပယ်ဖျက်၍ မရတော့ပါ။';
+      'ဤပွဲ စတင်ပြီးဖြစ်သဖြင့် ဤရောင်းချမှုကို Event 360 ပံ့ပိုးကူညီရေးမှသာ ယခု ပယ်ဖျက်နိုင်ပါသည်။';
+
+  @override
+  String get reasonFeeNotPreviewed => 'မသိမ်းမီ ကြေးကို စစ်ဆေးပါ';
+
+  @override
+  String get reasonDirectChanged =>
+      'ဤရောင်းချမှုကို အခြားသူက ပြောင်းလိုက်ပါပြီ။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get reasonDirectNotFound => 'ဤရောင်းချမှုကို ရှာမတွေ့ပါ။';
+
+  @override
+  String get reasonUnknownSeat =>
+      'ထိုခုံတစ်ခုသည် ဤပွဲ၏ ထိုင်ခုံမြေပုံတွင် မပါပါ။';
+
+  @override
+  String pricePerTable(String price) {
+    return 'စားပွဲတစ်လုံးလျှင် $price';
+  }
 
   @override
   String get reasonDirectCancelled => 'ဤရောင်းချမှုကို ပယ်ဖျက်ပြီးဖြစ်ပါသည်။';

@@ -127,8 +127,13 @@ class TableApi extends FakeApi {
     return DirectSale.fromJson(directRows.first);
   }
 
+  int directSalesLoads = 0;
+
   @override
-  Future<List<DirectSale>> directSales(String orgId, String eventId) async => directRows.map(DirectSale.fromJson).toList();
+  Future<List<DirectSale>> directSales(String orgId, String eventId) async {
+    directSalesLoads++;
+    return directRows.map(DirectSale.fromJson).toList();
+  }
 
   @override
   Future<DirectSale> cancelDirectSale(String orgId, String eventId, String orderId, String outcome) async {
@@ -484,10 +489,54 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('refusal texts: the fee not checked is not "the fee changed", the sale refusals have their own words, $lang', (tester) async {
+      final t = lookupL10n(Locale(lang));
+      String of(String code, [int status = 409]) => errorText(t, ApiException(status, 'English server text', reasonCode: code));
+      expect(of('FEE_NOT_PREVIEWED'), t.reasonFeeNotPreviewed);
+      expect(of('FEE_NOT_PREVIEWED'), isNot(of('FEE_CHANGED')));
+      expect(of('DIRECT_SALE_CHANGED'), t.reasonDirectChanged);
+      expect(of('DIRECT_SALE_NOT_FOUND', 404), t.reasonDirectNotFound);
+      expect(of('UNKNOWN_SEAT', 400), t.reasonUnknownSeat);
+      expect(of('EVENT_ENDED'), t.reasonEventEnded);
+      if (lang == 'en') {
+        expect(of('FEE_NOT_PREVIEWED'), 'Check the fee before saving');
+        expect(of('DIRECT_SALE_CHANGED'), 'This sale was changed by someone else. Refresh and try again.');
+        expect(of('EVENT_STARTED'), 'This event has started, so only Event 360 support can cancel this sale now.');
+      }
+    });
+
+    testWidgets('leaving the Direct sales view drops the sales (buyer names and phones): opening it again asks the server again, $lang', (tester) async {
+      final api = await openSeats(tester, lang: lang);
+      await openDirectView(tester);
+      expect(find.text('Ko Aung Trading'), findsOneWidget);
+      expect(api.directSalesLoads, 1);
+      await tester.tap(key('seatsViewMap'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ko Aung Trading'), findsNothing);
+      await openDirectView(tester);
+      expect(api.directSalesLoads, 2, reason: 'nothing was kept from the first visit');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the sales tab prices a table type per table, $lang', (tester) async {
+      final t = lookupL10n(Locale(lang));
+      await pump(tester, lang: lang, setup: (a) => a.sales = {
+            ...a.sales,
+            'ticketTypes': [
+              {'id': 'tt1', 'name': 'Table of 10', 'unit': 'TABLE', 'priceMmk': 500000, 'basePriceMmk': 500000, 'nextPrice': null, 'quota': 12, 'sold': 3, 'revenueMmk': 1500000},
+              {'id': 't3', 'name': 'Standing', 'priceMmk': 15000, 'basePriceMmk': 15000, 'nextPrice': null, 'quota': 200, 'sold': 40, 'revenueMmk': 600000},
+            ],
+          });
+      await openEventTab(tester, 'tabSales');
+      expect(find.descendant(of: key('salesType-tt1'), matching: find.text(t.pricePerTable(formatMmk(500000, lang)))), findsOneWidget);
+      expect(find.descendant(of: key('salesType-t3'), matching: find.text(formatMmk(15000, lang))), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('refusals in plain words: every code has its own sentence, $lang', (tester) async {
       final t = lookupL10n(Locale(lang));
       final seen = <String>{};
-      for (final (code, status) in [('WHOLE_TABLE', 409), ('TABLE_IN_USE', 409), ('ALREADY_CHECKED_IN', 409), ('FEE_CHANGED', 409), ('EVENT_ENDED', 409), ('EVENT_STARTED', 409), (null, 403)]) {
+      for (final (code, status) in [('WHOLE_TABLE', 409), ('TABLE_IN_USE', 409), ('ALREADY_CHECKED_IN', 409), ('FEE_CHANGED', 409), ('EVENT_ENDED', 409), ('EVENT_STARTED', 409), ('FEE_NOT_PREVIEWED', 409), ('DIRECT_SALE_CHANGED', 409), ('DIRECT_SALE_NOT_FOUND', 404), ('UNKNOWN_SEAT', 400), (null, 403)]) {
         final text = errorText(t, ApiException(status, 'English server text', reasonCode: code));
         expect(text, isNot(contains('English server text')));
         expect(text, isNot(t.somethingWentWrong), reason: '$code');
@@ -602,6 +651,14 @@ void main() {
         await t.pumpAndSettle();
       }),
       ('the sales card', (a) => a.sales = {...a.sales, 'directSales': {'count': 2, 'places': 14, 'amountMmk': 900000}}, (t) async {
+        await openEventTab(t, 'tabSales');
+      }),
+      ('the sales tab with a table type priced per table', (a) => a.sales = {
+            ...a.sales,
+            'ticketTypes': [
+              {'id': 'tt1', 'name': 'Table of 10', 'unit': 'TABLE', 'priceMmk': 500000, 'basePriceMmk': 500000, 'nextPrice': null, 'quota': 12, 'sold': 3, 'revenueMmk': 1500000},
+            ],
+          }, (t) async {
         await openEventTab(t, 'tabSales');
       }),
       ('the payout fee and received tiles and the note', (a) => a.payoutData = {'earnedMmk': 10000, 'paidOutMmk': 0, 'owedMmk': -5000, 'reconciled': true, 'events': [], 'payouts': [], 'directSaleFeesMmk': 15000, 'receivedMmk': 2000}, (t) async {

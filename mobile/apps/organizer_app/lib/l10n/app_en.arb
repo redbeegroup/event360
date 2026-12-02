@@ -667,7 +667,6 @@
       }
     }
   },
-  "directStarted": "This event has started, so a sale can no longer be cancelled here.",
   "tableName": "Table {label}",
   "@tableName": {
     "placeholders": {
@@ -759,7 +758,19 @@
   "reasonTableInUse": "This table is held or sold, so it cannot be changed now.",
   "reasonAlreadyCheckedIn": "Someone has already checked in with a ticket of this sale.",
   "reasonFeeChanged": "The fee changed. Check it again.",
-  "reasonEventStarted": "This event has started, so the sale can no longer be cancelled.",
+  "reasonEventStarted": "This event has started, so only Event 360 support can cancel this sale now.",
+  "reasonFeeNotPreviewed": "Check the fee before saving",
+  "reasonDirectChanged": "This sale was changed by someone else. Refresh and try again.",
+  "reasonDirectNotFound": "This sale could not be found.",
+  "reasonUnknownSeat": "One of those seats is not on this event's seat map.",
+  "pricePerTable": "{price} per table",
+  "@pricePerTable": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
+  },
   "reasonDirectCancelled": "This sale was already cancelled.",
   "reasonSeatHasNoType": "Some of those seats have no ticket type yet.",
   "tableNotAvailable": "This table isn't fully available",
