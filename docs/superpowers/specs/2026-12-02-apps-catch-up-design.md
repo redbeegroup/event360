@@ -1,6 +1,27 @@
 # Door-staff and organizer apps catch up — design
 
-Date: 2026-12-02. Status: approved.
+Date: 2026-12-02. Status: approved and built.
+
+Changes during the build:
+- **Finance-only members do not get the Community tab** (the design said view-only): moderation on the server is
+  for owners and managers only, as in the portal. On the Guests tab they see labels and can filter.
+- **The "post reported" notice** now reads "Open Community to review it." and carries where to open; a notice for
+  another organization opens a fresh screen in that organization.
+- **An open profile, confirmation or sheet closes itself when the selected organization changes**, even when
+  another screen is on top of it (found in the final review).
+- **Door-staff result card:** the result and the holder's name stay visible at large text and the rest scrolls;
+  on "already checked in" the when / gate / who details come first; group labels on the coloured card are solid
+  white so they stay readable. At about double text size the seat scrolls with the details.
+- **Guests tab:** the event's groups are refreshed on pull-down and after a refusal; a filter on a deleted group
+  falls back to All; Save is disabled until something changes; group changes are hidden on ended events.
+- **Community lists keep their place** after removing or restoring someone (no jump back to the top).
+- Bad group data from the server or a saved list is skipped and never breaks a scan.
+- Run-through on a local copy only.
+
+Known and left for later: syncing queued offline scans after reconnecting and the daily cap on opening profiles
+were not exercised by hand (automated tests only); scanning with a real camera was not exercised (QR text was
+typed in); restoring a person returns them as hidden, so their row leaves the list; a small indent difference on
+the "Set by hand" mark; the Myanmar top bar clips slightly at very large text in the door-staff app.
 
 The conference guide and the event community are live, entered and moderated in the portal. The two phone apps
 used at the venue know nothing about them. This pass brings them up to date.
