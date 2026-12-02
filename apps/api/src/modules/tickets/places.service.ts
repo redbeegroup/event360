@@ -3,6 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import type { Event, Prisma, Ticket } from '@prisma/client';
 import { lockUserByPhone, normalizeMyanmarPhone, toLatinDigits } from '../auth/phone';
 import { countSoFar, countToday } from '../community/daily-limit';
+import { assertPlainText, isPhoneLike } from '../community/names';
 import { NotifyService } from '../notifications/notify.service';
 import { DEFAULT_SHARE_PLACE_TEXTS, MAX_SHARE_PLACE_TEXTS } from '../notifications/settings.service';
 import { SmsService } from '../notifications/sms.service';
@@ -100,8 +101,23 @@ export class PlacesService {
     return p;
   }
 
+  /**
+   * The name a host types for a guest: trimmed, empty = none. It is shown to door staff and the organizer as typed, so
+   * it must be plain text and must not hold a phone number (400 NAME_LOOKS_LIKE_PHONE), as display names.
+   */
   private static typedName(raw?: string): string | null {
-    return raw?.trim() || null;
+    const v = raw?.trim() || null;
+    if (v === null) return null;
+    assertPlainText(v, 'Name');
+    if (PlacesService.holdsPhone(v)) throw new BadRequestException({ message: "A guest's name can't be a phone number", reasonCode: 'NAME_LOOKS_LIKE_PHONE' });
+    return v;
+  }
+
+  /** The whole name, or any part of it between letters, reads as a phone number ("Ko 09 7812 3456", Myanmar digits too). */
+  private static holdsPhone(v: string): boolean {
+    if (isPhoneLike(v)) return true;
+    // Runs of digits with only separators between them, cut at letters (but the Myanmar letter wa, typed as a zero)
+    return v.split(/(?:(?!\u101d)\p{L})+/u).some((part) => /\p{Nd}/u.test(part) && isPhoneLike(part));
   }
 
   private async callerPhone(userId: string): Promise<string | null> {
@@ -302,6 +318,7 @@ export class PlacesService {
   /** Take-back and send of one place in one transaction: one place counted today, the QR version moves once. */
   async sendTo(userId: string, eventId: string, ticketId: string, dto: SendPlaceToDto): Promise<{ ok: true }> {
     const phone = PlacesService.phone(dto.phone);
+    const name = PlacesService.typedName(dto.name); // checked before anything is read
     const own = await this.callerPhone(userId);
     PlacesService.notOwn([phone], own);
     const t = await this.hosted(userId, eventId, ticketId, true);
@@ -316,7 +333,7 @@ export class PlacesService {
       await PlacesService.countChanges(tx, userId);
       const back = await PlacesService.takeBackOne(tx, readOf(t));
       const guestId = ids.get(phone)!;
-      await PlacesService.sendOne(tx, userId, back, guestId, PlacesService.typedName(dto.name), new Date());
+      await PlacesService.sendOne(tx, userId, back, guestId, name, new Date());
       return { newGuest: guestId, texts: await this.askTexts(tx, userId, [{ ticketId, guestId }], !!dto.alsoText) };
     }, SEATED_TX);
     if (newGuest !== t.holderUserId) {

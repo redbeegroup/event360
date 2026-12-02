@@ -645,10 +645,16 @@ export class EventsService implements OnModuleDestroy {
         host: { select: { displayName: true, phone: true } },
       },
     });
+    // A place its host gave away fully: the guest still got it through a host, whose typed number the organizer never
+    // had. One query for the event: the releases to whoever holds each ticket now.
+    const releases = await this.prisma.ticketTransfer.findMany({ where: { kind: 'RELEASE', ticket: { ticketType: { eventId } } }, select: { ticketId: true, toUserId: true } });
+    const released = new Set(releases.map((x) => `${x.ticketId}:${x.toUserId}`));
     // A place a host sent: the name the host typed, who sent it, and the guest's number masked (the host typed it; the
-    // organizer never had it). Every other row exactly as before.
+    // organizer never had it). A released place: the number masked. Every other row exactly as before.
     const rows = all.map(({ hostUserId, shareName, host, ...r }) =>
-      hostUserId && host
+      !(hostUserId && host) && released.has(`${r.id}:${r.holder.id}`)
+        ? { ...r, holder: { ...r.holder, phone: maskPhone(r.holder.phone) } }
+        : hostUserId && host
         ? {
             ...r,
             holder: { ...r.holder, phone: maskPhone(r.holder.phone) },
