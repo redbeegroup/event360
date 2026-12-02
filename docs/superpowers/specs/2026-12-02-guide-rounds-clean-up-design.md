@@ -25,8 +25,13 @@ the previous key once more and issues a fresh pair.
 
 How it works: a refresh token row records when it was swapped and whether its grace was used. Presenting a swapped
 token within 60 seconds, with grace unused, returns a new pair and marks the grace used; the pair issued by the
-first swap stays valid (if the first reply did arrive, that phone keeps working). Presenting it again, or after
+first swap and the pair issued by the retry then exclude each other: as soon as one of them is renewed, the other
+stops working, and presenting it ends every session of that user. Presenting the swapped key again, or after
 60 seconds, is treated exactly as today: every session of that user is ended.
+
+(Changed during the build after the security review: letting both pairs live on would have given someone with a
+stolen key a session that is never detected. With the pairs excluding each other, a stolen key used in the grace
+period is caught at the next renewal, as it was before this change.)
 
 Correction to what was said in conversation: the server cannot tell which phone presents a key (sign-in keys are
 not tied to a device), so the rule is "once", not "from the same phone". The cost is unchanged: someone holding a
