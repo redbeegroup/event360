@@ -21,6 +21,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { listByDefaultIfDue } from '../community/listing';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { claimSeats, SEATED_TX, shareLockEvent, refundSeats, releaseSeats, sellSeats, unclaimSeats } from '../seating/seat-claims';
+import { assertWholeTables, wholeTableGaps } from '../seating/table-rule';
 import { commission, pickRule } from './fee';
 import { chooseDiscount, currentPrice, priceView } from './pricing';
 import { applyPromo, normalizeCode } from './promo';
@@ -273,6 +274,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       const off = seats.find((k) => !found.get(k));
       if (off) throw new BadRequestException(`Seat ${off} is not on sale`);
       for (const k of seats) seatType.set(k, found.get(k)!);
+      // Part of a whole table: refused before anything else about the order (limits, prices). Checked again under
+      // the event lock below, where it counts
+      await assertWholeTables(this.prisma, eventId, seats);
     }
     // Tables are sold whole through the seat map, never by quantity
     if (event.ticketTypes.some((t) => t.unit === 'TABLE' && merged.has(t.id))) {
@@ -351,6 +355,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         const now2 = await tx.eventSeat.findMany({ where: { eventId, seatKey: { in: seats } }, select: { seatKey: true, ticketTypeId: true } });
         const moved = now2.filter((x) => x.ticketTypeId !== seatType.get(x.seatKey)).map((x) => x.seatKey);
         if (moved.length) throw seatsTaken(moved);
+        // All places of a whole table or none (the share lock keeps the seats' types as read here until commit)
+        await assertWholeTables(tx, eventId, seats);
       }
       // Standing counter rows in id order (see byTypeId); the order items keep the buyer's order
       for (const { tt, quantity, seatKeys } of byTypeId(lines, (l) => l.tt.id)) {
@@ -786,6 +792,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
                 WHERE s.event_id = ${order.eventId}::uuid AND s.seat_key = ANY(${seatKeys}::text[]) AND s.status = 'WAITLIST_HOLD'
                   AND w.id = ${offer.id}::uuid AND w.status = 'OFFERED' AND w.offer_expires_at > clock_timestamp()`
             : [];
+        // The order's keys were whole tables when it was made, and claimSeats takes all of them or none; a table whose
+        // type changed meanwhile fails the type check below. Asserted anyway: a split table goes to review, unclaimed.
+        if (seatsOk && seatKeys.length && (await wholeTableGaps(tx, order.eventId, seatKeys)).length) seatsOk = false;
         if (seatsOk && seatKeys.length) {
           const c = await claimSeats(tx, order.eventId, seatKeys, order.id, null, true, offerSeats.length ? offer!.id : null);
           if (offerSeats.length && c.seats.some((x) => offerSeats.some((o) => o.id === x.id))) offerUsed = true;

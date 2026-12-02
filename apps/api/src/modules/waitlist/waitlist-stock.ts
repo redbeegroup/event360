@@ -20,6 +20,15 @@ type Tx = Prisma.TransactionClient;
 
 export const OFFER_MINUTES = 30;
 
+/**
+ * A TABLE type is sold whole (plan decision 20): nobody can join its line, and the paths below never keep its places
+ * for one, so a freed or newly assigned table always goes back on sale whole.
+ */
+async function soldByTable(tx: Tx, ticketTypeId: string): Promise<boolean> {
+  const [r] = await tx.$queryRaw<{ unit: string }[]>`SELECT unit::text AS unit FROM ticket_types WHERE id = ${ticketTypeId}::uuid`;
+  return r?.unit === 'TABLE';
+}
+
 /** Quantity WAITING in line for a type. */
 async function waitingQty(tx: Tx, ticketTypeId: string): Promise<number> {
   const [r] = await tx.$queryRaw<{ n: number }[]>`
@@ -72,8 +81,8 @@ export async function poolSeats(tx: Tx, ticketTypeId: string, now: Date): Promis
 /**
  * Seated types: called by returnSeatsToSale with the seats it has locked and is about to put back on sale. For
  * each ticket type the current rules give those seats, keeps up to the WAITING demand not covered by the pool as
- * unassigned WAITLIST_HOLD seats (in seat_key order). Returns the ids kept; the caller puts the rest on sale and
- * recounts the types (WAITLIST_HOLD counts as `offered`).
+ * unassigned WAITLIST_HOLD seats (in seat_key order); a TABLE type's places are never kept. Returns the ids kept;
+ * the caller puts the rest on sale and recounts the types (WAITLIST_HOLD counts as `offered`).
  */
 export async function reserveFreedSeats(tx: Tx, seatIds: string[], now = new Date()): Promise<string[]> {
   if (!seatIds.length) return [];
@@ -83,6 +92,7 @@ export async function reserveFreedSeats(tx: Tx, seatIds: string[], now = new Dat
   for (const r of rows) if (r.new_type) byType.set(r.new_type, [...(byType.get(r.new_type) ?? []), r.id]);
   const keep: { id: string; type: string }[] = [];
   for (const [type, ids] of byType) {
+    if (await soldByTable(tx, type)) continue;
     const waiting = await waitingQty(tx, type);
     if (!waiting) continue;
     const need = waiting - (await poolSeatCount(tx, type, now));
@@ -101,9 +111,10 @@ export async function reserveFreedSeats(tx: Tx, seatIds: string[], now = new Dat
  * Seated types: AVAILABLE seats of a type become pool seats while the line wants more than the pool holds (seats
  * newly assigned to a sold-out type, or a join that raced a release). The caller holds the event row lock; locks
  * the seats in seat_key order (SKIP LOCKED: seats a checkout is claiming are left to it) and returns how many it
- * took. The caller recounts the type.
+ * took (0 for a TABLE type). The caller recounts the type.
  */
 export async function reserveAvailableSeats(tx: Tx, ticketTypeId: string, now = new Date()): Promise<number> {
+  if (await soldByTable(tx, ticketTypeId)) return 0;
   const waiting = await waitingQty(tx, ticketTypeId);
   if (!waiting) return 0;
   const need = waiting - (await poolSeatCount(tx, ticketTypeId, now));

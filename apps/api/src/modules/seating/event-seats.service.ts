@@ -211,10 +211,11 @@ export class EventSeatsService {
       await tx.$executeRaw`
         UPDATE event_seats SET status = CASE WHEN ticket_type_id IS NULL THEN 'UNSOLD'::"SeatStatus" ELSE 'AVAILABLE'::"SeatStatus" END
         WHERE event_id = ${eventId}::uuid AND status IN ('AVAILABLE', 'UNSOLD')`;
-      // Seats newly on sale for a type people are waiting for go to the line first (this lock excludes every checkout)
+      // Seats newly on sale for a type people are waiting for go to the line first (this lock excludes every checkout);
+      // never a TABLE type's places (a table is sold whole; reserveAvailableSeats skips them too)
       const waited = await tx.$queryRaw<{ id: string }[]>`
         SELECT DISTINCT w.ticket_type_id::text AS id FROM waitlist_entries w JOIN ticket_types t ON t.id = w.ticket_type_id
-        WHERE t.event_id = ${eventId}::uuid AND w.status = 'WAITING' ORDER BY 1`;
+        WHERE t.event_id = ${eventId}::uuid AND w.status = 'WAITING' AND t.unit = 'SEAT' ORDER BY 1`;
       for (const w of waited) await reserveAvailableSeats(tx, w.id);
       await this.recountTicketTypes(tx, eventId, before.map((t) => t.id));
     });

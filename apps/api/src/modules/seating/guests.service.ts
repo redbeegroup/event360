@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 import { EventSeatsService } from './event-seats.service';
 import { CURRENT_RULE_TYPE, returnSeatsToSale } from './seat-claims';
+import { assertWholeTables } from './table-rule';
 import { PdfTicket, renderTicketsPdf } from './ticket-pdf';
 
 type Tx = Prisma.TransactionClient;
@@ -45,6 +46,7 @@ export class GuestsService {
     const keys = this.keys(seats);
     await this.prisma.$transaction(async (tx) => {
       await this.lockedEvent(tx, orgId, eventId);
+      await assertWholeTables(tx, eventId, keys); // a whole table is held as one
       const rows = await tx.$queryRaw<{ seat_key: string; ticket_type_id: string | null }[]>`
         UPDATE event_seats SET status = 'GUEST_HOLD', hold_label = ${label}
         WHERE id IN (
@@ -66,6 +68,7 @@ export class GuestsService {
     const keys = this.keys(seats);
     await this.prisma.$transaction(async (tx) => {
       await this.lockedEvent(tx, orgId, eventId);
+      await assertWholeTables(tx, eventId, keys); // and released as one
       // Back on sale under the current rules: a seat whose row or section lost its rule becomes UNSOLD
       const back = await returnSeatsToSale(tx, Prisma.sql`event_id = ${eventId}::uuid AND seat_key = ANY(${keys}::text[]) AND status = 'GUEST_HOLD'`);
       if (back.seatKeys.length !== keys.length) {
@@ -87,6 +90,7 @@ export class GuestsService {
       const guest = await upsertUserByPhone(tx, phone);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${guest.id}::uuid FOR NO KEY UPDATE`;
       const e = await this.lockedEvent(tx, orgId, eventId);
+      await assertWholeTables(tx, eventId, keys); // and issued as one (to one guest)
       const rows = await tx.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, orderBy: { seatKey: 'asc' } });
       const ok = rows.filter((s) => s.status === 'GUEST_HOLD' && s.ticketTypeId);
       if (ok.length !== keys.length) {

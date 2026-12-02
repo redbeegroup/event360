@@ -123,6 +123,8 @@ export class WaitlistService {
   async join(userId: string, ticketTypeId: string, quantity: number) {
     const t = await this.prisma.ticketType.findUnique({ where: { id: ticketTypeId }, include: { event: true, _count: { select: { eventSeats: true } } } });
     if (!t || !t.event.publishedAt) throw new NotFoundException('Ticket type not found'); // never listed: unknown
+    // Tables are not offered from a waiting list (part of a table could never be offered on its own)
+    if (t.unit === 'TABLE') throw new ConflictException({ message: 'There is no waiting list for tables', reasonCode: 'NO_WAITLIST_FOR_TABLES' });
     const now = new Date();
     const state = lineState(t, now);
     if (state === 'closed') throw new ConflictException({ message: 'The waitlist is closed', reasonCode: 'WAITLIST_CLOSED' });
@@ -327,15 +329,16 @@ export class WaitlistService {
     const none = { offers: [], released: 0 };
     const t = await this.prisma.ticketType.findUnique({
       where: { id: ticketTypeId },
-      select: { eventId: true, quota: true, sold: true, held: true, offered: true, salesEndAt: true, event: { select: { status: true, startsAt: true } }, _count: { select: { eventSeats: true } } },
+      select: { eventId: true, unit: true, quota: true, sold: true, held: true, offered: true, salesEndAt: true, event: { select: { status: true, startsAt: true } }, _count: { select: { eventSeats: true } } },
     });
     if (!t) return none;
     const seated = t._count.eventSeats > 0;
     // A closed line (expireOffers ends its entries) gets no new offers; its reserve only goes back. A paused one is
-    // left exactly as it is until the event is published again.
+    // left exactly as it is until the event is published again. A TABLE type's line is never offered anything (a
+    // table is sold whole): whatever it has reserved goes back on sale whole, like a closed line's.
     const state = lineState(t, now);
     if (state === 'paused') return none;
-    const open = state === 'open';
+    const open = state === 'open' && t.unit !== 'TABLE';
     // Unlocked look first: most sold-out types with a line have nothing to offer, and must not lock their counters
     const waiting = open ? ((await this.prisma.waitlistEntry.aggregate({ where: { ticketTypeId, status: 'WAITING' }, _sum: { quantity: true } }))._sum.quantity ?? 0) : 0;
     const pool = seated ? await poolSeatCount(this.prisma, ticketTypeId, now) : t.offered - (await liveOfferedQty(this.prisma, ticketTypeId, now));

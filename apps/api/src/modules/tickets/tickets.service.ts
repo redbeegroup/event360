@@ -7,6 +7,7 @@ import { mmk } from '../../common/util';
 import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-claims';
+import { assertWholeTables } from '../seating/table-rule';
 import { PrismaService } from '../prisma/prisma.service';
 import { listByDefaultIfDue } from '../community/listing';
 import { TicketTokenService } from './ticket-token.service';
@@ -133,7 +134,7 @@ export class TicketsService {
           organization: e.organization.name,
         },
         qr: t.status === 'VALID' ? this.tokens.sign({ tid: t.id, eid: e.id, tt: t.ticketTypeId, v: t.qrVersion }) : null,
-        canCancel: TicketsService.cancelBlock(t, t.order, e) === null,
+        canCancel: TicketsService.cancelBlock(t, t.order, e, t.ticketType.unit) === null,
         canTransfer:
           t.status === 'VALID' &&
           !t.isComplimentary &&
@@ -148,13 +149,18 @@ export class TicketsService {
 
   static readonly MAX_TRANSFERS = 3;
 
-  /** Why an attendee cannot cancel this ticket (null = allowed): free, own, valid, not a guest ticket, before the event starts. */
+  /**
+   * Why an attendee cannot cancel this ticket (null = allowed): free, own, valid, not a guest ticket, not a place at a
+   * whole table (`unit`: its type, which a sold seat keeps), before the event starts.
+   */
   private static cancelBlock(
     t: { status: string; isComplimentary: boolean },
     o: { totalMmk: bigint; channel: string },
     e: { startsAt: Date },
+    unit: 'SEAT' | 'TABLE',
   ): string | null {
     if (t.isComplimentary || o.channel === 'COMP') return "Guest tickets can't be cancelled by the holder";
+    if (unit === 'TABLE') return "A place at a whole table can't be cancelled on its own";
     if (o.totalMmk !== 0n) return 'Paid tickets cannot be cancelled here; contact the organizer for a refund';
     if (t.status !== 'VALID') return t.status === 'CHECKED_IN' ? 'This ticket has already been used' : 'This ticket is no longer valid';
     if (Date.now() >= e.startsAt.getTime()) return 'The event has already started';
@@ -170,7 +176,7 @@ export class TicketsService {
     const t = await this.prisma.ticket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, totalMmk: true, channel: true, promoCodeId: true } }, ticketType: { include: { event: true } } } });
     if (!t || t.holderUserId !== userId) throw new NotFoundException('Ticket not found');
     const e = t.ticketType.event;
-    const why = TicketsService.cancelBlock(t, t.order, e);
+    const why = TicketsService.cancelBlock(t, t.order, e, t.ticketType.unit);
     if (why) throw new ConflictException(why);
     await this.prisma.$transaction(async (tx) => {
       await shareLockEvent(tx, e.id);
@@ -179,6 +185,8 @@ export class TicketsService {
         data: { status: 'VOID', qrVersion: { increment: 1 } },
       });
       if (n.count !== 1) throw new ConflictException('This ticket changed meanwhile; please refresh');
+      // One place never leaves a whole table on its own (the type check above already refuses it; this is the rule)
+      if (t.seatKey) await assertWholeTables(tx, e.id, [t.seatKey]);
       // Lock order as in checkout: standing ticket_types row, then the promo code (its use may be given back
       // below), then seats and the seated counter rows
       if (!t.seatKey) {
