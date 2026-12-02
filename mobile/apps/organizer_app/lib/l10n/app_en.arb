@@ -526,5 +526,29 @@
     }
   },
   "groupsPickerHint": "Tick the groups this guest belongs to. Nothing ticked means no group.",
-  "groupsNotEditable": "Groups can no longer be changed for this event."
+  "groupsNotEditable": "Groups can no longer be changed for this event.",
+  "groupsGone": "That group no longer exists. The list has been refreshed.",
+  "groupsMovedOut": "Moved out of {group}",
+  "@groupsMovedOut": {
+    "placeholders": {
+      "group": {
+        "type": "String"
+      }
+    }
+  },
+  "guestsCountGroup": "{group}: {inCount} of {total} checked in",
+  "@guestsCountGroup": {
+    "placeholders": {
+      "group": {
+        "type": "String"
+      },
+      "inCount": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "guestsDetailFailed": "Couldn't load the groups. Labels and the filter are hidden until it refreshes."
 }

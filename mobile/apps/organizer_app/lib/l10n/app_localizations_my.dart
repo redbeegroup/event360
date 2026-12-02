@@ -849,4 +849,22 @@ class L10nMy extends L10n {
 
   @override
   String get groupsNotEditable => 'ဤပွဲအတွက် အုပ်စုများကို ပြောင်း၍ မရတော့ပါ။';
+
+  @override
+  String get groupsGone =>
+      'ထိုအုပ်စု မရှိတော့ပါ။ စာရင်းကို ပြန်လည်ရယူပြီးပါပြီ။';
+
+  @override
+  String groupsMovedOut(String group) {
+    return '$group မှ ထွက်သွားပါပြီ';
+  }
+
+  @override
+  String guestsCountGroup(String group, String inCount, String total) {
+    return '$group — $total ဦးအနက် $inCount ဦး ဝင်ပြီး';
+  }
+
+  @override
+  String get guestsDetailFailed =>
+      'အုပ်စုများကို မရယူနိုင်ပါ။ ပြန်လည်ရယူသည်အထိ အုပ်စုအမည်များနှင့် စစ်ထုတ်မှုကို ဖျောက်ထားပါသည်။';
 }

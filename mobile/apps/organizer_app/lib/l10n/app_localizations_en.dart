@@ -866,4 +866,22 @@ class L10nEn extends L10n {
   @override
   String get groupsNotEditable =>
       'Groups can no longer be changed for this event.';
+
+  @override
+  String get groupsGone =>
+      'That group no longer exists. The list has been refreshed.';
+
+  @override
+  String groupsMovedOut(String group) {
+    return 'Moved out of $group';
+  }
+
+  @override
+  String guestsCountGroup(String group, String inCount, String total) {
+    return '$group: $inCount of $total checked in';
+  }
+
+  @override
+  String get guestsDetailFailed =>
+      'Couldn\'t load the groups. Labels and the filter are hidden until it refreshes.';
 }

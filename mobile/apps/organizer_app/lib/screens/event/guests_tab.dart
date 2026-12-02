@@ -108,6 +108,8 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
   bool _onlyNotIn = false;
   // The group the list is filtered to (null: everyone). The server answers the filter.
   String? _groupId;
+  // The failed group list already handled (so the event is fetched again once, not on every build).
+  Object? _goneHandled;
   // Groups just saved, shown in the rows at once; dropped when a fresh list arrives.
   final _saved = <String, TicketGroups>{};
   String _q = '';
@@ -129,6 +131,7 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
   Future<void> _refresh() async {
     ref.invalidate(attendeesProvider(widget.k));
     ref.invalidate(attendanceProvider(widget.k));
+    ref.invalidate(orgEventDetailProvider(widget.k)); // groups and the guide switch may have changed in the portal
     final g = _filterOf(ref.read(orgEventDetailProvider(widget.k)).value);
     if (g != null) ref.invalidate(groupAttendeesProvider((k: widget.k, groupId: g)));
     try {
@@ -171,21 +174,30 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
   /// Runs here, in the tab: the answer shows in the rows at once, and both lists are fetched again whatever came back.
   Future<_GroupsDone> _writeGroups(Attendee a, Future<TicketGroups> Function(Event360Api api) run) async {
     final t = L10n.of(context);
+    final lang = ref.read(langProvider);
     final api = ref.read(apiProvider);
     final c = ProviderScope.containerOf(context, listen: false);
-    void reload() {
+    final messenger = ScaffoldMessenger.of(context);
+    final detail = ref.read(orgEventDetailProvider(widget.k)).value;
+    final filter = _filterOf(detail);
+    final filterGroup = filter == null ? null : detail!.groups.firstWhere((g) => g.id == filter);
+    void reload({bool detailToo = false}) {
       c.invalidate(attendeesProvider(widget.k));
       c.invalidate(groupAttendeesProvider);
+      if (detailToo) c.invalidate(orgEventDetailProvider(widget.k));
     }
 
     try {
       final out = await run(api);
       if (mounted) setState(() => _saved[a.id] = out);
       reload();
+      // The row leaves a filtered list once the lists are fetched again: say why.
+      if (filterGroup != null && !out.groups.any((g) => g.id == filter)) say(messenger, t.groupsMovedOut(filterGroup.label(lang).text));
       return _GroupsDone(result: out);
     } on ApiException catch (e) {
-      reload();
-      return _GroupsDone(error: e.status == 409 ? t.groupsNotEditable : errorText(t, e));
+      // The event's groups or settings changed in the portal: fetch them again too.
+      reload(detailToo: const {400, 404, 409}.contains(e.status));
+      return _GroupsDone(error: e.status == 409 ? t.groupsNotEditable : e.status == 400 ? t.groupsGone : errorText(t, e));
     } catch (_) {
       reload();
       return _GroupsDone(error: t.somethingWentWrong);
@@ -270,11 +282,25 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
     final theme = Theme.of(context);
-    final detail = ref.watch(orgEventDetailProvider(widget.k)).value;
+    final detailAsync = ref.watch(orgEventDetailProvider(widget.k));
+    final detail = detailAsync.value;
+    // Without the answer the labels and the filter are hidden: say so, so it is not mistaken for "no groups".
+    final detailFailed = detailAsync.hasError && !detailAsync.hasValue;
     final guide = detail != null && detail.conferenceGuide;
     final groupId = _filterOf(detail);
     final async = groupId == null ? ref.watch(attendeesProvider(widget.k)) : ref.watch(groupAttendeesProvider((k: widget.k, groupId: groupId)));
     final data = async.value;
+    final err = async.error;
+    if (groupId != null && err != null && !async.hasValue && err is ApiException && const {400, 404, 409}.contains(err.status) && !identical(err, _goneHandled)) {
+      // The group is gone, or the guide was switched off: fetch the event again, and a filter that cannot work goes back to All.
+      _goneHandled = err;
+      final back = err.status != 404;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.invalidate(orgEventDetailProvider(widget.k));
+        if (back) setState(() => _groupId = null);
+      });
+    }
     if (async.hasError && async.hasValue) {
       _refreshFailed = true;
     } else if (async.hasValue && !async.isLoading) {
@@ -309,7 +335,13 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t.guestsCount(formatAmount(inCount, lang), formatAmount(total, lang)), key: const Key('guestsCount'), style: theme.textTheme.titleMedium),
+          Text(
+            groupId == null
+                ? t.guestsCount(formatAmount(inCount, lang), formatAmount(total, lang))
+                : t.guestsCountGroup(detail!.groups.firstWhere((g) => g.id == groupId).label(lang).text, formatAmount(inCount, lang), formatAmount(total, lang)),
+            key: const Key('guestsCount'),
+            style: theme.textTheme.titleMedium,
+          ),
           const SizedBox(height: 8),
           TextField(
             key: const Key('guestSearch'),
@@ -336,6 +368,8 @@ class _GuestsTabState extends ConsumerState<GuestsTab> {
             selected: _onlyNotIn,
             onSelected: (v) => setState(() => _onlyNotIn = v),
           ),
+          if (detailFailed)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(t.guestsDetailFailed, key: const Key('guestsDetailFailed'), style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error))),
           if (_refreshFailed)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(t.refreshFailed, key: const Key('guestsRefreshFailed'), style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error))),
           const SizedBox(height: 8),
@@ -480,16 +514,19 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
-      builder: (_) => GroupPickerSheet(
-        guestName: _name(t, a),
-        groups: widget.allGroups!,
-        selected: {for (final g in _groups) g.id},
-        lang: lang,
-        onSave: (ids) async {
-          final out = await widget.onSetGroups!(ids);
-          if (out.result != null && mounted) setState(() => _showGroups(out.result!));
-          return out.error;
-        },
+      // The groups follow the event as it is fetched again (a group deleted in the portal stops being offered).
+      builder: (_) => Consumer(
+        builder: (_, ref, __) => GroupPickerSheet(
+          guestName: _name(t, a),
+          groups: ref.watch(orgEventDetailProvider(widget.k)).value?.groups ?? widget.allGroups!,
+          selected: {for (final g in _groups) g.id},
+          lang: lang,
+          onSave: (ids) async {
+            final out = await widget.onSetGroups!(ids);
+            if (out.result != null && mounted) setState(() => _showGroups(out.result!));
+            return out.error;
+          },
+        ),
       ),
     );
   }

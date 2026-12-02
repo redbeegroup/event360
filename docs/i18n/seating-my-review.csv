@@ -931,3 +931,7 @@
 "groupsPickerTitle","Groups for {name}","{name} အတွက် အုပ်စုများ","organizer app"
 "groupsPickerHint","Tick the groups this guest belongs to. Nothing ticked means no group.","ဤဧည့်သည် ပါဝင်သော အုပ်စုများကို အမှန်ခြစ်ပါ။ ဘာမျှ မရွေးပါက အုပ်စု မရှိပါ။","organizer app"
 "groupsNotEditable","Groups can no longer be changed for this event.","ဤပွဲအတွက် အုပ်စုများကို ပြောင်း၍ မရတော့ပါ။","organizer app"
+"groupsGone","That group no longer exists. The list has been refreshed.","ထိုအုပ်စု မရှိတော့ပါ။ စာရင်းကို ပြန်လည်ရယူပြီးပါပြီ။","organizer app"
+"groupsMovedOut","Moved out of {group}","{group} မှ ထွက်သွားပါပြီ","organizer app"
+"guestsCountGroup","{group}: {inCount} of {total} checked in","{group} — {total} ဦးအနက် {inCount} ဦး ဝင်ပြီး","organizer app"
+"guestsDetailFailed","Couldn't load the groups. Labels and the filter are hidden until it refreshes.","အုပ်စုများကို မရယူနိုင်ပါ။ ပြန်လည်ရယူသည်အထိ အုပ်စုအမည်များနှင့် စစ်ထုတ်မှုကို ဖျောက်ထားပါသည်။","organizer app"

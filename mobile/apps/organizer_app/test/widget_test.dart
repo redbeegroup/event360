@@ -316,6 +316,9 @@ class FakeApi extends Event360Api {
   /// The event detail request fails with this while it is set.
   Object? detailError;
 
+  /// The filtered list request fails with this while it is set.
+  Object? groupListError;
+
   /// Set / reset requests fail with this; they wait for [groupsGate] when it is set.
   Object? groupsError;
   Completer<void>? groupsGate;
@@ -354,6 +357,7 @@ class FakeApi extends Event360Api {
   @override
   Future<List<Attendee>> attendeesInGroup(String orgId, String eventId, String groupId) async {
     calls.add('group:$groupId');
+    if (groupListError != null) throw groupListError!;
     if (!guide) throw ApiException(409, 'The conference guide is switched off for this event');
     if (!eventGroups.any((g) => g['id'] == groupId)) throw ApiException(400, 'Unknown group');
     return [
@@ -374,6 +378,7 @@ class FakeApi extends Event360Api {
   @override
   Future<TicketGroups> setTicketGroups(String orgId, String eventId, String ticketId, List<String> groupIds) {
     calls.add('setGroups:$ticketId:${groupIds.join(',')}');
+    if (groupIds.any((id) => !eventGroups.any((g) => g['id'] == id))) return Future.error(ApiException(400, 'Unknown group'));
     return _writeGroups(ticketId, groupIds, true);
   }
 

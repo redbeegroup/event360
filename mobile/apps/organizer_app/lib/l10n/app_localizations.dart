@@ -1584,6 +1584,30 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Groups can no longer be changed for this event.'**
   String get groupsNotEditable;
+
+  /// No description provided for @groupsGone.
+  ///
+  /// In en, this message translates to:
+  /// **'That group no longer exists. The list has been refreshed.'**
+  String get groupsGone;
+
+  /// No description provided for @groupsMovedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved out of {group}'**
+  String groupsMovedOut(String group);
+
+  /// No description provided for @guestsCountGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'{group}: {inCount} of {total} checked in'**
+  String guestsCountGroup(String group, String inCount, String total);
+
+  /// No description provided for @guestsDetailFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the groups. Labels and the filter are hidden until it refreshes.'**
+  String get guestsDetailFailed;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

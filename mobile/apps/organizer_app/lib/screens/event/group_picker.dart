@@ -24,8 +24,15 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
   bool _busy = false;
   String? _error;
 
+  /// The ticks of groups the event still has, and whether they differ from what the guest has now (nothing to save otherwise).
+  bool get _changed {
+    final now = {for (final g in widget.groups) if (_ticked.contains(g.id)) g.id};
+    final before = {for (final g in widget.groups) if (widget.selected.contains(g.id)) g.id};
+    return now.length != before.length || !now.containsAll(before);
+  }
+
   Future<void> _save() async {
-    if (_busy) return;
+    if (_busy || !_changed) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -76,7 +83,7 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
             FilledButton(
               key: const Key('groupsSave'),
               style: E360Buttons.gold,
-              onPressed: _busy ? null : _save,
+              onPressed: _busy || !_changed ? null : _save,
               child: _busy
                   ? Row(mainAxisSize: MainAxisSize.min, children: [
                       const SizedBox(key: Key('groupsSaving'), width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),

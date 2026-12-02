@@ -54,6 +54,7 @@ void main() {
     expect(find.byKey(const Key('guestRow-a1')), findsOneWidget);
     expect(find.byKey(const Key('groupFilterAll')), findsNothing);
     expect(find.byKey(const Key('guestGroups-a1')), findsNothing);
+    expect(find.byKey(const Key('guestsDetailFailed')), findsOneWidget, reason: 'not mistaken for "no groups"');
     await openRow(tester, 'a1');
     expect(find.byKey(const Key('groupsChange')), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -93,13 +94,13 @@ void main() {
     expect(find.byKey(const Key('guestRow-a4')), findsOneWidget);
     expect(find.byKey(const Key('guestRow-a2')), findsNothing, reason: 'Press only');
     expect(find.byKey(const Key('guestRow-a3')), findsNothing);
-    expect(find.text('1 of 2 checked in'), findsOneWidget, reason: 'the header follows the list shown (a4 is in, a1 is not)');
+    expect(find.text('Speakers: 1 of 2 checked in'), findsOneWidget, reason: 'the header follows the list shown (a4 is in, a1 is not) and names the group');
     // The two existing filters work on the group's list.
     await tester.tap(find.byKey(const Key('guestFilterNotIn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('guestRow-a1')), findsOneWidget);
     expect(find.byKey(const Key('guestRow-a4')), findsNothing);
-    expect(find.text('1 of 2 checked in'), findsOneWidget);
+    expect(find.text('Speakers: 1 of 2 checked in'), findsOneWidget);
     await tester.tap(find.byKey(const Key('guestFilterNotIn')));
     await tester.enterText(find.byKey(const Key('guestSearch')), 'bo bo');
     await tester.pumpAndSettle();
@@ -120,10 +121,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a group that fails to load keeps the filter row, so All is still one tap away', (tester) async {
+  testWidgets('a group list that fails to load keeps the filter row, so All is still one tap away', (tester) async {
     final api = await open(tester);
-    api.eventGroups = [...api.eventGroups]; // unchanged; the server now says the group is gone (400)
-    api.eventGroups.removeWhere((g) => g['id'] == 'g2');
+    api.groupListError = ApiException(500, 'down');
     await tester.tap(find.byKey(const Key('groupFilter-g2')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('groupFilterAll')), findsOneWidget);
@@ -143,7 +143,9 @@ void main() {
     expect(tester.widget<CheckboxListTile>(find.byKey(const Key('groupTick-g1'))).value, isTrue);
     expect(tester.widget<CheckboxListTile>(find.byKey(const Key('groupTick-g2'))).value, isFalse);
     await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('groupTick-g1')));
+    await tester.pump();
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('groupsSave')));
     await tester.pumpAndSettle();
@@ -163,6 +165,7 @@ void main() {
     await tester.tap(find.byKey(const Key('groupsChange')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('groupsSave')));
     await tester.pump();
     expect(find.byKey(const Key('groupsSaving')), findsOneWidget);
@@ -236,6 +239,7 @@ void main() {
       await tester.tap(find.byKey(const Key('groupsChange')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('groupTick-g2')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('groupsSave')));
       await tester.pumpAndSettle();
       final t = lang == 'en' ? 'Groups can no longer be changed for this event.' : 'ဤပွဲအတွက် အုပ်စုများကို ပြောင်း၍ မရတော့ပါ။';
@@ -272,6 +276,7 @@ void main() {
     await tester.tap(find.byKey(const Key('groupsChange')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('groupTick-g1'))); // off
+    await tester.pump();
     await tester.tap(find.byKey(const Key('groupsSave')));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(10, 10));
@@ -303,4 +308,105 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  Future<void> pullToRefresh(WidgetTester tester) async {
+    await tester.fling(find.byType(ListView).first, const Offset(0, 400), 1000);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a group deleted in the portal while its filter is on: the list falls back to All and the chip goes', (tester) async {
+    final api = await open(tester);
+    await tester.tap(find.byKey(const Key('groupFilter-g2')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('guestRow-a2')), findsOneWidget);
+    final before = api.detailCalls;
+    api.eventGroups.removeWhere((g) => g['id'] == 'g2');
+    await pullToRefresh(tester);
+    expect(api.detailCalls, greaterThan(before), reason: 'pull to refresh fetches the event again');
+    expect(find.byKey(const Key('groupFilter-g2')), findsNothing);
+    expect(find.byKey(const Key('groupFilter-g1')), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.byKey(const Key('guestRow-a1')), findsOneWidget);
+    expect(find.byKey(const Key('guestRow-a3')), findsOneWidget, reason: 'All again');
+    expect(find.text('2 of 5 checked in'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('saving with a group that was deleted says so, fetches the event again and stops offering it', (tester) async {
+    final api = await open(tester);
+    await openRow(tester, 'a1');
+    await tester.tap(find.byKey(const Key('groupsChange')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    final before = api.detailCalls;
+    api.eventGroups.removeWhere((g) => g['id'] == 'g2');
+    await tester.tap(find.byKey(const Key('groupsSave')));
+    await tester.pumpAndSettle();
+    expect(find.text('That group no longer exists. The list has been refreshed.'), findsOneWidget);
+    expect(find.text('Something went wrong. Try again.'), findsNothing);
+    expect(api.detailCalls, greaterThan(before));
+    expect(find.byKey(const Key('groupTick-g2')), findsNothing);
+    expect(find.byKey(const Key('groupTick-g1')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final filtered in [false, true]) {
+    testWidgets('the guide switched off in the portal (${filtered ? 'filter on' : 'no filter'}): after a refresh no labels, filter or controls', (tester) async {
+      final api = await open(tester);
+      if (filtered) {
+        await tester.tap(find.byKey(const Key('groupFilter-g1')));
+        await tester.pumpAndSettle();
+      }
+      api.guide = false;
+      await pullToRefresh(tester);
+      expect(find.byKey(const Key('groupFilterAll')), findsNothing);
+      expect(find.byKey(const Key('guestGroups-a1')), findsNothing);
+      expect(find.byKey(const Key('guestRow-a1')), findsOneWidget);
+      expect(find.byKey(const Key('guestRow-a3')), findsOneWidget, reason: 'everyone again');
+      expect(find.text('Retry'), findsNothing);
+      await openRow(tester, 'a2');
+      expect(find.byKey(const Key('sheetGroups')), findsNothing);
+      expect(find.byKey(const Key('groupsChange')), findsNothing);
+      expect(find.byKey(const Key('groupsReset')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('a change that takes the guest out of the filtered group says so', (tester) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('groupFilter-g1')));
+    await tester.pumpAndSettle();
+    await openRow(tester, 'a1');
+    await tester.tap(find.byKey(const Key('groupsChange')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('groupTick-g1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('groupsSave')));
+    await tester.pumpAndSettle();
+    expect(find.text('Moved out of Speakers'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Save waits for a change; ticking back to what it was disables it again', (tester) async {
+    final api = await open(tester);
+    await openRow(tester, 'a1');
+    await tester.tap(find.byKey(const Key('groupsChange')));
+    await tester.pumpAndSettle();
+    bool enabled() => tester.widget<FilledButton>(find.byKey(const Key('groupsSave'))).onPressed != null;
+    expect(enabled(), isFalse);
+    await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(enabled(), isTrue);
+    await tester.tap(find.byKey(const Key('groupTick-g2')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
+    expect(api.calls.where((c) => c.startsWith('setGroups')), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
