@@ -711,4 +711,144 @@ run('Direct sales', () => {
       expect('directSales' in (await summary(plain)).body).toBe(false);
     });
   });
+  describe('reports', () => {
+    const csvRows = async (ev: Ev) => {
+      const text = (await http.get(`${base(ev)}/attendees.csv`).set(ev.org.O).expect(200)).text as string;
+      const [head, ...lines] = text.replace(/^\uFEFF/, '').split('\r\n').filter(Boolean);
+      const cols = head.split(',');
+      return lines.map((l) => Object.fromEntries(l.slice(1, -1).split('","').map((v, i) => [cols[i], v])));
+    };
+    const today = () => new Date(Date.now() + 6.5 * 3600e3).toISOString().slice(0, 10);
+    const daily = async (org: Org) => (await app.get(NotifyService).dailyFigures(today())).get(org.orgId);
+
+    it('direct-sale amounts are in no revenue, payout or daily figure', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Exclusions');
+      await http.post(`${base(ev)}/promo-codes`).set(org.O).send({ code: `DS${tag}`.slice(0, 24), kind: 'FIXED', value: 1_000 }).expect(201);
+      // online: a whole table (4 places) at 300,000 with a code, paid; 5 % commission
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '11'), promoCode: `DS${tag}`.slice(0, 24) }).expect(201);
+      await pay(B, o.body.id);
+      const D = await login();
+      const figures = async () => {
+        const sales = (await http.get(`${base(ev)}/sales`).set(org.O).expect(200)).body;
+        const dash = (await http.get(`${base(ev)}/dashboard`).set(org.O).expect(200)).body;
+        const sum = (await http.get(`/v1/organizations/${org.orgId}/payouts/summary`).set(org.O).expect(200)).body;
+        const bal = (await http.get('/v1/admin/finance/balances').set(A).expect(200)).body.find((b: any) => b.organizationId === org.orgId);
+        const orders = async (status?: string) =>
+          (await http.get(`/v1/organizations/${org.orgId}/events/${ev.id}/orders${status ? `?status=${status}` : ''}`).set(org.O).expect(200)).body.orders.map((x: any) => x.id);
+        const admin = (await http.get(`/v1/admin/finance/orders?q=${encodeURIComponent(`Exclusions ${tag}`)}`).set(A).expect(200)).body.map((x: any) => x.id);
+        const mine = (await http.get('/v1/me/orders').set(D).expect(200)).body.map((x: any) => x.id);
+        const promos = (await http.get(`${base(ev)}/promo-codes`).set(org.O).expect(200)).body.map((p: any) => [p.orders, p.revenueMmk, p.discountGivenMmk]);
+        return {
+          sales: { ...sales, ticketTypes: sales.ticketTypes.map((t: any) => [t.id, t.revenueMmk]), directSales: undefined },
+          dash: { ...dash.totals, ticketsSold: undefined, daily: dash.daily.map((d: any) => [d.day, d.orders, d.revenueMmk]) },
+          day: await daily(org),
+          sum: { earnedMmk: sum.earnedMmk, eventsNetMmk: sum.eventsNetMmk, reconciled: sum.reconciled, events: sum.events, paidOutMmk: sum.paidOutMmk },
+          bal: { orders: bal.orders, grossMmk: bal.grossMmk, refundedMmk: bal.refundedMmk, commissionMmk: bal.commissionMmk, paidOutMmk: bal.paidOutMmk },
+          owed: sum.owedMmk as number,
+          orders: { all: await orders(), paid: await orders('paid'), incomplete: await orders('incomplete') },
+          admin,
+          mine,
+          promos,
+        };
+      };
+      const before = await figures();
+      expect(before.sales).toMatchObject({ paidOrders: 1, grossMmk: 299_000 });
+      expect(before.day).toEqual({ orders: 1, tickets: 4, revenue: 299_000n });
+      // direct: a table and two rows typed 999,999 by D, and one cancelled (its typed amount must vanish too)
+      const t12 = await keysOf(ev.id, 'T', '12');
+      const d1 = await record(ev, sale([...t12, 'S:1:1', 'S:1:2'], { phone: D.phone, amountMmk: 999_999, expectedFeeMmk: 16_000 })).expect(201);
+      const d2 = await record(ev, sale(['S:2:1'], { phone: D.phone, amountMmk: 77_777, expectedFeeMmk: 500 })).expect(201);
+      await cancel(ev, d2.body.orderId, 'ON_SALE').expect(200);
+      const after = await figures();
+      // revenue, commission, payouts, daily notice, order lists, buyer's own lists, promo stats: all as before
+      expect(after.sales).toEqual(before.sales);
+      expect(after.dash).toEqual(before.dash);
+      expect(after.day).toEqual(before.day);
+      expect(after.sum).toEqual(before.sum);
+      expect(after.bal).toEqual(before.bal);
+      expect(after.orders).toEqual(before.orders);
+      expect(after.admin).toEqual(before.admin);
+      expect(after.admin).not.toContain(d1.body.orderId);
+      expect(after.mine).toEqual([]);
+      expect(after.promos).toEqual(before.promos);
+      // only the fee reaches what is owed, on its own line
+      expect(after.owed).toBe(before.owed - 16_000);
+      await http.get(`/v1/organizations/${org.orgId}/events/${ev.id}/orders/${d1.body.orderId}`).set(org.O).expect(404);
+      // the direct lines, apart
+      const sales = (await http.get(`${base(ev)}/sales`).set(org.O).expect(200)).body;
+      expect(sales.directSales).toEqual({ count: 1, places: 12, amountMmk: 999_999 });
+      const dash = (await http.get(`${base(ev)}/dashboard`).set(org.O).expect(200)).body;
+      expect(dash.directSales).toEqual({ count: 1, places: 12, amountMmk: 999_999 });
+      expect(dash.totals.ticketsSold).toBe(16); // places: 4 online + 12 direct
+      const sum = (await http.get(`/v1/organizations/${org.orgId}/payouts/summary`).set(org.O).expect(200)).body;
+      expect(sum.directSales).toEqual({ count: 1, amountMmk: 999_999, listedPriceMmk: 320_000, feesMmk: 16_000 });
+      // attendee CSV: no price on direct-sale tickets
+      const rows = await csvRows(ev);
+      const direct = rows.filter((r) => r.order === d1.body.orderId.slice(0, 8));
+      expect(direct).toHaveLength(12);
+      expect(direct.every((r) => r.price_mmk === '' && r.complimentary === '')).toBe(true);
+      // the buyer's tickets are still in My tickets
+      expect((await http.get('/v1/me/tickets').set(D).expect(200)).body.filter((t: any) => t.event.id === ev.id && t.status === 'VALID')).toHaveLength(12);
+      // an event without direct sales has no directSales keys
+      const plain = await ballroomEvent(org, 'Plain');
+      expect('directSales' in (await http.get(`${base(plain)}/sales`).set(org.O).expect(200)).body).toBe(false);
+      expect('directSales' in (await http.get(`${base(plain)}/dashboard`).set(org.O).expect(200)).body).toBe(false);
+    });
+
+    it('figures count places, not tables', async () => {
+      const org = await makeOrg();
+      const ev = await ballroomEvent(org, 'Places');
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: [...(await keysOf(ev.id, 'T', '11')), 'S:1:1'] }).expect(201);
+      await pay(B, o.body.id);
+      // the organizer's sales: the order counts 5 places, not 1 table + 1 seat
+      const sales = (await http.get(`${base(ev)}/sales`).set(org.O).expect(200)).body;
+      expect(sales.recent.find((x: any) => x.id === o.body.id).quantity).toBe(5);
+      expect(sales.ticketTypes.find((t: any) => t.id === ev.x)).toMatchObject({ sold: 1, quota: 12, unit: 'TABLE' });
+      expect('unit' in sales.ticketTypes.find((t: any) => t.id === ev.r)).toBe(false);
+      const list = (await http.get(`/v1/organizations/${org.orgId}/events/${ev.id}/orders`).set(org.O).expect(200)).body.orders;
+      expect(list.find((x: any) => x.id === o.body.id).quantity).toBe(5);
+      const detail = (await http.get(`/v1/organizations/${org.orgId}/events/${ev.id}/orders/${o.body.id}`).set(org.O).expect(200)).body;
+      expect(detail.quantity).toBe(5);
+      const table = detail.items.find((i: any) => i.ticketTypeId === ev.x);
+      expect(table).toMatchObject({ quantity: 1, unitPriceMmk: 300_000, unit: 'TABLE', tables: [{ key: 'T:11', label: 'Ballroom · Table 11', labelMy: expect.any(String), places: 4 }] });
+      expect(table.seats).toHaveLength(4);
+      const row = detail.items.find((i: any) => i.ticketTypeId === ev.r);
+      expect('unit' in row || 'tables' in row).toBe(false);
+      // attendee CSV: a 300,000 table is not 4 rows of 300,000
+      const rows = (await csvRows(ev)).filter((r) => r.order === o.body.id.slice(0, 8));
+      expect(rows.map((r) => r.price_mmk).sort()).toEqual(['', '', '', '', '10000']);
+      // dashboard and daily notice in places; totals across types from the seats
+      const dash = (await http.get(`${base(ev)}/dashboard`).set(org.O).expect(200)).body;
+      expect(dash.totals).toMatchObject({ orders: 1, ticketsSold: 5, capacity: 145, revenueMmk: 310_000 });
+      expect(dash.daily.reduce((n: number, d: any) => n + d.tickets, 0)).toBe(5);
+      expect(dash.ticketTypes.find((t: any) => t.id === ev.x)).toMatchObject({ sold: 1, quota: 12, unit: 'TABLE' });
+      expect(await daily(org)).toEqual({ orders: 1, tickets: 5, revenue: 310_000n });
+    });
+
+    it('sales milestones count places', async () => {
+      const org = await makeOrg();
+      const ev = await ballroomEvent(org, 'Milestones');
+      const notify = app.get(NotifyService);
+      const halfSold = async () => {
+        await notify.idle();
+        return prisma.notification.findMany({ where: { userId: org.ownerId, eventId: ev.id, kind: 'org_half_sold' } });
+      };
+      // all 20 row seats and the 11 by-the-seat places: 31 of 145 places (counting tables as 1 would say 31 of 43)
+      const rows = [...(await keysOf(ev.id, 'S', '1')), ...(await keysOf(ev.id, 'S', '2'))];
+      await record(ev, sale(rows)).expect(201);
+      await record(ev, sale([...(await keysOf(ev.id, 'V', 'A')), ...(await keysOf(ev.id, 'V', 'B'))])).expect(201);
+      expect(await halfSold()).toHaveLength(0);
+      expect((await prisma.event.findUniqueOrThrow({ where: { id: ev.id } })).salesMilestone).toBe(0);
+      // five whole tables more: 81 of 145
+      const five = (await Promise.all(['1', '2', '3', '4', '5'].map((t) => keysOf(ev.id, 'T', t)))).flat();
+      await record(ev, sale(five)).expect(201);
+      const n = await halfSold();
+      expect(n).toHaveLength(1);
+      expect(n[0].body).toContain('81 of 145');
+    });
+  });
 });

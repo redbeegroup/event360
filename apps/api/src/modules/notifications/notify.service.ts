@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { placeTotals } from '../seating/place-totals';
 import { FcmClient } from './fcm';
 import { PushSettingsService } from './settings.service';
 import { SmsService } from './sms.service';
@@ -429,10 +430,10 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async buildCheckSales(eventId: string, paid: boolean) {
-    const e = await this.prisma.event.findUnique({ where: { id: eventId }, include: { ticketTypes: { select: { sold: true, quota: true } } } });
+    const e = await this.prisma.event.findUnique({ where: { id: eventId } });
     if (!e) return;
-    const sold = e.ticketTypes.reduce((s, t) => s + t.sold, 0);
-    const quota = e.ticketTypes.reduce((s, t) => s + t.quota, 0);
+    // In places across all types (a TABLE type's counters count tables); direct-sale places are sold seats
+    const { soldPlaces: sold, capacityPlaces: quota } = await placeTotals(this.prisma, eventId);
     const pct = quota ? (sold / quota) * 100 : 0;
     const target = pct >= 100 ? 100 : pct >= 50 ? 50 : paid ? 1 : 0;
     if (target === 0 || e.salesMilestone >= target) return;
@@ -448,6 +449,27 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * One Myanmar day's sales per organization, for the daily notice: paid and free orders of the buyers' own
+   * checkouts (guest tickets and direct sales left out), tickets in places (a whole table counts its places).
+   */
+  async dailyFigures(day: string): Promise<Map<string, { orders: number; tickets: number; revenue: bigint }>> {
+    const from = new Date(`${day}T00:00:00.000Z`).getTime() - MMT_MS;
+    const orders = await this.prisma.order.findMany({
+      where: { status: { in: ['PAID', 'CONFIRMED'] }, channel: { notIn: ['COMP', 'DIRECT'] }, createdAt: { gte: new Date(from), lt: new Date(from + 86400e3) } },
+      select: { totalMmk: true, event: { select: { organizationId: true } }, items: { select: { quantity: true, seatKeys: true } } },
+    });
+    const byOrg = new Map<string, { orders: number; tickets: number; revenue: bigint }>();
+    for (const o of orders) {
+      const a = byOrg.get(o.event.organizationId) ?? { orders: 0, tickets: 0, revenue: 0n };
+      a.orders++;
+      a.tickets += o.items.reduce((s, i) => s + (i.seatKeys.length || i.quantity), 0);
+      a.revenue += o.totalMmk;
+      byOrg.set(o.event.organizationId, a);
+    }
+    return byOrg;
+  }
+
   /** 8 PM Myanmar time: one summary per organization that sold something today (once per day across replicas). */
   async sendDailySummaries(now = new Date(), force = false) {
     const mmt = new Date(now.getTime() + MMT_MS);
@@ -458,19 +480,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return 0; // another replica (or an earlier run) already sent today's
     }
-    const from = new Date(`${day}T00:00:00.000Z`).getTime() - MMT_MS;
-    const orders = await this.prisma.order.findMany({
-      where: { status: { in: ['PAID', 'CONFIRMED'] }, channel: { not: 'COMP' }, createdAt: { gte: new Date(from), lt: new Date(from + 86400e3) } },
-      select: { totalMmk: true, event: { select: { organizationId: true } }, items: { select: { quantity: true } } },
-    });
-    const byOrg = new Map<string, { orders: number; tickets: number; revenue: bigint }>();
-    for (const o of orders) {
-      const a = byOrg.get(o.event.organizationId) ?? { orders: 0, tickets: 0, revenue: 0n };
-      a.orders++;
-      a.tickets += o.items.reduce((s, i) => s + i.quantity, 0);
-      a.revenue += o.totalMmk;
-      byOrg.set(o.event.organizationId, a);
-    }
+    const byOrg = await this.dailyFigures(day);
     for (const [orgId, a] of byOrg) {
       const rev = Number(a.revenue).toLocaleString('en-US');
       await this.toOrg(orgId, {

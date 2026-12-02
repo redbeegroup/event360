@@ -27,6 +27,7 @@ import { commission, pickRule } from './fee';
 import { chooseDiscount, currentPrice, priceView } from './pricing';
 import { applyPromo, normalizeCode } from './promo';
 import { ACC, journal } from './ledger';
+import { directSalesOfEvent, linePlaces, NOT_REVENUE } from './revenue';
 import { directSalesView, orgFigures } from './payouts.service';
 import { KbzPayProvider } from './providers/kbzpay.provider';
 import { MockProvider } from './providers/mock.provider';
@@ -167,6 +168,7 @@ export type OrgOrderRow = {
   holdExpiresAt: Date | null;
   totalMmk: number;
   discountMmk: number;
+  /** Places (a whole table counts its places). */
   quantity: number;
   buyer: { name: string | null; phone: string | null };
 };
@@ -175,7 +177,17 @@ export type OrgOrderDetail = OrgOrderRow & {
   commissionMmk: number;
   promoCode: string | null;
   groupDiscountBp: number | null;
-  items: { ticketTypeId: string; name: string; nameMy: string | null; quantity: number; unitPriceMmk: number; seats: { label: string; labelMy: string | null }[] }[];
+  /** `unit` and `tables` only on whole-table lines (quantity counts tables, unitPriceMmk is per table). */
+  items: {
+    ticketTypeId: string;
+    name: string;
+    nameMy: string | null;
+    quantity: number;
+    unitPriceMmk: number;
+    seats: { label: string; labelMy: string | null }[];
+    unit?: 'TABLE';
+    tables?: TableInfo[];
+  }[];
   payments: { provider: string; status: string; createdAt: Date }[];
   refunds: { status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'MANUAL'; amountMmk: number; createdAt: Date; completedAt: Date | null }[];
   tickets: { total: number; valid: number; checkedIn: number; void: number };
@@ -191,7 +203,7 @@ function orgOrderRow(o: {
   holdExpiresAt: Date | null;
   totalMmk: bigint;
   discountMmk: bigint;
-  items: { quantity: number }[];
+  items: { quantity: number; seatKeys: string[] }[];
   user: { phone: string | null; displayName: string | null };
 }): OrgOrderRow {
   return {
@@ -204,7 +216,7 @@ function orgOrderRow(o: {
     holdExpiresAt: o.status === 'PENDING_PAYMENT' ? o.holdExpiresAt : null,
     totalMmk: mmk(o.totalMmk),
     discountMmk: mmk(o.discountMmk),
-    quantity: o.items.reduce((s, i) => s + i.quantity, 0),
+    quantity: o.items.reduce((s, i) => s + linePlaces(i), 0),
     buyer: { name: o.user.displayName, phone: maskPhone(o.user.phone) },
   };
 }
@@ -550,16 +562,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       : new Map<string, { label: string; labelMy: string | null; sectionKey: string; rowLabel: string }>();
     // Whole-table lines (a TABLE type sold with seats) also name their tables; other lines are as before
     const isTableLine = (i: (typeof o.items)[number]) => i.ticketType.unit === 'TABLE' && i.seatKeys.length > 0;
-    const tables = o.items.some(isTableLine) ? await this.seating.tablesOfEvent(o.eventId) : new Map<string, TableInfo>();
-    const tablesOf = (seatKeys: string[]): TableInfo[] => {
-      const out = new Map<string, TableInfo>();
-      for (const k of seatKeys) {
-        const s = labels.get(k);
-        const key = s ? tableKeyOf(s) : k.slice(0, k.lastIndexOf(':'));
-        if (!out.has(key)) out.set(key, tables.get(key) ?? { key, label: key, labelMy: key, places: seatKeys.filter((x) => x.startsWith(`${key}:`)).length });
-      }
-      return [...out.values()];
-    };
+    const tablesOf = await this.tableNamer(o.eventId, o.items.some(isTableLine), labels);
     const live = o.payments.find((p) => p.status === 'PENDING' || p.status === 'INITIATED');
     return {
       id: o.id,
@@ -588,9 +591,24 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** The tables a whole-table line's seats make up, named as on the map (a table missing from it: its key). */
+  private async tableNamer(eventId: string, needed: boolean, labels: ReadonlyMap<string, { sectionKey: string; rowLabel: string }>) {
+    const tables = needed ? await this.seating.tablesOfEvent(eventId) : new Map<string, TableInfo>();
+    return (seatKeys: string[]): TableInfo[] => {
+      const out = new Map<string, TableInfo>();
+      for (const k of seatKeys) {
+        const s = labels.get(k);
+        const key = s ? tableKeyOf(s) : k.slice(0, k.lastIndexOf(':'));
+        if (!out.has(key)) out.set(key, tables.get(key) ?? { key, label: key, labelMy: key, places: seatKeys.filter((x) => x.startsWith(`${key}:`)).length });
+      }
+      return [...out.values()];
+    };
+  }
+
+  /** The buyer's paid-side orders; direct sales are left out (there is no payment to act on; their tickets show in My tickets). */
   async myOrders(userId: string, pendingOnly: boolean) {
     const rows = await this.prisma.order.findMany({
-      where: { userId, ...(pendingOnly ? { status: 'PENDING_PAYMENT', holdExpiresAt: { gt: new Date() } } : { totalMmk: { gt: 0n } }) },
+      where: { userId, ...(pendingOnly ? { status: 'PENDING_PAYMENT', holdExpiresAt: { gt: new Date() } } : { totalMmk: { gt: 0n }, channel: { not: 'DIRECT' } }) },
       orderBy: { createdAt: 'desc' },
       take: 50,
       select: { id: true },
@@ -1085,6 +1103,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         ];
     const where: Prisma.OrderWhereInput = {
       totalMmk: { gt: 0n },
+      channel: { not: 'DIRECT' }, // no payment, nothing to refund: direct sales are reported per organizer instead
       ...(q.status ? { status: q.status as Prisma.EnumOrderStatusFilter['equals'] } : {}),
       ...(q.review ? { needsReview: true } : {}),
       ...(or.length ? { OR: or } : {}),
@@ -1204,22 +1223,35 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     if (!e) throw new NotFoundException('Event not found');
     // What each type actually earned: the frozen unit price of paid, non-comp order items
     const earned = new Map<string, bigint>();
-    for (const r of await this.prisma.orderItem.findMany({ where: { order: { eventId, status: 'PAID', channel: { not: 'COMP' } } }, select: { ticketTypeId: true, quantity: true, unitPriceMmk: true } })) {
+    for (const r of await this.prisma.orderItem.findMany({ where: { order: { eventId, status: 'PAID', channel: { notIn: NOT_REVENUE } } }, select: { ticketTypeId: true, quantity: true, unitPriceMmk: true } })) {
       earned.set(r.ticketTypeId, (earned.get(r.ticketTypeId) ?? 0n) + r.unitPriceMmk * BigInt(r.quantity));
     }
     const nowT = new Date();
-    const paid = await this.prisma.order.aggregate({ where: { eventId, status: 'PAID', totalMmk: { gt: 0n }, channel: { not: 'COMP' } }, _sum: { totalMmk: true, commissionMmk: true }, _count: true });
-    const refunded = await this.prisma.order.aggregate({ where: { eventId, status: 'REFUNDED', channel: { not: 'COMP' } }, _sum: { totalMmk: true }, _count: true });
+    const paid = await this.prisma.order.aggregate({ where: { eventId, status: 'PAID', totalMmk: { gt: 0n }, channel: { notIn: NOT_REVENUE } }, _sum: { totalMmk: true, commissionMmk: true }, _count: true });
+    const refunded = await this.prisma.order.aggregate({ where: { eventId, status: 'REFUNDED', channel: { notIn: NOT_REVENUE } }, _sum: { totalMmk: true }, _count: true });
     const recent = await this.prisma.order.findMany({
-      where: { eventId, status: { in: ['PAID', 'REFUNDED', 'PENDING_PAYMENT'] }, totalMmk: { gt: 0n }, channel: { not: 'COMP' } },
+      where: { eventId, status: { in: ['PAID', 'REFUNDED', 'PENDING_PAYMENT'] }, totalMmk: { gt: 0n }, channel: { notIn: NOT_REVENUE } },
       orderBy: { createdAt: 'desc' },
       take: 20,
       include: { user: { select: { phone: true, displayName: true } }, items: true },
     });
     const gross = paid._sum.totalMmk ?? 0n;
     const fee = paid._sum.commissionMmk ?? 0n;
+    const direct = await directSalesOfEvent(this.prisma, eventId);
     return {
-      ticketTypes: e.ticketTypes.map((t) => ({ id: t.id, name: t.name, nameMy: t.nameMy ?? null, ...priceView(t, nowT), quota: t.quota, sold: t.sold, held: t.held, offered: t.offered, revenueMmk: mmk(earned.get(t.id) ?? 0n) })),
+      // A TABLE type's counters count tables; `unit` says so (only on such types)
+      ticketTypes: e.ticketTypes.map((t) => ({
+        id: t.id,
+        name: t.name,
+        nameMy: t.nameMy ?? null,
+        ...(t.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}),
+        ...priceView(t, nowT),
+        quota: t.quota,
+        sold: t.sold,
+        held: t.held,
+        offered: t.offered,
+        revenueMmk: mmk(earned.get(t.id) ?? 0n),
+      })),
       paidOrders: paid._count,
       grossMmk: mmk(gross),
       commissionMmk: mmk(fee),
@@ -1231,9 +1263,11 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         status: o.status,
         createdAt: o.createdAt,
         totalMmk: mmk(o.totalMmk),
-        quantity: o.items.reduce((s, i) => s + i.quantity, 0),
+        quantity: o.items.reduce((s, i) => s + linePlaces(i), 0),
         buyer: o.user.displayName || maskPhone(o.user.phone),
       })),
+      // "Paid outside Event 360": on its own line, only when there are any (typed amounts, never revenue)
+      ...(direct ? { directSales: direct } : {}),
     };
   }
   /** Organizer order list: paid-side orders of one event, newest first, keyset paged. Buyer phone is always masked. */
@@ -1269,13 +1303,13 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         eventId,
         event: { organizationId },
         totalMmk: { gt: 0n },
-        channel: { not: 'COMP' },
+        channel: { notIn: NOT_REVENUE }, // a cancelled direct sale is not an incomplete payment
         status: { in: q.status ? ORG_ORDER_STATUSES[q.status] : Object.values(ORG_ORDER_STATUSES).flat() },
         ...(and.length ? { AND: and } : {}),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      include: { user: { select: { phone: true, displayName: true } }, items: { select: { quantity: true } } },
+      include: { user: { select: { phone: true, displayName: true } }, items: { select: { quantity: true, seatKeys: true } } },
     });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
@@ -1288,11 +1322,11 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   /** Organizer order detail; the order must belong to this event and the event to this organization (else 404). */
   async orgOrder(organizationId: string, eventId: string, orderId: string): Promise<OrgOrderDetail> {
     const o = await this.prisma.order.findFirst({
-      where: { id: orderId, eventId, event: { organizationId }, totalMmk: { gt: 0n }, channel: { not: 'COMP' } },
+      where: { id: orderId, eventId, event: { organizationId }, totalMmk: { gt: 0n }, channel: { notIn: NOT_REVENUE } },
       include: {
         user: { select: { phone: true, displayName: true } },
         promoCode: { select: { code: true } },
-        items: { include: { ticketType: { select: { name: true, nameMy: true } } } },
+        items: { include: { ticketType: { select: { name: true, nameMy: true, unit: true } } } },
         payments: { orderBy: { createdAt: 'desc' }, take: 5, select: { provider: true, status: true, createdAt: true } },
         refunds: { orderBy: { createdAt: 'desc' }, select: { status: true, amountMmk: true, createdAt: true, completedAt: true } },
       },
@@ -1300,8 +1334,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     if (!o) throw new NotFoundException('Order not found');
     const keys = o.items.flatMap((i) => i.seatKeys);
     const labels = keys.length
-      ? new Map((await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, select: { seatKey: true, label: true, labelMy: true } })).map((s) => [s.seatKey, s]))
-      : new Map<string, { label: string; labelMy: string | null }>();
+      ? new Map((await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, select: { seatKey: true, label: true, labelMy: true, sectionKey: true, rowLabel: true } })).map((s) => [s.seatKey, s]))
+      : new Map<string, { label: string; labelMy: string | null; sectionKey: string; rowLabel: string }>();
+    const isTableLine = (i: (typeof o.items)[number]) => i.ticketType.unit === 'TABLE' && i.seatKeys.length > 0;
+    const tablesOf = await this.tableNamer(eventId, o.items.some(isTableLine), labels);
     const counts = await this.prisma.ticket.groupBy({ by: ['status'], where: { orderId: o.id }, _count: true });
     const n = (...st: string[]) => counts.filter((c) => st.includes(c.status)).reduce((s, c) => s + c._count, 0);
     return {
@@ -1317,6 +1353,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         quantity: i.quantity,
         unitPriceMmk: mmk(i.unitPriceMmk),
         seats: i.seatKeys.map((k) => ({ label: labels.get(k)?.label ?? k, labelMy: labels.get(k)?.labelMy ?? null })),
+        ...(isTableLine(i) ? { unit: 'TABLE' as const, tables: tablesOf(i.seatKeys) } : {}),
       })),
       payments: o.payments.map((p) => ({ provider: p.provider, status: p.status, createdAt: p.createdAt })),
       refunds: o.refunds.map((r) => ({ status: r.status, amountMmk: mmk(r.amountMmk), createdAt: r.createdAt, completedAt: r.completedAt })),

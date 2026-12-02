@@ -8,6 +8,8 @@ import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
 import { maskPhone, mmk } from '../../common/util';
 import { priceView } from '../payments/pricing';
+import { directSalesOfEvent, linePlaces, NOT_REVENUE } from '../payments/revenue';
+import { placeTotals } from '../seating/place-totals';
 import { normalizeCode } from '../payments/promo';
 import { effectiveGroups } from '../events/conference-groups';
 import { PrismaService } from '../prisma/prisma.service';
@@ -78,7 +80,7 @@ export class OrgToolsService {
     const rows = await this.prisma.promoCode.findMany({ where: { eventId }, orderBy: { createdAt: 'desc' } });
     const stats = await this.prisma.order.groupBy({
       by: ['promoCodeId'],
-      where: { eventId, promoCodeId: { in: rows.map((r) => r.id) }, status: { in: ['PAID', 'CONFIRMED'] } },
+      where: { eventId, promoCodeId: { in: rows.map((r) => r.id) }, status: { in: ['PAID', 'CONFIRMED'] }, channel: { notIn: NOT_REVENUE } },
       _sum: { discountMmk: true, totalMmk: true },
       _count: true,
     });
@@ -162,9 +164,9 @@ export class OrgToolsService {
       where: { ticketType: { eventId } },
       orderBy: { createdAt: 'asc' },
       include: {
-        ticketType: { select: { name: true } },
+        ticketType: { select: { name: true, unit: true } },
         holder: { select: { displayName: true, phone: true } },
-        order: { select: { id: true, status: true, createdAt: true, discountMmk: true, groupDiscountBp: true, promoCode: { select: { code: true } }, items: { select: { ticketTypeId: true, unitPriceMmk: true } } } },
+        order: { select: { id: true, status: true, channel: true, createdAt: true, discountMmk: true, groupDiscountBp: true, promoCode: { select: { code: true } }, items: { select: { ticketTypeId: true, unitPriceMmk: true } } } },
         checkins: { where: { undoneAt: null, isDuplicate: false }, orderBy: { scannedAt: 'asc' }, take: 1 },
       },
     });
@@ -183,7 +185,13 @@ export class OrgToolsService {
         t.holder.displayName ?? '',
         maskPhone(t.holder.phone) ?? '',
         t.ticketType.name,
-        t.isComplimentary ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n), // the price charged, frozen on the order
+        // The price charged, frozen on the order; empty for a place at a whole table (its price is the table's, not the
+        // place's) and for a direct sale (the organizer's typed amount is no ticket's price)
+        t.isComplimentary
+          ? 0
+          : t.order.channel === 'DIRECT' || (t.ticketType.unit === 'TABLE' && t.seatKey)
+            ? ''
+            : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
         t.status,
         t.order.id.slice(0, 8),
         t.order.status,
@@ -208,8 +216,8 @@ export class OrgToolsService {
   async dashboard(orgId: string, eventId: string) {
     const e = await this.event(orgId, eventId);
     const orders = await this.prisma.order.findMany({
-      where: { eventId, channel: { not: 'COMP' }, status: { in: ['PAID', 'CONFIRMED', 'REFUNDED'] } },
-      select: { createdAt: true, paidAt: true, status: true, totalMmk: true, discountMmk: true, items: { select: { quantity: true } } },
+      where: { eventId, channel: { notIn: NOT_REVENUE }, status: { in: ['PAID', 'CONFIRMED', 'REFUNDED'] } },
+      select: { createdAt: true, paidAt: true, status: true, totalMmk: true, discountMmk: true, items: { select: { quantity: true, seatKeys: true } } },
     });
     const views = await this.prisma.eventDailyStat.findMany({ where: { eventId }, orderBy: { day: 'asc' } });
     const checkins = await this.prisma.checkin.findMany({ where: { eventId, undoneAt: null, isDuplicate: false }, select: { scannedAt: true, gate: true } });
@@ -221,7 +229,7 @@ export class OrgToolsService {
       if (o.status === 'REFUNDED') continue;
       const r = touch(ymd(o.paidAt ?? o.createdAt));
       r.orders++;
-      r.tickets += o.items.reduce((s, i) => s + i.quantity, 0);
+      r.tickets += o.items.reduce((s, i) => s + linePlaces(i), 0);
       r.revenueMmk += mmk(o.totalMmk);
     }
     for (const v of views) touch(v.day.toISOString().slice(0, 10)).views += v.views;
@@ -250,8 +258,9 @@ export class OrgToolsService {
 
     const live = orders.filter((o) => o.status !== 'REFUNDED');
     const totalViews = views.reduce((s, v) => s + v.views, 0);
-    const sold = e.ticketTypes.reduce((s, t) => s + t.sold, 0);
-    const quota = e.ticketTypes.reduce((s, t) => s + t.quota, 0);
+    // Totals across types in places (a TABLE type's counters count tables); direct-sale places are sold seats
+    const { soldPlaces: sold, capacityPlaces: quota } = await placeTotals(this.prisma, eventId);
+    const direct = await directSalesOfEvent(this.prisma, eventId);
     const seatRows = await this.prisma.$queryRaw<{ ticket_type_id: string; available: number; held: number; offered: number; guest: number; sold: number; comp: number }[]>`
       SELECT s.ticket_type_id,
         count(*) FILTER (WHERE s.status = 'AVAILABLE')::int AS available,
@@ -279,7 +288,17 @@ export class OrgToolsService {
       daily: series,
       checkinsByQuarterHour: [...buckets.entries()].sort().map(([at, count]) => ({ at, count })),
       checkinsByGate: [...gates.entries()].sort((a, b) => b[1] - a[1]).map(([gate, count]) => ({ gate, count })),
-      ticketTypes: e.ticketTypes.map((t) => ({ id: t.id, name: t.name, sold: t.sold, quota: t.quota, ...priceView(t, new Date()), ...(seatsByType.has(t.id) ? { seats: seatsByType.get(t.id) } : {}) })),
+      ticketTypes: e.ticketTypes.map((t) => ({
+        id: t.id,
+        name: t.name,
+        ...(t.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}), // sold and quota count tables
+        sold: t.sold,
+        quota: t.quota,
+        ...priceView(t, new Date()),
+        ...(seatsByType.has(t.id) ? { seats: seatsByType.get(t.id) } : {}),
+      })),
+      // "Paid outside Event 360": count, places and the typed amount, only when there are any
+      ...(direct ? { directSales: direct } : {}),
     };
   }
 }
