@@ -14,7 +14,7 @@ import { tableKeyOfSeatKey } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { endPlaybackWithoutTicket } from '../streaming/entitlement';
 import { SEATED_TX, shareLockEvent } from '../seating/seat-claims';
-import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, placeChanged, PlaceRead, placeState, PlaceState } from './hosting';
+import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, DAILY_TEXTS_PER_NUMBER, placeChanged, PlaceTextAsk, PlaceRead, placeState, PlaceState } from './hosting';
 import { SendPlacesDto, SendPlaceToDto } from './places.dto';
 import { TicketsService } from './tickets.service';
 
@@ -193,19 +193,32 @@ export class PlacesService {
    * against the host's 30 a day — whether or not its guest turns out to need a text (one with the app's push gets
    * none). So the count, the place's texts left and today's texts left never tell the host who has the app; only
    * requested texts are counted, never sent ones. Past 30 a day: 429 DAILY_TEXTS_LIMIT and the whole request rolls
-   * back. Returns the asked places; the texts go out after the commit (`NotifyService.placeTexts`).
+   * back.
+   *
+   * Each receiving number may be asked at most `DAILY_TEXTS_PER_NUMBER` texts a day across all hosts, counted here
+   * once per guest per request (`place_texts_to:all:<guestId>`, also when the guest turns out to have push). A guest
+   * past it is left out of the answer, nothing else changes: the host's counts and the place's texts left go up
+   * exactly as for any ask, and the request answers the same.
+   *
+   * Returns the (place, guest) pairs to text after the commit (`NotifyService.placeTexts`), which texts a guest only
+   * while they still hold that place.
    */
-  async askTexts(tx: Tx, userId: string, ticketIds: string[], alsoText: boolean): Promise<string[]> {
-    if (!alsoText || !ticketIds.length) return [];
+  async askTexts(tx: Tx, userId: string, wanted: PlaceTextAsk[], alsoText: boolean): Promise<PlaceTextAsk[]> {
+    if (!alsoText || !wanted.length) return [];
     const perPlace = await this.textsPerPlace();
     if (!perPlace) return [];
-    const asked = (await tx.ticket.findMany({ where: { id: { in: ticketIds }, shareSmsCount: { lt: perPlace } }, select: { id: true }, orderBy: { id: 'asc' } })).map((t) => t.id);
+    const open = new Set((await tx.ticket.findMany({ where: { id: { in: wanted.map((w) => w.ticketId) }, shareSmsCount: { lt: perPlace } }, select: { id: true } })).map((t) => t.id));
+    const asked = wanted.filter((w) => open.has(w.ticketId)).sort((a, b) => (a.ticketId < b.ticketId ? -1 : 1));
     if (!asked.length) return [];
     if ((await countToday(tx, PlacesService.textsKey(userId), asked.length)) > DAILY_PLACE_TEXTS) {
       throw new HttpException({ message: `At most ${DAILY_PLACE_TEXTS} texts can be sent in a day`, reasonCode: 'DAILY_TEXTS_LIMIT' }, HttpStatus.TOO_MANY_REQUESTS);
     }
-    await tx.ticket.updateMany({ where: { id: { in: asked } }, data: { shareSmsCount: { increment: 1 } } });
-    return asked;
+    await tx.ticket.updateMany({ where: { id: { in: asked.map((a) => a.ticketId) } }, data: { shareSmsCount: { increment: 1 } } });
+    const allowed = new Set<string>();
+    for (const g of [...new Set(asked.map((a) => a.guestId))].sort()) {
+      if ((await countToday(tx, `place_texts_to:all:${g}`)) <= DAILY_TEXTS_PER_NUMBER) allowed.add(g);
+    }
+    return asked.filter((a) => allowed.has(a.guestId));
   }
 
   private static textsKey(userId: string) {
@@ -258,7 +271,7 @@ export class PlacesService {
       const texts = await this.askTexts(
         tx,
         userId,
-        wanted.map((p) => p.ticketId),
+        wanted.map((p) => ({ ticketId: p.ticketId, guestId: ids.get(p.phone)! })),
         !!dto.alsoText,
       );
       return { guests: [...new Set(wanted.map((p) => ids.get(p.phone)!))], texts };
@@ -304,7 +317,7 @@ export class PlacesService {
       const back = await PlacesService.takeBackOne(tx, readOf(t));
       const guestId = ids.get(phone)!;
       await PlacesService.sendOne(tx, userId, back, guestId, PlacesService.typedName(dto.name), new Date());
-      return { newGuest: guestId, texts: await this.askTexts(tx, userId, [ticketId], !!dto.alsoText) };
+      return { newGuest: guestId, texts: await this.askTexts(tx, userId, [{ ticketId, guestId }], !!dto.alsoText) };
     }, SEATED_TX);
     if (newGuest !== t.holderUserId) {
       await endPlaybackWithoutTicket(this.prisma, eventId, [t.holderUserId]);

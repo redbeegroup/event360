@@ -1,88 +1,75 @@
-import { appUrl, DEFAULT_APP_URL, firstName, isPlainLatin, PLACE_TEXT_MAX, placeText } from './place-texts';
+import { appUrl, DEFAULT_APP_URL, isPlainTitle, PLACE_TEXT_MAX, placeText } from './place-texts';
 
 /** GSM 03.38 basic character set (one septet each): what fits one SMS part of 160 characters. */
 const GSM_BASIC = /^[A-Za-z0-9 @£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà]*$/;
 const URL = 'https://app.event360.app';
 const LINK = `${URL}/#/tickets`;
+const GENERIC = `Event 360: You were sent a place. Open: ${LINK}`;
 
 describe('place texts', () => {
-  it('English text with name and title, one GSM part', () => {
-    const t = placeText('Aung', 'Rotary Charity Gala 2026', URL);
-    expect(t).toBe(`Event 360: Aung sent you a place for Rotary Charity Gala 2026. Open: ${LINK}`);
+  it('English text with the title, one GSM part, no host name ever', () => {
+    const t = placeText('Rotary Charity Gala 2026', URL);
+    expect(t).toBe(`Event 360: You were sent a place for Rotary Charity Gala 2026. Open: ${LINK}`);
     expect(t.length).toBeLessThanOrEqual(160);
     expect(t).toMatch(GSM_BASIC);
+    // the composer takes no name: there is nothing a host can type into the text
+    expect(placeText.length).toBe(2);
   });
 
-  it('a Myanmar title is left out, the name stays', () => {
-    expect(placeText('Aung', 'နှစ်သစ်ကူး ပွဲတော်', URL)).toBe(`Event 360: Aung sent you a place. Open: ${LINK}`);
+  it('the final templates and their lengths with the default address', () => {
+    expect(GENERIC).toBe('Event 360: You were sent a place. Open: https://app.event360.app/#/tickets');
+    expect(GENERIC).toHaveLength(74);
+    expect(placeText('', URL)).toBe(GENERIC);
+    // the fixed part around a title: 79 characters, so a title may be up to 81
+    expect(`Event 360: You were sent a place for . Open: ${LINK}`).toHaveLength(79);
   });
 
-  it('a Myanmar name is left out, the title stays', () => {
-    expect(placeText('အောင်', 'New Year Gala', URL)).toBe(`Event 360: You were sent a place for New Year Gala. Open: ${LINK}`);
+  it('a Myanmar title is left out', () => {
+    expect(placeText('နှစ်သစ်ကူး ပွဲတော်', URL)).toBe(GENERIC);
   });
 
-  it('both Myanmar, or neither given: the generic sentence', () => {
-    const generic = `Event 360: You were sent a place. Open: ${LINK}`;
-    expect(placeText('အောင်', 'နှစ်သစ်ကူး', URL)).toBe(generic);
-    expect(placeText(null, '', URL)).toBe(generic);
-    expect(placeText('  ', '   ', URL)).toBe(generic);
+  it('a title with anything but letters, digits and spaces is left out (links, handles, numbers with punctuation)', () => {
+    for (const bad of ['claim-prize.xyz', 'Gala at bit.ly/x', '@winner', 'Call 09-450001234', 'Gala & Dinner', "Mya's Night", 'Gala, Night', 'Gala 🎉', 'Café Night', 'Gala\nNight', 'Gala_Night', 'Gala{x}', 'Vol. 2']) {
+      expect(placeText(bad, URL)).toBe(GENERIC);
+    }
   });
 
   it('a 150-character title is dropped', () => {
-    const title = 'A'.repeat(150);
-    expect(placeText('Aung', title, URL)).toBe(`Event 360: Aung sent you a place. Open: ${LINK}`);
+    expect(placeText('A'.repeat(150), URL)).toBe(GENERIC);
   });
 
   it('exactly 160 is kept; 161 drops the title', () => {
-    const fixed = `Event 360: Aung sent you a place for . Open: ${LINK}`.length;
+    const fixed = `Event 360: You were sent a place for . Open: ${LINK}`.length;
     const fits = 'T'.repeat(160 - fixed);
-    const t = placeText('Aung', fits, URL);
+    const t = placeText(fits, URL);
     expect(t).toHaveLength(160);
     expect(t).toContain(fits);
-    expect(placeText('Aung', `${fits}x`, URL)).toBe(`Event 360: Aung sent you a place. Open: ${LINK}`);
+    expect(placeText(`${fits}x`, URL)).toBe(GENERIC);
   });
 
-  it('too long: the title goes first, then the name', () => {
-    const title = 'T'.repeat(60);
-    expect(placeText('N'.repeat(60), title, URL)).toBe(`Event 360: ${'N'.repeat(60)} sent you a place. Open: ${LINK}`);
-    // a name that does not fit even alone: the title comes back without it
-    expect(placeText('N'.repeat(130), title, URL)).toBe(`Event 360: You were sent a place for ${title}. Open: ${LINK}`);
-  });
-
-  it('other characters outside plain Latin drop the part (emoji, accents, quotes, newlines)', () => {
-    for (const bad of ['Gala 🎉', 'Café Night', 'Gala "2026"', 'Gala\nNight', 'Gala_Night', 'Gala{x}']) {
-      expect(placeText('Aung', bad, URL)).toBe(`Event 360: Aung sent you a place. Open: ${LINK}`);
-    }
-    expect(placeText('Ko Aung', "Mya's Q&A - Part 1, Vol. 2", URL)).toBe(`Event 360: Ko Aung sent you a place for Mya's Q&A - Part 1, Vol. 2. Open: ${LINK}`);
-  });
-
-  it('a trailing full stop of the title is not doubled; spaces are collapsed', () => {
-    expect(placeText('Aung', '  Gala   Night. ', URL)).toBe(`Event 360: Aung sent you a place for Gala Night. Open: ${LINK}`);
+  it('spaces are collapsed and trimmed', () => {
+    expect(placeText('  Gala   Night  ', URL)).toBe(`Event 360: You were sent a place for Gala Night. Open: ${LINK}`);
   });
 
   it('never longer than 160, always plain GSM, for any input', () => {
-    const parts = [null, '', 'Aung', 'အောင်', 'N'.repeat(200), "O'Brien", 'Ma-Hla'];
-    const titles = ['', 'Gala', 'T'.repeat(100), 'T'.repeat(160), 'နှစ်သစ်', 'Gala 🎉', 'x'.repeat(1000)];
-    for (const n of parts) for (const t of titles) for (const u of [URL, 'https://app.dev.event360.app', `https://${'x'.repeat(200)}.app`]) {
-      const s = placeText(n, t, u);
+    const titles = ['', 'Gala', 'T'.repeat(81), 'T'.repeat(82), 'T'.repeat(160), 'နှစ်သစ်', 'Gala 🎉', 'x'.repeat(1000), 'claim-prize.xyz'];
+    for (const t of titles) for (const u of [URL, 'https://app.dev.event360.app', `https://${'x'.repeat(200)}.app`]) {
+      const s = placeText(t, u);
       expect(s.length).toBeLessThanOrEqual(PLACE_TEXT_MAX);
       expect(s).toMatch(GSM_BASIC);
-      expect(s.startsWith('Event 360: ')).toBe(true);
+      expect(s.startsWith('Event 360: You were sent a place')).toBe(true);
     }
+    // only an unusable address gets the text without a link
+    expect(placeText('Gala', `https://${'x'.repeat(200)}.app`)).toBe('Event 360: You were sent a place. Open the Event 360 app to see it.');
   });
 
-  it('isPlainLatin', () => {
-    expect(isPlainLatin("Ko Aung & Ma Hla, Jr.-'1'")).toBe(true);
-    expect(isPlainLatin('')).toBe(false);
-    expect(isPlainLatin('အောင်')).toBe(false);
-    expect(isPlainLatin('Zoë')).toBe(false);
-  });
-
-  it('firstName: the first word of the profile name, null without one', () => {
-    expect(firstName('Aung Kyaw Moe')).toBe('Aung');
-    expect(firstName('  Mya  ')).toBe('Mya');
-    expect(firstName(null)).toBeNull();
-    expect(firstName('   ')).toBeNull();
+  it('isPlainTitle: letters, digits and spaces only', () => {
+    expect(isPlainTitle('Gala Night 2026')).toBe(true);
+    expect(isPlainTitle('')).toBe(false);
+    expect(isPlainTitle('Gala.')).toBe(false);
+    expect(isPlainTitle('a/b')).toBe(false);
+    expect(isPlainTitle('အောင်')).toBe(false);
+    expect(isPlainTitle('Zoë')).toBe(false);
   });
 
   it('appUrl: APP_URL without a trailing slash, else the default', () => {

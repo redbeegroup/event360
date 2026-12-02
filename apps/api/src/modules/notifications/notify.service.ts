@@ -4,8 +4,9 @@ import { maskPhone } from '../../common/util';
 import { linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { PrismaService } from '../prisma/prisma.service';
 import { placeTotals } from '../seating/place-totals';
-import { LIVE_SQL } from '../tickets/hosting';
-import { appUrl, firstName, placeText } from '../tickets/place-texts';
+import { countToday } from '../community/daily-limit';
+import { LIVE_SQL, PLATFORM_DAILY_PLACE_TEXTS, PLATFORM_TEXTS_KEY, type PlaceTextAsk } from '../tickets/hosting';
+import { appUrl, placeText } from '../tickets/place-texts';
 import { FcmClient } from './fcm';
 import { PushSettingsService } from './settings.service';
 import { SmsService } from './sms.service';
@@ -328,23 +329,24 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The host's opt-in text (plan decision 12), after the send committed: for the places a text was asked for
-   * (`PlacesService.askTexts`), each guest without the buyer app's push (no `user_app` device with a token, or the
-   * platform's push switched off) gets one text, however many of the places are theirs. Only while SMS is enabled;
-   * a place that changed hands meanwhile is skipped; never to the host. Logged like every notice text (number
-   * masked, no body); a provider failure is only logged.
+   * The host's opt-in text (plan decision 12), after the send committed: for the (place, guest) pairs a text was
+   * asked for (`PlacesService.askTexts`), a guest who still holds that place from a host and has no buyer-app push
+   * (no `user_app` device with a token, or the platform's push switched off) gets one text, however many of the
+   * places are theirs. A place that moved on meanwhile texts nobody; never the host. Only while SMS is enabled and
+   * under the platform's daily ceiling (counted per text about to be sent; past it texts are dropped with one
+   * warning line a day). Logged like every notice text (number masked, no body); a provider failure is only logged.
    */
-  placeTexts(ticketIds: string[]) {
-    return this.background(this.sendPlaceTexts(ticketIds));
+  placeTexts(asked: PlaceTextAsk[]) {
+    return this.background(this.sendPlaceTexts(asked));
   }
 
-  private async sendPlaceTexts(ticketIds: string[]) {
-    if (!ticketIds.length) return;
+  private async sendPlaceTexts(asked: PlaceTextAsk[]) {
+    if (!asked.length) return;
     const cfg = await this.sms.settingsConfig();
     if (!cfg?.enabled) return;
     const places = await this.prisma.ticket.findMany({
-      where: { id: { in: ticketIds }, status: 'VALID', hostUserId: { not: null } },
-      select: { holderUserId: true, hostUserId: true, holder: { select: { phone: true } }, host: { select: { displayName: true } }, ticketType: { select: { event: { select: { title: true } } } } },
+      where: { OR: asked.map((a) => ({ id: a.ticketId, holderUserId: a.guestId })), status: 'VALID', hostUserId: { not: null } },
+      select: { holderUserId: true, hostUserId: true, holder: { select: { phone: true } }, ticketType: { select: { event: { select: { title: true } } } } },
     });
     const guests = new Map(places.filter((t) => t.holderUserId !== t.hostUserId && t.holder.phone).map((t) => [t.holderUserId, t]));
     if (!guests.size) return;
@@ -354,8 +356,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     );
     for (const [guestId, t] of guests) {
       if (withPush.has(guestId)) continue;
-      const text = placeText(firstName(t.host?.displayName), t.ticketType.event.title, appUrl());
-      await this.sms.send(t.holder.phone!, text, 'notify', cfg).catch(() => undefined);
+      const sentToday = await countToday(this.prisma, PLATFORM_TEXTS_KEY);
+      if (sentToday > PLATFORM_DAILY_PLACE_TEXTS) {
+        if (sentToday === PLATFORM_DAILY_PLACE_TEXTS + 1) this.logger.warn(`place texts: the platform ceiling of ${PLATFORM_DAILY_PLACE_TEXTS} a day is reached; no more today`);
+        continue;
+      }
+      await this.sms.send(t.holder.phone!, placeText(t.ticketType.event.title, appUrl()), 'notify', cfg).catch(() => undefined);
     }
   }
 

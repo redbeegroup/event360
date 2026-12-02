@@ -15,6 +15,23 @@ export const DAILY_PLACES_SENT = 100;
 export const DAILY_PLACE_CHANGES = 100;
 /** Texts one host may ask for in a Myanmar day, across events (`place_texts:all:<userId>`). */
 export const DAILY_PLACE_TEXTS = 30;
+/**
+ * Texts of this kind one receiving number may be asked for in a Myanmar day, across all hosts
+ * (`place_texts_to:all:<guestUserId>`, one per guest per request). Counted when asked, so it tells nobody anything;
+ * past it the request goes on as usual and the text is simply not sent.
+ */
+export const DAILY_TEXTS_PER_NUMBER = 2;
+/**
+ * Safety ceiling: texts of this kind the whole platform sends in a Myanmar day (`PLATFORM_TEXTS_KEY`). Counted when
+ * a text is about to be sent; past it texts are silently not sent (one warning line a day), requests still succeed.
+ */
+export const PLATFORM_DAILY_PLACE_TEXTS = 500;
+export const PLATFORM_TEXTS_KEY = 'place_texts:platform';
+/** A guest a text was asked for, for one place: the text goes only while that guest still holds that place. */
+export interface PlaceTextAsk {
+  ticketId: string;
+  guestId: string;
+}
 
 export type PlaceState = 'NOT_SENT' | 'SENT' | 'OPENED' | 'ARRIVED' | 'GIVEN_AWAY';
 

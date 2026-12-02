@@ -10,6 +10,7 @@ import { countToday } from '../src/modules/community/daily-limit';
 import { FcmClient } from '../src/modules/notifications/fcm';
 import { PushSettingsService, SettingsService, type SmsConfig } from '../src/modules/notifications/settings.service';
 import { loggedSmsNumber, SmsService } from '../src/modules/notifications/sms.service';
+import { DAILY_TEXTS_PER_NUMBER, PLATFORM_DAILY_PLACE_TEXTS, PLATFORM_TEXTS_KEY } from '../src/modules/tickets/hosting';
 import { appUrl } from '../src/modules/tickets/place-texts';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
 import { uniquePhone } from './unique-phone';
@@ -58,6 +59,16 @@ run('Sharing: texts', () => {
       return { status: 200, text: async () => '{}' };
     });
   });
+  /** Today's platform-wide count of these texts: this suite starts it from 0 (and puts it back afterwards). */
+  let platformBefore = 0;
+  const setPlatformCount = async (n: number) => {
+    await ctx.prisma.$executeRaw`DELETE FROM community_daily_counters WHERE key = ${PLATFORM_TEXTS_KEY}`;
+    if (n > 0) await countToday(ctx.prisma, PLATFORM_TEXTS_KEY, n);
+  };
+  beforeAll(async () => {
+    platformBefore = (await ctx.prisma.$queryRaw<{ count: number }[]>`SELECT count FROM community_daily_counters WHERE key = ${PLATFORM_TEXTS_KEY} ORDER BY day DESC LIMIT 1`)[0]?.count ?? 0;
+    await setPlatformCount(0);
+  });
   afterEach(() => {
     smsCfg = { ...BASE };
     pushOn = true;
@@ -66,6 +77,8 @@ run('Sharing: texts', () => {
   });
   afterAll(async () => {
     await ctx?.notify.idle();
+    // the platform's count for today goes back to what it was before this suite
+    if (ctx) await setPlatformCount(platformBefore);
     jest.restoreAllMocks();
     await ctx?.close();
   });
@@ -124,7 +137,8 @@ run('Sharing: texts', () => {
 
   it('a guest with push gets no text', async () => {
     const T = await ctx.tableEvent();
-    await named(T.host, 'Aung Kyaw Moe');
+    // a profile name is free text: it never goes into the text
+    await named(T.host, 'claim-prize.xyz Call-09450001234');
     const [GP, GN] = [await withPush(), await ctx.login()];
     const from = texts.length;
     const r = await send(
@@ -144,7 +158,8 @@ run('Sharing: texts', () => {
     const got = textsTo(GN.phone, from);
     expect(got).toHaveLength(1);
     const title = (await ctx.prisma.event.findUniqueOrThrow({ where: { id: T.eventId } })).title;
-    expect(got[0].text).toBe(`Event 360: Aung sent you a place for ${title}. Open: ${appUrl()}/#/tickets`);
+    expect(got[0].text).toBe(`Event 360: You were sent a place for ${title}. Open: ${appUrl()}/#/tickets`);
+    expect(got[0].text).not.toMatch(/claim|0945/);
     expect(got[0].text).toContain('/#/tickets');
     expect(notifyTexts(from)).toHaveLength(1);
     // both places count as asked
@@ -170,10 +185,15 @@ run('Sharing: texts', () => {
     expect(textsTo(GN.phone, from)).toHaveLength(1);
     // a number nobody has signed in with has no push: texted too
     expect(textsTo(typed, from)).toHaveLength(1);
-    // no profile name: the generic opening
     expect(textsTo(typed, from)[0].text).toMatch(/^Event 360: You were sent a place for /);
+    // a title that could carry a link: the generic sentence
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { title: 'Win at claim-prize.xyz' } });
+    const G2 = await ctx.login();
+    const mark = texts.length;
+    await send(T.host, T.eventId, [{ ticketId: T.places[4], phone: G2.phone }], true);
+    expect(textsTo(G2.phone, mark).map((t) => t.text)).toEqual([`Event 360: You were sent a place. Open: ${appUrl()}/#/tickets`]);
     expect(await counts(T.places.slice(0, 4))).toEqual([1, 1, 1, 1]);
-    expect(await counter(todayKey(T.host))).toBe(4);
+    expect(await counter(todayKey(T.host))).toBe(5);
   });
 
   it('push off: every asked place is texted', async () => {
@@ -391,5 +411,84 @@ run('Sharing: texts', () => {
     expect(failed[0]).toMatchObject({ purpose: 'notify', status: 'failed' });
     expect(failed[0].error).not.toContain('Event 360:');
     expect(await counts(T.places.slice(0, 2))).toEqual([1, 1]);
+  });
+
+  it('at most 2 texts a day to one number, across hosts; the host cannot tell', async () => {
+    const [A, B, C] = [await ctx.tableEvent(), await ctx.tableEvent(), await ctx.tableEvent()];
+    const G = await ctx.login();
+    const from = texts.length;
+    await send(A.host, A.eventId, [{ ticketId: A.places[0], phone: G.phone }], true);
+    await send(B.host, B.eventId, [{ ticketId: B.places[0], phone: G.phone }], true);
+    expect(textsTo(G.phone, from)).toHaveLength(DAILY_TEXTS_PER_NUMBER);
+    // a third host asks: the same answer, the same counts and texts left as any ask; no text goes out
+    const r = await send(
+      C.host,
+      C.eventId,
+      [
+        { ticketId: C.places[0], phone: G.phone },
+        { ticketId: C.places[1], phone: G.phone },
+      ],
+      true,
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, places: 2 });
+    expect(textsTo(G.phone, from)).toHaveLength(2);
+    expect(await counts(C.places.slice(0, 2))).toEqual([1, 1]);
+    expect(await counter(todayKey(C.host))).toBe(2);
+    const v = await view(C.host, C.eventId);
+    expect(v.places.filter((p: any) => p.state === 'SENT').map((p: any) => p.textsLeft)).toEqual([1, 1]);
+    expect(v.textsLeftToday).toBe(28);
+    // counted per request asked, whether or not it was sent
+    expect(await counter(`place_texts_to:all:${G.user.id}`)).toBe(3);
+  });
+
+  it('the text goes only to the guest it was asked for', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    const p = T.places[0];
+    // hold the background step until the place has moved on
+    const held: Parameters<typeof ctx.notify.placeTexts>[0][] = [];
+    const spy = jest.spyOn(ctx.notify, 'placeTexts').mockImplementationOnce((asked) => {
+      held.push(asked);
+      return Promise.resolve();
+    });
+    const from = texts.length;
+    await send(T.host, T.eventId, [{ ticketId: p, phone: G1.phone }], true);
+    expect(held).toEqual([[{ ticketId: p, guestId: G1.user.id }]]);
+    expect((await act(T.host, T.eventId, p, 'send-to', { phone: G2.phone })).status).toBe(200);
+    spy.mockRestore();
+    await ctx.notify.placeTexts(held[0]);
+    await ctx.notify.idle();
+    expect(textsTo(G1.phone, from)).toHaveLength(0);
+    expect(textsTo(G2.phone, from)).toHaveLength(0);
+    // taken back and sent to the same guest again: that is still the guest it was asked for
+    await ctx.notify.placeTexts([{ ticketId: p, guestId: G2.user.id }]);
+    await ctx.notify.idle();
+    expect(textsTo(G2.phone, from)).toHaveLength(1);
+  });
+
+  it('a platform-wide ceiling of texts a day', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login()];
+    const warn = jest.spyOn(ctx.notify['logger'], 'warn');
+    try {
+      await setPlatformCount(PLATFORM_DAILY_PLACE_TEXTS - 1);
+      const from = texts.length;
+      await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G1.phone }], true);
+      expect(textsTo(G1.phone, from)).toHaveLength(1);
+      // the ceiling is reached: the requests still succeed and count for the host, nothing is sent
+      for (const [i, g] of [G2, G3].entries()) {
+        const r = await send(T.host, T.eventId, [{ ticketId: T.places[i + 1], phone: g.phone }], true);
+        expect(r.body).toEqual({ ok: true, places: 1 });
+      }
+      expect(notifyTexts(from)).toHaveLength(1);
+      expect(await counts(T.places.slice(0, 3))).toEqual([1, 1, 1]);
+      expect(await counter(todayKey(T.host))).toBe(3);
+      // one warning line for the day
+      expect(warn.mock.calls.filter(([m]) => String(m).includes('ceiling'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      await setPlatformCount(0);
+    }
   });
 });
