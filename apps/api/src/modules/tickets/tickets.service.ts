@@ -122,8 +122,9 @@ export class TicketsService {
         if (!byEvent.has(eventId)) byEvent.set(eventId, await seating.tablesOfEvent(eventId));
         const s = seatOf.get(t.id);
         const key = s ? tableKeyOf(s) : t.seatKey!.slice(0, t.seatKey!.lastIndexOf(':'));
-        const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: 0 };
         const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
+        // Without the table in the layout: its places on the order line, as the order view counts them
+        const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => k.startsWith(`${key}:`)).length || 1 };
         wholeTables.set(t.id, { ...info, priceMmk: mmk(line?.unitPriceMmk ?? 0n) });
       }
     }

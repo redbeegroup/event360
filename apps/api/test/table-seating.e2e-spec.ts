@@ -1016,6 +1016,66 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect(o.body.reasonCode).toBe('TABLE_NEEDS_SEATS');
     });
 
+    it('a late payment that got nothing does not count toward the table limit', async () => {
+      const ev = await tablesEvent('Late limit');
+      const B = await login();
+      const two = [...(await keysOf(ev.id, 'T', '1')), ...(await keysOf(ev.id, 'T', '2'))];
+      const o = await buy(ev.id, B, { seats: two }).expect(201);
+      const p = await startPay(B, o.body.id);
+      await expireHold(prisma, svc(), o.body.id);
+      // table 1 is guest-held meanwhile: the late payment goes to review, nothing issued
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: await keysOf(ev.id, 'T', '1'), label: 'VIP' }).expect(201);
+      await p.finish();
+      const late = await prisma.order.findUniqueOrThrow({ where: { id: o.body.id }, include: { tickets: true } });
+      expect(late).toMatchObject({ status: 'PAID', needsReview: true });
+      expect(late.tickets).toHaveLength(0);
+      // limit 2 per person: the buyer can still buy tables while the refund waits
+      await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '3') }).expect(201);
+    });
+
+    it('best available never offers more tables than one order can take', async () => {
+      const garden = {
+        width: 1200,
+        height: 600,
+        stage: { x: 450, y: 20, w: 300, h: 40, label: 'Stage' },
+        sections: [{ key: 'G', name: 'Garden', kind: 'TABLES', x: 100, y: 150, tables: Array.from({ length: 6 }, (_, i) => ({ label: String(i + 1), shape: 'ROUND', places: 12, x: 80 + i * 160, y: 100 })) }],
+      };
+      const version = await publishMap('Garden', garden);
+      const id = await newEvent('Garden');
+      const g = (await addType(id, { name: 'Garden table', priceMmk: 100_000, quota: 1, unit: 'TABLE', maxPerOrder: 5 })).id as string;
+      await http.put(`${seating(id)}/map`).set(O).send({ seatMapVersionId: version }).expect(200);
+      await assign(id, [{ sectionKey: 'G', ticketTypeId: g }]).expect(200);
+      await publish(id);
+      // 5 asked (within the limit of 5), 5 × 12 = 60 places: 4 tables (48 places) offered
+      const best = await http.post(`/v1/events/${id}/seats/best`).send({ ticketTypeId: g, quantity: 5 }).expect(200);
+      expect(best.body.seats).toHaveLength(48);
+      expect(new Set(best.body.seats.map((k: string) => k.split(':').slice(0, 2).join(':'))).size).toBe(4);
+      // and the offer checks out
+      const o = await buy(id, await login(), { seats: best.body.seats }).expect(201);
+      expect(o.body.items[0]).toMatchObject({ ticketTypeId: g, quantity: 4, unitPriceMmk: 100_000 });
+      expect(o.body.totalMmk).toBe(400_000);
+    });
+
+    it('promo preview applies the checkout caps and refuses tables by quantity', async () => {
+      const ev = await tablesEvent('Preview caps');
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'CAP10', kind: 'PERCENT', value: 10 }).expect(201);
+      const B = await login();
+      const check = (body: object) => http.post(`/v1/events/${ev.id}/promo-check`).set(B).send({ code: 'CAP10', ...body });
+      // 49 keys
+      const many = (await Promise.all(['1', '2', '3', '4', '5'].map((t) => keysOf(ev.id, 'T', t)))).flat();
+      await check({ seats: many.slice(0, 49) }).expect(400);
+      // 21 places not of a TABLE type (20 stalls + 1 by-the-seat place); 20 and a table are fine
+      const stalls = [...(await keysOf(ev.id, 'S', '1')), ...(await keysOf(ev.id, 'S', '2'))];
+      const r = await check({ seats: [...stalls, 'V:A:1'] }).expect(400);
+      expect(r.body.message).toMatch(/20/);
+      await check({ seats: [...stalls, ...(await keysOf(ev.id, 'T', '12'))] }).expect((x) => expect(x.status).toBeLessThan(300));
+      // a TABLE type by quantity: as checkout
+      const q = await check({ items: [{ ticketTypeId: ev.x, quantity: 1 }] }).expect(400);
+      expect(q.body.reasonCode).toBe('TABLE_NEEDS_SEATS');
+      const o = await buy(ev.id, B, { items: [{ ticketTypeId: ev.x, quantity: 1 }] }).expect(400);
+      expect(o.body.reasonCode).toBe('TABLE_NEEDS_SEATS');
+    });
+
     it('a client without the capability header gets the same answers', async () => {
       const ev = await tablesEvent('Caps');
       await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'CAPS10', kind: 'PERCENT', value: 10 }).expect(201);

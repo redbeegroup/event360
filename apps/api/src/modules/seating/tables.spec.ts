@@ -98,4 +98,15 @@ describe('bestTables', () => {
     expect(bestTables([...placesOf(a, 'x'), ...placesOf(b, 'x')], [a, b], stage, 'x', 1)).toEqual(['T:9:1', 'T:9:2']);
   });
   it('quantity below one: null', () => expect(bestTables(placesOf(near, 'x'), [near], stage, 'x', 0)).toBeNull());
+  it('never more tables than fit 48 places: five 12-place tables asked, four offered', () => {
+    const big = Array.from({ length: 6 }, (_, i) => outline(`T:${i + 1}`, 100, 100 + i * 100, 12));
+    const states = big.flatMap((o) => placesOf(o, 'x'));
+    const out = bestTables(states, big, stage, 'x', 5)!;
+    expect(out).toHaveLength(48);
+    expect(new Set(out.map((k) => k.split(':').slice(0, 2).join(':')))).toEqual(new Set(['T:1', 'T:2', 'T:3', 'T:4']));
+    // exactly four free: the cap of four is met, so they are offered
+    expect(bestTables(states.slice(0, 48), big, stage, 'x', 5)).toHaveLength(48);
+    // fewer free tables than asked (and under the cap): null, as before
+    expect(bestTables(states.slice(0, 24), big, stage, 'x', 3)).toBeNull();
+  });
 });

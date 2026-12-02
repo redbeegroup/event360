@@ -59,7 +59,8 @@ export function groupSeatLines(seats: (UnitSeat & { ticketTypeId: string })[]): 
 
 /**
  * Best available for a TABLE type: the `quantity` whole free tables of `ticketTypeId` (every place AVAILABLE and of
- * that type) nearest `stage` by their centre, ties in label order; their places in `states` order, or null.
+ * that type) nearest `stage` by their centre, ties in label order; their places in `states` order, or null. Offers
+ * fewer tables than asked when more would pass MAX_ORDER_PLACES places, so the answer can always be checked out.
  */
 export function bestTables(states: SeatState[], tables: TableOutline[], stage: { x: number; y: number }, ticketTypeId: string, quantity: number): string[] | null {
   if (!Number.isInteger(quantity) || quantity < 1) return null;
@@ -72,8 +73,23 @@ export function bestTables(states: SeatState[], tables: TableOutline[], stage: {
     })
     .map((t) => ({ t, d: Math.hypot(t.cx - stage.x, t.cy - stage.y) }))
     .sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : bySeatKey(a.t.label, b.t.label) || bySeatKey(a.t.key, b.t.key)));
-  if (free.length < quantity) return null;
-  return free.slice(0, quantity).flatMap(({ t }) => places.get(t.key)!.map((s) => s.seatKey));
+  // Never more tables than one order can take: nearest first while their places fit MAX_ORDER_PLACES
+  const chosen: TableOutline[] = [];
+  let n = 0;
+  let capped = false;
+  for (const { t } of free) {
+    if (chosen.length === quantity) break;
+    if (n + t.places > MAX_ORDER_PLACES) {
+      capped = true;
+      break;
+    }
+    chosen.push(t);
+    n += t.places;
+  }
+  // Too few free tables, unless one more would not have fit anyway
+  const smallest = Math.min(...free.map(({ t }) => t.places));
+  if (!chosen.length || (chosen.length < quantity && !capped && n + smallest <= MAX_ORDER_PLACES)) return null;
+  return chosen.flatMap((t) => places.get(t.key)!.map((s) => s.seatKey));
 }
 
 export type TableInfo = { key: string; label: string; labelMy: string; places: number };

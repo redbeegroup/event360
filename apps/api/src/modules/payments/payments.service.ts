@@ -72,14 +72,52 @@ async function ownedOrPending(tx: Prisma.TransactionClient, userId: string, tick
 /**
  * Tables of a TABLE type one person has bought online (decision 11): the quantity of their APP / WEB order lines of
  * that type in orders that are paid, confirmed or holding a live checkout. Counted from orders, not tickets, so
- * passing places on changes nothing; guest tickets and direct sales are not APP / WEB orders.
+ * passing places on changes nothing; guest tickets and direct sales are not APP / WEB orders. A paid order in review
+ * with no tickets (a late payment that could not be honoured) does not count.
  */
 async function tablesBoughtOrPending(tx: Prisma.TransactionClient, userId: string, ticketTypeId: string, now: Date): Promise<number> {
   const [r] = await tx.$queryRaw<{ n: number }[]>`
     SELECT COALESCE(sum(i.quantity), 0)::int AS n FROM order_items i JOIN orders o ON o.id = i.order_id
     WHERE i.ticket_type_id = ${ticketTypeId}::uuid AND o.user_id = ${userId}::uuid AND o.channel IN ('APP', 'WEB')
-      AND (o.status IN ('PAID', 'CONFIRMED') OR (o.status = 'PENDING_PAYMENT' AND o.hold_expires_at > ${now}))`;
+      AND (o.status IN ('PAID', 'CONFIRMED') OR (o.status = 'PENDING_PAYMENT' AND o.hold_expires_at > ${now}))
+      -- a late payment that got nothing (flagged for review, waiting for its refund) bought no table
+      AND NOT (o.status = 'PAID' AND o.needs_review AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.order_id = o.id))`;
   return r.n;
+}
+
+/** Tables are sold whole through the seat map, never by quantity (checkout and the promo preview alike). */
+function refuseTableItems(types: readonly { id: string; unit: string }[], itemTypeIds: ReadonlySet<string>) {
+  if (types.some((t) => t.unit === 'TABLE' && itemTypeIds.has(t.id))) {
+    throw new BadRequestException({ message: 'Tables are bought by choosing them on the seat map', reasonCode: 'TABLE_NEEDS_SEATS' });
+  }
+}
+
+/**
+ * The chosen seats as checkout reads them, shared with the promo preview: at most MAX_ORDER_PLACES keys, every one
+ * known and on sale, grouped into one line per type (a TABLE type's line counts tables), at most MAX_ROW_PLACES
+ * places not of a TABLE type. `check` runs on the keys before they are grouped (checkout's whole-table rule, so its
+ * refusal comes before the limits).
+ */
+async function readSeatLines(
+  db: Prisma.TransactionClient | PrismaService,
+  eventId: string,
+  seats: string[],
+  unitOf: ReadonlyMap<string, 'SEAT' | 'TABLE'>,
+  check?: () => Promise<void>,
+): Promise<{ seatType: Map<string, string>; seatLines: SeatLine[] }> {
+  if (seats.length > MAX_ORDER_PLACES) throw new BadRequestException(`At most ${MAX_ORDER_PLACES} seats per order`);
+  const rows = await db.eventSeat.findMany({ where: { eventId, seatKey: { in: seats } }, select: { seatKey: true, ticketTypeId: true, sectionKey: true, rowLabel: true } });
+  const found = new Map(rows.map((r) => [r.seatKey, r]));
+  const unknown = seats.find((k) => !found.has(k));
+  if (unknown) throw new BadRequestException(`Unknown seat ${unknown}`);
+  const off = seats.find((k) => !found.get(k)!.ticketTypeId);
+  if (off) throw new BadRequestException(`Seat ${off} is not on sale`);
+  const seatType = new Map(seats.map((k) => [k, found.get(k)!.ticketTypeId!] as const));
+  await check?.();
+  const seatLines = groupSeatLines(seats.map((k) => ({ ...found.get(k)!, ticketTypeId: seatType.get(k)!, unit: unitOf.get(seatType.get(k)!) ?? null })));
+  const rowPlaces = seatLines.filter((l) => !l.wholeTable).reduce((n, l) => n + l.seatKeys.length, 0);
+  if (rowPlaces > MAX_ROW_PLACES) throw new BadRequestException(`At most ${MAX_ROW_PLACES} seats per order, whole tables aside`);
+  return { seatType, seatLines };
 }
 
 /** Review-note lines of a paid payment the sweeper could not settle, and of its settling later. */
@@ -278,34 +316,21 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     if (event.endsAt <= now) throw new ConflictException('This event has ended');
 
-    const seatType = new Map<string, string>(); // seatKey → ticket type it is sold as
+    let seatType = new Map<string, string>(); // seatKey → ticket type it is sold as
     // The whole-table rule needs a TABLE type; without one on the event it has nothing to check. A type that becomes
     // TABLE-assigned after this read changes the seats' types, which the locked re-check below refuses
     const hasTables = event.ticketTypes.some((t) => t.unit === 'TABLE');
     let seatLines: SeatLine[] = [];
     if (seats.length) {
       if (!event.seatMapVersionId) throw new BadRequestException('This event has no seat map');
-      if (seats.length > MAX_ORDER_PLACES) throw new BadRequestException(`At most ${MAX_ORDER_PLACES} seats per order`);
-      const rows = await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: seats } }, select: { seatKey: true, ticketTypeId: true, sectionKey: true, rowLabel: true } });
-      const found = new Map(rows.map((r) => [r.seatKey, r]));
-      const unknown = seats.find((k) => !found.has(k));
-      if (unknown) throw new BadRequestException(`Unknown seat ${unknown}`);
-      const off = seats.find((k) => !found.get(k)!.ticketTypeId);
-      if (off) throw new BadRequestException(`Seat ${off} is not on sale`);
-      for (const k of seats) seatType.set(k, found.get(k)!.ticketTypeId!);
-      // Part of a whole table: refused before anything else about the order (limits, prices). Checked again under
-      // the event lock below, where it counts
-      if (hasTables) await assertWholeTables(this.prisma, eventId, seats);
-      // One line per seated type: a TABLE type's line counts tables (priced per table), any other counts places
-      const unitOf = new Map(event.ticketTypes.map((t) => [t.id, t.unit]));
-      seatLines = groupSeatLines(seats.map((k) => ({ ...found.get(k)!, ticketTypeId: seatType.get(k)!, unit: unitOf.get(seatType.get(k)!) ?? null })));
-      const rowPlaces = seatLines.filter((l) => !l.wholeTable).reduce((n, l) => n + l.seatKeys.length, 0);
-      if (rowPlaces > MAX_ROW_PLACES) throw new BadRequestException(`At most ${MAX_ROW_PLACES} seats per order, whole tables aside`);
+      // One line per seated type: a TABLE type's line counts tables (priced per table), any other counts places.
+      // Part of a whole table is refused before anything else about the order (limits, prices); checked again
+      // under the event lock below, where it counts
+      ({ seatType, seatLines } = await readSeatLines(this.prisma, eventId, seats, new Map(event.ticketTypes.map((t) => [t.id, t.unit])), async () => {
+        if (hasTables) await assertWholeTables(this.prisma, eventId, seats);
+      }));
     }
-    // Tables are sold whole through the seat map, never by quantity
-    if (event.ticketTypes.some((t) => t.unit === 'TABLE' && merged.has(t.id))) {
-      throw new BadRequestException({ message: 'Tables are bought by choosing them on the seat map', reasonCode: 'TABLE_NEEDS_SEATS' });
-    }
+    refuseTableItems(event.ticketTypes, new Set(merged.keys()));
     if (event.seatMapVersionId && merged.size) {
       const seated = await this.prisma.eventSeat.findFirst({ where: { eventId, ticketTypeId: { in: [...merged.keys()] } }, select: { id: true } });
       if (seated) throw new BadRequestException('Seated tickets are bought by choosing seats');
@@ -450,20 +475,12 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   /** What a code would take off (checkout preview; nothing is reserved). */
   async previewPromo(eventId: string, code: string, items: OrderItemInput[], seats: string[] = []) {
     if (!items.length && !seats.length) throw new BadRequestException('Choose at least one ticket');
-    // Seats are grouped exactly as at checkout: one ticket each of the type assigned to them, a whole table per table
+    // Seats are read and grouped exactly as at checkout (same caps): one ticket each of the type assigned to them, a
+    // whole table per table; a TABLE type is never priced by quantity
+    const types = await this.prisma.ticketType.findMany({ where: { eventId }, include: { priceSteps: true } });
+    refuseTableItems(types, new Set(items.map((i) => i.ticketTypeId)));
     const keys = [...new Set(seats)];
-    const rows = keys.length
-      ? await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, select: { seatKey: true, ticketTypeId: true, sectionKey: true, rowLabel: true } })
-      : [];
-    const found = new Map(rows.map((r) => [r.seatKey, r]));
-    for (const k of keys) {
-      if (!found.has(k)) throw new BadRequestException(`Unknown seat ${k}`);
-      if (!found.get(k)!.ticketTypeId) throw new BadRequestException(`Seat ${k} is not on sale`);
-    }
-    const typeIds = [...items.map((i) => i.ticketTypeId), ...rows.map((r) => r.ticketTypeId!)];
-    const types = await this.prisma.ticketType.findMany({ where: { eventId, id: { in: [...new Set(typeIds)] } }, include: { priceSteps: true } });
-    const unitOf = new Map(types.map((t) => [t.id, t.unit]));
-    const seatLines = groupSeatLines(keys.map((k) => ({ ...found.get(k)!, ticketTypeId: found.get(k)!.ticketTypeId!, unit: unitOf.get(found.get(k)!.ticketTypeId!) ?? null })));
+    const { seatLines } = keys.length ? await readSeatLines(this.prisma, eventId, keys, new Map(types.map((t) => [t.id, t.unit]))) : { seatLines: [] as SeatLine[] };
     const wanted = [...items.map((i) => ({ ...i, wholeTable: false })), ...seatLines];
     const now = new Date();
     const lines = wanted.map((i) => {
