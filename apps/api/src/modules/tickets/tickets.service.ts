@@ -3,7 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { normalizeMyanmarPhone, upsertUserByPhone } from '../auth/phone';
-import { mmk } from '../../common/util';
+import { maskPhone, mmk } from '../../common/util';
 import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-claims';
@@ -89,6 +89,7 @@ export class TicketsService {
       where: { holderUserId: userId },
       orderBy: { createdAt: 'desc' },
       include: {
+        host: { select: { displayName: true, phone: true } },
         order: { select: { totalMmk: true, channel: true, items: { select: { ticketTypeId: true, unitPriceMmk: true, seatKeys: true } } } },
         ticketType: {
           include: { event: { include: { venue: true, organization: { select: { name: true } } } } },
@@ -127,13 +128,15 @@ export class TicketsService {
         const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
         // Without the table in the layout: its places on the order line, as the order view counts them
         const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => tableKeyOfSeatKey(k) === key).length || 1 };
-        wholeTables.set(t.id, { ...info, priceMmk: t.order.channel === 'DIRECT' ? null : mmk(line?.unitPriceMmk ?? 0n) });
+        wholeTables.set(t.id, { ...info, priceMmk: t.order.channel === 'DIRECT' || t.hostUserId ? null : mmk(line?.unitPriceMmk ?? 0n) });
       }
     }
     return rows.map((t) => {
       const e = t.ticketType.event;
       const wholeTable = wholeTables.get(t.id);
       const direct = t.order.channel === 'DIRECT';
+      // A place sent by a host: what the host paid is theirs, never shown to the guest
+      const hosted = t.hostUserId !== null;
       return {
         id: t.id,
         status: t.status,
@@ -149,7 +152,7 @@ export class TicketsService {
           name: t.ticketType.name,
           nameMy: t.ticketType.nameMy,
           // Older apps read this as the place's own price: 0 for a place at a whole table (its price is the table's)
-          priceMmk: t.isComplimentary || wholeTable || direct ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
+          priceMmk: t.isComplimentary || wholeTable || direct || hosted ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
         },
         ...(wholeTable ? { wholeTable } : {}),
         ...(direct ? { directSale: true as const } : {}),
@@ -170,8 +173,21 @@ export class TicketsService {
         // A place held from a host is the host's to pass on (take back, send on, give away), never its guest's
         canTransfer: t.status === 'VALID' && t.hostUserId === null && TicketsService.transferBlock(t, e) === null,
         groups: groups.get(t.id) ?? [],
+        // Only a place sent by a host has this key; the guest sees the host's name (else the masked number)
+        ...(t.host ? { host: { name: t.host.displayName || maskPhone(t.host.phone) || '' } } : {}),
       };
     });
+  }
+
+  /**
+   * The guest's app showed the ticket screen of a place sent to them: mark it opened, once (a conditional update, so
+   * a second call keeps the first time). 204 for any ticket the caller holds, also when nothing changed; 404 for
+   * anyone else's (a host does not mark their guest's ticket opened).
+   */
+  async opened(userId: string, ticketId: string): Promise<void> {
+    const t = await this.prisma.ticket.findFirst({ where: { id: ticketId, holderUserId: userId }, select: { id: true } });
+    if (!t) throw new NotFoundException('Ticket not found');
+    await this.prisma.ticket.updateMany({ where: { id: ticketId, holderUserId: userId, hostUserId: { not: null }, status: 'VALID', openedAt: null }, data: { openedAt: new Date() } });
   }
 
   static readonly MAX_TRANSFERS = 3;

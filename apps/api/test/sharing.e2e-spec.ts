@@ -6,6 +6,10 @@ import { countToday } from '../src/modules/community/daily-limit';
 import { CheckinService } from '../src/modules/checkin/checkin.service';
 import { TicketTokenService } from '../src/modules/tickets/ticket-token.service';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
+import { maskPhone } from '../src/common/util';
+import { expandTables } from '../src/modules/seating/layout';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
 import { uniquePhone } from './unique-phone';
 
@@ -274,16 +278,24 @@ run('Sharing: sending', () => {
     expect(await counter(key)).toBe(100);
   });
 
-  it('send is limited per person', async () => {
+  it('the four action routes share one budget of 10 a minute per person', async () => {
     const T = await ctx.tableEvent();
     const other = await ctx.tableEvent();
     process.env.THROTTLE_INTERNAL = 'true'; // local calls are limited like visitors (all from one address)
     try {
-      for (let i = 0; i < 10; i++) await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: '0912' }]).expect(400);
+      // 4 sends, 3 take-backs, 2 send-tos, 1 release: 10 actions in all (each refused, which still counts)
+      for (let i = 0; i < 4; i++) await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: '0912' }]).expect(400);
+      for (let i = 0; i < 3; i++) await act(T.host, T.eventId, T.places[0], 'take-back').expect(404);
+      for (let i = 0; i < 2; i++) await act(T.host, T.eventId, T.places[0], 'send-to', { phone: '0912' }).expect(400);
+      await act(T.host, T.eventId, T.places[0], 'release').expect(404);
+      // the eleventh, on any of the four routes, is throttled
       await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: '0912' }]).expect(429);
-      await send(other.host, other.eventId, [{ ticketId: other.places[0], phone: '0912' }]).expect(400); // same address, own budget
-      for (let i = 0; i < 10; i++) await act(T.host, T.eventId, T.places[0], 'take-back').expect(404);
       await act(T.host, T.eventId, T.places[0], 'take-back').expect(429);
+      await act(T.host, T.eventId, T.places[0], 'send-to', { phone: '0912' }).expect(429);
+      await act(T.host, T.eventId, T.places[0], 'release').expect(429);
+      // another person on the same address has their own budget; reading is not counted
+      await send(other.host, other.eventId, [{ ticketId: other.places[0], phone: '0912' }]).expect(400);
+      await ctx.http.get(places(T.eventId)).set(T.host.h).expect(200);
     } finally {
       delete process.env.THROTTLE_INTERNAL;
     }
@@ -653,6 +665,93 @@ run('Sharing: sending', () => {
     }
   });
 
+  it('take-backs and send-tos are capped at 100 a day per host', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    const key = `place_changes:all:${T.host.user.id}`;
+    const [p1, p2] = T.places;
+    await sendOne(T.host, T.eventId, p1, G1);
+    await sendOne(T.host, T.eventId, p2, G1);
+    expect(await countToday(ctx.prisma, key, 98)).toBe(98);
+    await act(T.host, T.eventId, p1, 'take-back').expect(200);
+    expect(await counter(key)).toBe(99);
+    await act(T.host, T.eventId, p2, 'send-to', { phone: G2.phone }).expect(200);
+    expect(await counter(key)).toBe(100);
+    const before = [await ticket(p1), await ticket(p2)];
+    // a send -> take-back loop cannot go on: the 101st change is refused and changes nothing
+    await sendOne(T.host, T.eventId, p1, G1);
+    const sent = await ticket(p1);
+    const r = await act(T.host, T.eventId, p1, 'take-back').expect(429);
+    expect(r.body.reasonCode).toBe('DAILY_PLACES_LIMIT');
+    expect((await act(T.host, T.eventId, p2, 'send-to', { phone: G1.phone }).expect(429)).body.reasonCode).toBe('DAILY_PLACES_LIMIT');
+    expect(await ticket(p1)).toEqual(sent);
+    expect((await ticket(p2)).qrVersion).toBe(before[1].qrVersion);
+    expect(await counter(key)).toBe(100);
+    // giving away fully is not a take-back
+    await act(T.host, T.eventId, p1, 'release').expect(200);
+  });
+
+  it('send-to the same guest is a no-op refusal', async () => {
+    const T = await ctx.tableEvent();
+    const G1 = await ctx.login();
+    const p = T.places[0];
+    await sendOne(T.host, T.eventId, p, G1, 'Ko Aung');
+    const before = await ticket(p);
+    const rowsBefore = await ctx.prisma.ticketTransfer.count({ where: { ticketId: p } });
+    // typed another way (Myanmar digits, +95) it is still the same number
+    for (const phone of [G1.phone, myanmar(G1.phone), G1.user.phone!]) {
+      const r = await act(T.host, T.eventId, p, 'send-to', { phone, name: 'Someone' }).expect(409);
+      expect(r.body.reasonCode).toBe('SAME_GUEST');
+    }
+    expect(await ticket(p)).toEqual(before);
+    expect(await ctx.prisma.ticketTransfer.count({ where: { ticketId: p } })).toBe(rowsBefore);
+  });
+
+  it('take-back and send-to are refused once the event has ended', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    const [p1, p2] = T.places;
+    await sendOne(T.host, T.eventId, p1, G1);
+    await sendOne(T.host, T.eventId, p2, G1);
+    const ev = await ctx.prisma.event.findUniqueOrThrow({ where: { id: T.eventId } });
+    const before = [await ticket(p1), await ticket(p2)];
+    const refused = async () => {
+      expect((await act(T.host, T.eventId, p1, 'take-back').expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+      expect((await act(T.host, T.eventId, p2, 'send-to', { phone: G2.phone }).expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+      expect([await ticket(p1), await ticket(p2)]).toEqual(before);
+    };
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { startsAt: new Date(Date.now() - 3 * 3600e3), endsAt: new Date(Date.now() - 3600e3) } });
+    await refused();
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { startsAt: ev.startsAt, endsAt: ev.endsAt } });
+    for (const status of ['CANCELLED', 'COMPLETED'] as const) {
+      await ctx.prisma.event.update({ where: { id: T.eventId }, data: { status } });
+      await refused();
+    }
+    // the event running again: the same calls work
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { status: ev.status } });
+    await act(T.host, T.eventId, p1, 'take-back').expect(200);
+  });
+
+  it('a place whose check-in was undone stays refused', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    const p = T.places[0];
+    await sendOne(T.host, T.eventId, p, G1);
+    expect((await scan(T.eventId, await appQr(G1, p))).body.result).toBe('ACCEPTED');
+    await ctx.http.post(`/v1/crew/events/${T.eventId}/tickets/${p}/undo`).set(ctx.C).expect(200);
+    const before = await ticket(p);
+    expect(before.status).toBe('VALID');
+    expect(await ctx.prisma.checkin.count({ where: { ticketId: p, isDuplicate: false, undoneAt: { not: null } } })).toBe(1);
+    expect((await act(T.host, T.eventId, p, 'take-back').expect(409)).body.reasonCode).toBe('ALREADY_CHECKED_IN');
+    expect((await act(T.host, T.eventId, p, 'send-to', { phone: G2.phone }).expect(409)).body.reasonCode).toBe('ALREADY_CHECKED_IN');
+    expect(await ticket(p)).toEqual(before);
+    // a duplicate row alone (a second scan of a place that was never let in) does not block
+    const q = T.places[1];
+    await sendOne(T.host, T.eventId, q, G1);
+    await ctx.prisma.checkin.create({ data: { ticketId: q, eventId: T.eventId, scannedAt: new Date(), isDuplicate: true } });
+    await act(T.host, T.eventId, q, 'take-back').expect(200);
+  });
+
   it('conference overrides are reset on send only', async () => {
     const T = await ctx.tableEvent();
     const G1 = await ctx.login();
@@ -677,5 +776,281 @@ run('Sharing: sending', () => {
     await act(T.host, T.eventId, p, 'take-back').expect(200);
     expect((await ticket(p)).groupsOverridden).toBe(true);
     expect(await ctx.prisma.ticketGroup.count({ where: { ticketId: p } })).toBe(1);
+  });
+});
+
+run('Sharing: views', () => {
+  let ctx: SharingCtx;
+  beforeAll(async () => {
+    ctx = await bootSharing();
+  });
+  afterAll(async () => {
+    await ctx?.close();
+  });
+
+  const places = (eventId: string) => `/v1/me/events/${eventId}/places`;
+  const view = (h: H, eventId: string) => ctx.http.get(places(eventId)).set(h.h);
+  const send = (h: H, eventId: string, list: { ticketId: string; phone: string; name?: string }[]) => ctx.http.post(`${places(eventId)}/send`).set(h.h).send({ places: list });
+  const sendOne = async (h: H, eventId: string, ticketId: string, to: H, name?: string) => {
+    await send(h, eventId, [{ ticketId, phone: to.phone, ...(name ? { name } : {}) }]).expect(200);
+  };
+  const act = (h: H, eventId: string, ticketId: string, what: string, body: object = {}) => ctx.http.post(`${places(eventId)}/${ticketId}/${what}`).set(h.h).send(body);
+  const mine = async (h: H) => (await ctx.http.get('/v1/me/tickets').set(h.h).expect(200)).body as any[];
+  const opened = (h: H, ticketId: string) => ctx.http.post(`/v1/me/tickets/${ticketId}/opened`).set(h.h);
+  const ticket = (id: string) => ctx.prisma.ticket.findUniqueOrThrow({ where: { id } });
+  const scan = async (eventId: string, h: H, ticketId: string) => {
+    const qr = (await mine(h)).find((x) => x.id === ticketId).qr as string;
+    return (await ctx.http.post(`/v1/crew/events/${eventId}/scan`).set(ctx.C).send({ qr }).expect(200)).body;
+  };
+  const PLACE_KEYS = ['ticketId', 'seatLabel', 'seatLabelMy', 'tableKey', 'place', 'ticketType', 'state', 'name', 'phone', 'canSend', 'canTakeBack', 'canRelease', 'releaseBlock', 'textsLeft', 'isComplimentary'];
+  const TICKET_KEYS = ['id', 'status', 'createdAt', 'checkedInAt', 'seatKey', 'seatLabel', 'seatLabelMy', 'isComplimentary', 'compLabel', 'ticketType', 'event', 'qr', 'canCancel', 'canTransfer', 'groups'];
+
+  it('my places shows every state', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2, G3, G4] = [await ctx.login(), await ctx.login(), await ctx.login(), await ctx.login()];
+    const [sent, open, arrived, gone, refunded] = [T.places[0], T.places[1], T.places[2], T.places[3], T.places[9]];
+    await sendOne(T.host, T.eventId, sent, G2);
+    await sendOne(T.host, T.eventId, open, G1);
+    await opened(G1, open).expect(204);
+    await sendOne(T.host, T.eventId, arrived, G3, 'Ko Zaw');
+    expect((await scan(T.eventId, G3, arrived)).result).toBe('ACCEPTED');
+    await sendOne(T.host, T.eventId, gone, G4, 'Ma Hla');
+    await act(T.host, T.eventId, gone, 'release').expect(200);
+
+    const r = (await view(T.host, T.eventId).expect(200)).body;
+    expect(Object.keys(r).sort()).toEqual(['event', 'places', 'tables', 'textsLeftToday', 'textsPerPlace']);
+    expect(r.event).toMatchObject({ id: T.eventId });
+    expect(Object.keys(r.event).sort()).toEqual(['endsAt', 'id', 'slug', 'startsAt', 'status', 'title', 'titleMy']);
+    expect(r.places).toHaveLength(10);
+    const by = Object.fromEntries(r.places.map((p: any) => [p.ticketId, p]));
+    const states = (ids: string[]) => ids.map((id) => by[id].state);
+    expect(by[sent].state).toBe('SENT');
+    expect(by[open].state).toBe('OPENED');
+    expect(by[arrived].state).toBe('ARRIVED');
+    expect(by[gone].state).toBe('GIVEN_AWAY');
+    expect(states(T.places.filter((id) => ![sent, open, arrived, gone].includes(id)))).toEqual(Array(6).fill('NOT_SENT'));
+    // given away: the receiver's masked number, no name
+    expect(by[gone]).toMatchObject({ name: null, phone: maskPhone(G4.user.phone), canSend: false, canTakeBack: false, canRelease: false });
+    expect(by[sent]).toMatchObject({ name: null, phone: maskPhone(G2.user.phone) });
+    expect(by[arrived]).toMatchObject({ name: 'Ko Zaw', phone: maskPhone(G3.user.phone) });
+    expect(by[T.places[4]]).toMatchObject({ name: null, phone: null, state: 'NOT_SENT', canSend: true, canTakeBack: false, canRelease: false, releaseBlock: null });
+    for (const p of r.places) {
+      expect(Object.keys(p).sort()).toEqual([...PLACE_KEYS].sort());
+      expect(p.ticketType).toEqual({ id: expect.any(String), name: 'Table', nameMy: null });
+      expect(p).toMatchObject({ textsLeft: 0, isComplimentary: false });
+    }
+    expect(r).toMatchObject({ textsPerPlace: 0, textsLeftToday: 0 });
+    // seat order, as the map shows it
+    expect(r.places.map((p: any) => p.ticketId)).toEqual(T.places);
+    // a refunded place is left out
+    await ctx.prisma.ticket.update({ where: { id: refunded }, data: { status: 'REFUNDED' } });
+    const r2 = (await view(T.host, T.eventId).expect(200)).body;
+    expect(r2.places.map((p: any) => p.ticketId)).toEqual(T.places.slice(0, 9));
+  });
+
+  it('places show the typed name, never the profile name', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    await ctx.prisma.user.update({ where: { id: G1.user.id }, data: { displayName: 'Real Name' } });
+    await sendOne(T.host, T.eventId, T.places[0], G1, 'Ko Aung');
+    await sendOne(T.host, T.eventId, T.places[1], G1);
+    await sendOne(T.host, T.eventId, T.places[2], G2);
+    const res = await view(T.host, T.eventId).expect(200);
+    const by = Object.fromEntries(res.body.places.map((p: any) => [p.ticketId, p]));
+    expect(by[T.places[0]]).toMatchObject({ name: 'Ko Aung', phone: maskPhone(G1.user.phone) });
+    expect(by[T.places[1]]).toMatchObject({ name: null, phone: maskPhone(G1.user.phone) });
+    expect(by[T.places[2]]).toMatchObject({ name: null });
+    const text = JSON.stringify(res.body);
+    expect(text).not.toContain('Real Name');
+    for (const h of [G1, G2]) {
+      expect(text).not.toContain(h.user.phone!);
+      expect(text).not.toContain(h.phone);
+    }
+    // the same list for the host's app with the list of events
+    expect(JSON.stringify((await ctx.http.get('/v1/me/places').set(T.host.h).expect(200)).body)).not.toContain('Real Name');
+  });
+
+  it('can and why not', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login()];
+    const [ok, arrived, undone] = T.places;
+    await sendOne(T.host, T.eventId, ok, G1);
+    await sendOne(T.host, T.eventId, arrived, G2);
+    expect((await scan(T.eventId, G2, arrived)).result).toBe('ACCEPTED');
+    await sendOne(T.host, T.eventId, undone, G3);
+    expect((await scan(T.eventId, G3, undone)).result).toBe('ACCEPTED');
+    await ctx.http.post(`/v1/crew/events/${T.eventId}/tickets/${undone}/undo`).set(ctx.C).expect(200);
+    const by = async (h: H, eventId: string) => Object.fromEntries((await view(h, eventId).expect(200)).body.places.map((p: any) => [p.ticketId, p]));
+    const v = await by(T.host, T.eventId);
+    expect(v[ok]).toMatchObject({ state: 'SENT', canSend: false, canTakeBack: true, canRelease: true, releaseBlock: null });
+    expect(v[arrived]).toMatchObject({ state: 'ARRIVED', canSend: false, canTakeBack: false, canRelease: false, releaseBlock: 'ALREADY_CHECKED_IN' });
+    // check-in undone at the door: the host still may not take it back
+    expect(v[undone]).toMatchObject({ state: 'SENT', canTakeBack: false });
+    // passing on is closed: the reason is a code
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { transfersEnabled: false } });
+    expect((await by(T.host, T.eventId))[ok]).toMatchObject({ canTakeBack: true, canRelease: false, releaseBlock: 'TRANSFERS_OFF' });
+    // a sent guest ticket: cannot be given away fully
+    const comp = await ctx.compTable(T.host.phone);
+    const c = await by(T.host, comp.eventId);
+    expect(Object.values(c)).toHaveLength(4);
+    await sendOne(T.host, comp.eventId, comp.places[0], G1, 'Daw Mya');
+    expect((await by(T.host, comp.eventId))[comp.places[0]]).toMatchObject({ state: 'SENT', isComplimentary: true, canTakeBack: true, canRelease: false, releaseBlock: 'GUEST_TICKET' });
+    // an ended event: nothing can be sent or taken back
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { status: 'CANCELLED' } });
+    const ended = await by(T.host, T.eventId);
+    expect(ended[ok]).toMatchObject({ canTakeBack: false });
+    expect(Object.values(ended).filter((p: any) => p.state === 'NOT_SENT').every((p: any) => !p.canSend)).toBe(true);
+  });
+
+  it('my table outlines', async () => {
+    const T = await ctx.tableEvent();
+    const layout = JSON.parse(readFileSync(join(__dirname, '../src/modules/seating/__fixtures__/ballroom.json'), 'utf8'));
+    const r = (await view(T.host, T.eventId).expect(200)).body;
+    expect(r.tables.map((t: any) => t.key)).toEqual(['T:12']);
+    expect(r.tables).toEqual(JSON.parse(JSON.stringify(expandTables(layout).filter((t) => t.key === 'T:12'))));
+    const seats = await ctx.prisma.ticket.findMany({ where: { id: { in: T.places } }, select: { id: true, seatKey: true } });
+    const third = seats.find((s) => s.seatKey === 'T:12:3')!;
+    const p = r.places.find((x: any) => x.ticketId === third.id);
+    expect(p).toMatchObject({ tableKey: 'T:12', place: 3 });
+    for (const x of r.places) expect(x.tableKey).toBe('T:12');
+    // the caller's own tables only: a second table of the event is not in it
+    const other = await ctx.prisma.ticket.findMany({ where: { id: { in: T.places } } });
+    expect(other).toHaveLength(10);
+  });
+
+  it('events with places', async () => {
+    const T = await ctx.tableEvent();
+    const G1 = await ctx.login();
+    await send(T.host, T.eventId, T.places.map((ticketId) => ({ ticketId, phone: G1.phone }))).expect(200);
+    const list = async (h: H) => (await ctx.http.get('/v1/me/places').set(h.h).expect(200)).body as any[];
+    const mineList = await list(T.host);
+    const row = mineList.find((x) => x.eventId === T.eventId)!;
+    expect(row).toMatchObject({ eventId: T.eventId, places: 10, sent: 10, status: 'PUBLISHED', coverImageUrl: null });
+    expect(Object.keys(row).sort()).toEqual(['coverImageUrl', 'endsAt', 'eventId', 'places', 'sent', 'slug', 'startsAt', 'status', 'title', 'titleMy']);
+    // a buyer of one ticket is not listed
+    const free = await ctx.freeEvent();
+    const B = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 1 }).expect(201);
+    expect(await list(B)).toEqual([]);
+    // two outright places are listed; the guest is not
+    const B2 = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B2.h).send({ ticketTypeId: free.ttId, quantity: 2 }).expect(201);
+    expect((await list(B2)).map((x) => [x.eventId, x.places, x.sent])).toEqual([[free.eventId, 2, 0]]);
+    expect(await list(G1)).toEqual([]);
+    // ended 8 days ago: not listed; ended 6 days ago: listed
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { startsAt: new Date(Date.now() - 8 * 86400e3 - 3600e3), endsAt: new Date(Date.now() - 8 * 86400e3) } });
+    expect((await list(T.host)).find((x) => x.eventId === T.eventId)).toBeUndefined();
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { startsAt: new Date(Date.now() - 6 * 86400e3 - 3600e3), endsAt: new Date(Date.now() - 6 * 86400e3) } });
+    expect((await list(T.host)).find((x) => x.eventId === T.eventId)).toBeDefined();
+  });
+
+  it('events are listed soonest first', async () => {
+    const A = await ctx.tableEvent();
+    const host = A.host;
+    const B = await ctx.tableEvent();
+    // the same person buys the second table too: move it to the host
+    await ctx.prisma.ticket.updateMany({ where: { id: { in: B.places } }, data: { holderUserId: host.user.id } });
+    await ctx.prisma.event.update({ where: { id: B.eventId }, data: { startsAt: new Date(Date.now() + 2 * 86400e3), endsAt: new Date(Date.now() + 2 * 86400e3 + 3600e3) } });
+    const ids = ((await ctx.http.get('/v1/me/places').set(host.h).expect(200)).body as any[]).map((x) => x.eventId);
+    expect(ids).toEqual([B.eventId, A.eventId]);
+  });
+
+  it('opened', async () => {
+    const T = await ctx.tableEvent();
+    const [G1, S] = [await ctx.login(), await ctx.login()];
+    const [p, own] = T.places;
+    await sendOne(T.host, T.eventId, p, G1);
+    expect((await ticket(p)).openedAt).toBeNull();
+    await opened(G1, p).expect(204);
+    const first = (await ticket(p)).openedAt;
+    expect(first).toBeInstanceOf(Date);
+    await new Promise((r) => setTimeout(r, 20));
+    await opened(G1, p).expect(204);
+    expect((await ticket(p)).openedAt).toEqual(first);
+    // the host's own ticket: 204, nothing written; the host of a sent place is not its guest
+    const before = await ticket(own);
+    await opened(T.host, own).expect(204);
+    expect(await ticket(own)).toEqual(before);
+    await opened(T.host, p).expect(404);
+    expect((await ticket(p)).openedAt).toEqual(first);
+    // a stranger, and a ticket that does not exist
+    await opened(S, p).expect(404);
+    await opened(S, '00000000-0000-4000-8000-000000000000').expect(404);
+    // taken back and sent again: not opened until the guest opens it again
+    await act(T.host, T.eventId, p, 'take-back').expect(200);
+    await sendOne(T.host, T.eventId, p, G1);
+    expect((await ticket(p)).openedAt).toBeNull();
+    // reading writes nothing
+    const rows = async () => ctx.prisma.ticket.findMany({ where: { id: { in: T.places } }, orderBy: { id: 'asc' } });
+    const snapshot = await rows();
+    await mine(G1);
+    await mine(T.host);
+    await view(T.host, T.eventId).expect(200);
+    await ctx.http.get('/v1/me/places').set(T.host.h).expect(200);
+    expect(await rows()).toEqual(snapshot);
+    expect((await view(T.host, T.eventId).expect(200)).body.places.find((x: any) => x.ticketId === p).state).toBe('SENT');
+    await opened(G1, p).expect(204);
+    expect((await view(T.host, T.eventId).expect(200)).body.places.find((x: any) => x.ticketId === p).state).toBe('OPENED');
+  });
+
+  it("the guest's ticket", async () => {
+    const T = await ctx.tableEvent();
+    const G1 = await ctx.login();
+    // a table sold through the app: the price per table is on the order line
+    const orders = await ctx.prisma.order.findMany({ where: { id: (await ticket(T.places[0])).orderId }, include: { items: true } });
+    await ctx.prisma.order.update({ where: { id: orders[0].id }, data: { channel: 'APP' } });
+    await ctx.prisma.orderItem.updateMany({ where: { orderId: orders[0].id }, data: { unitPriceMmk: 300_000n } });
+    const own = (await mine(T.host)).find((x) => x.id === T.places[0]);
+    expect(own.wholeTable.priceMmk).toBe(300_000);
+    expect(own).not.toHaveProperty('host');
+    await ctx.prisma.user.update({ where: { id: T.host.user.id }, data: { displayName: 'U Kyaw' } });
+    await sendOne(T.host, T.eventId, T.places[0], G1);
+    const t = (await mine(G1)).find((x) => x.id === T.places[0]);
+    expect(t.host).toEqual({ name: 'U Kyaw' });
+    expect(t.wholeTable).toMatchObject({ key: 'T:12', places: 10, priceMmk: null });
+    expect(t.ticketType.priceMmk).toBe(0);
+    expect(t.qr).toEqual(expect.any(String));
+    expect(t).toMatchObject({ canTransfer: false, canCancel: false });
+    expect(JSON.stringify(t)).not.toContain('300000');
+    // without a profile name: the masked number
+    await ctx.prisma.user.update({ where: { id: T.host.user.id }, data: { displayName: null } });
+    expect((await mine(G1)).find((x) => x.id === T.places[0]).host).toEqual({ name: maskPhone(T.host.user.phone) });
+    // the single-ticket route says the same
+    const one = (await ctx.http.get(`/v1/me/tickets/${T.places[0]}`).set(G1.h).expect(200)).body;
+    expect(one.host.name).toBe(maskPhone(T.host.user.phone));
+    expect(one.wholeTable.priceMmk).toBeNull();
+  });
+
+  it("responses without sharing keep today's keys", async () => {
+    const free = await ctx.freeEvent();
+    const B = await ctx.login();
+    await ctx.http.post(`/v1/events/${free.eventId}/registrations`).set(B.h).send({ ticketTypeId: free.ttId, quantity: 2 }).expect(201);
+    for (const t of (await mine(B)).filter((x) => x.event.id === free.eventId)) expect(Object.keys(t).sort()).toEqual([...TICKET_KEYS].sort());
+    // the host's own unsent tickets of a table
+    const T = await ctx.tableEvent();
+    const tableKeys = [...TICKET_KEYS, 'wholeTable', 'directSale'].sort();
+    for (const t of (await mine(T.host)).filter((x) => x.event.id === T.eventId)) {
+      expect(Object.keys(t).sort()).toEqual(tableKeys);
+      expect(Object.keys(t.wholeTable).sort()).toEqual(['key', 'label', 'labelMy', 'places', 'priceMmk']);
+    }
+    // still a plain array
+    expect(Array.isArray((await ctx.http.get('/v1/me/tickets').set(B.h).expect(200)).body)).toBe(true);
+    // a host who sent one place: the guest's ticket gets `host`, the host's others are unchanged
+    const G1 = await ctx.login();
+    await sendOne(T.host, T.eventId, T.places[0], G1);
+    expect(Object.keys((await mine(G1)).find((x) => x.id === T.places[0])).sort()).toEqual([...tableKeys, 'host'].sort());
+    for (const t of (await mine(T.host)).filter((x) => x.event.id === T.eventId)) expect(Object.keys(t).sort()).toEqual(tableKeys);
+  });
+
+  it('stranger sees nothing', async () => {
+    const T = await ctx.tableEvent();
+    const [S, G1] = [await ctx.login(), await ctx.login()];
+    await sendOne(T.host, T.eventId, T.places[0], G1);
+    expect((await view(S, T.eventId).expect(404)).body.reasonCode).toBe('PLACE_NOT_FOUND');
+    // a guest has no place of their own to list
+    await view(G1, T.eventId).expect(404);
+    await ctx.http.get(places('00000000-0000-4000-8000-000000000000')).set(S.h).expect(404);
+    await ctx.http.get(places(T.eventId)).expect(401);
+    expect(await (await ctx.http.get('/v1/me/places').set(S.h).expect(200)).body).toEqual([]);
   });
 });

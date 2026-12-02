@@ -11,6 +11,8 @@ import { Prisma } from '@prisma/client';
 export const PLACES_PER_REQUEST = 24;
 /** Places one host may send in a Myanmar day, across events (`places_sent:all:<userId>`). */
 export const DAILY_PLACES_SENT = 100;
+/** Take-backs and send-tos one host may make in a Myanmar day, across events (`place_changes:all:<userId>`). */
+export const DAILY_PLACE_CHANGES = 100;
 /** Texts one host may ask for in a Myanmar day, across events (`place_texts:all:<userId>`). */
 export const DAILY_PLACE_TEXTS = 30;
 

@@ -5,7 +5,7 @@ import { IsString, Length } from 'class-validator';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
-import { PlacesController } from './places.controller';
+import { MyPlacesController, PlacesController } from './places.controller';
 import { PlacesService } from './places.service';
 import { TicketTokenService } from './ticket-token.service';
 import { TicketsService } from './tickets.service';
@@ -30,6 +30,13 @@ export class MyTicketsController {
   @Get(':id')
   get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) {
     return this.tickets.myTicket(u.sub, id);
+  }
+
+  /** The guest's app opened the ticket screen of a sent place (once per session); 204 for any ticket the caller holds. */
+  @Post(':id/opened')
+  @HttpCode(204)
+  async opened(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser): Promise<void> {
+    await this.tickets.opened(u.sub, id);
   }
 
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
@@ -66,7 +73,7 @@ export class MetaController {
 }
 
 @Module({
-  controllers: [MyTicketsController, MetaController, PlacesController],
+  controllers: [MyTicketsController, MetaController, PlacesController, MyPlacesController],
   providers: [TicketsService, TicketTokenService, PlacesService],
   exports: [TicketsService, TicketTokenService, PlacesService],
 })

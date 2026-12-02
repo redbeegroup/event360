@@ -381,6 +381,14 @@ export class EventSeatsService {
     return (await this.layouts.get(versionId, () => this.loadLayout(versionId))).tables;
   }
 
+  /** The outlines of an event's tables as drawn (layout order; empty without a map). */
+  async tableOutlinesOfEvent(eventId: string): Promise<TableOutline[]> {
+    const e = await this.prisma.event.findUnique({ where: { id: eventId }, select: { seatMapVersionId: true } });
+    const versionId = e?.seatMapVersionId;
+    if (!versionId) return [];
+    return (await this.layouts.get(versionId, () => this.loadLayout(versionId))).outlines;
+  }
+
   private async loadLayout(versionId: string) {
     const { layout } = await this.maps.publishedVersion(versionId);
     const seats = expandSeats(layout);

@@ -1,11 +1,17 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import type { Event, Prisma, Ticket } from '@prisma/client';
 import { lockUserByPhone, normalizeMyanmarPhone, toLatinDigits } from '../auth/phone';
 import { countToday } from '../community/daily-limit';
 import { NotifyService } from '../notifications/notify.service';
+import { maskPhone } from '../../common/util';
+import { MediaService } from '../media/media.module';
+import { EventSeatsService } from '../seating/event-seats.service';
+import type { TableOutline } from '../seating/layout';
+import { tableKeyOfSeatKey } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { SEATED_TX, shareLockEvent } from '../seating/seat-claims';
-import { changeHands, DAILY_PLACES_SENT, placeChanged, PlaceRead } from './hosting';
+import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACES_SENT, placeChanged, PlaceRead, placeState, PlaceState } from './hosting';
 import { SendPlacesDto, SendPlaceToDto } from './places.dto';
 import { TicketsService } from './tickets.service';
 
@@ -18,7 +24,47 @@ const notSendable = () => new ConflictException({ message: 'This place cannot be
 const eventEnded = () => new ConflictException({ message: 'This event is no longer running', reasonCode: 'EVENT_ENDED' });
 const checkedIn = () => new ConflictException({ message: 'This guest has already checked in', reasonCode: 'ALREADY_CHECKED_IN' });
 const ended = (e: Pick<Event, 'status' | 'endsAt'>) => e.status === 'CANCELLED' || e.status === 'COMPLETED' || e.endsAt <= new Date();
+const naturalCompare = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 const readOf = (t: Loaded): PlaceRead => ({ id: t.id, eventId: t.ticketType.eventId, holderUserId: t.holderUserId, hostUserId: t.hostUserId, qrVersion: t.qrVersion });
+
+export interface PlaceView {
+  ticketId: string;
+  seatLabel: string | null;
+  seatLabelMy: string | null;
+  tableKey?: string;
+  place?: number;
+  ticketType: { id: string; name: string; nameMy: string | null };
+  state: PlaceState;
+  /** The name the host typed, never the guest's profile name. */
+  name: string | null;
+  /** The guest's number, masked (`0912•••123`). */
+  phone: string | null;
+  canSend: boolean;
+  canTakeBack: boolean;
+  canRelease: boolean;
+  releaseBlock: string | null;
+  textsLeft: number;
+  isComplimentary: boolean;
+}
+export interface PlacesView {
+  event: { id: string; slug: string; title: string; titleMy: string | null; startsAt: Date; endsAt: Date; status: string };
+  places: PlaceView[];
+  tables: TableOutline[];
+  textsPerPlace: number;
+  textsLeftToday: number;
+}
+export interface PlacesEvent {
+  eventId: string;
+  slug: string;
+  title: string;
+  titleMy: string | null;
+  startsAt: Date;
+  endsAt: Date;
+  status: string;
+  coverImageUrl: string | null;
+  places: number;
+  sent: number;
+}
 
 /**
  * Sharing a table's tickets: the person who holds places outright (the host) sends them to guests by phone number
@@ -39,6 +85,8 @@ export class PlacesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notify: NotifyService,
+    private readonly media: MediaService,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   /** Latin or Myanmar digits, normalised; 400 INVALID_PHONE. */
@@ -61,12 +109,21 @@ export class PlacesService {
   }
 
   /** A place the caller hosts at this event (404 PLACE_NOT_FOUND otherwise). */
-  private async hosted(userId: string, eventId: string, ticketId: string): Promise<Loaded> {
+  private async hosted(userId: string, eventId: string, ticketId: string, strict = false): Promise<Loaded> {
     const t = await this.prisma.ticket.findFirst({ where: { id: ticketId, hostUserId: userId, ticketType: { eventId } }, include: { ticketType: { select: { eventId: true, event: true } } } });
     if (!t) throw notFound();
     if (t.status === 'CHECKED_IN') throw checkedIn();
     if (t.status !== 'VALID') throw placeChanged();
+    if (strict && (await PlacesService.everIn(this.prisma, ticketId))) throw checkedIn();
     return t;
+  }
+
+  /**
+   * The guest was let in at the door at some point: any check-in row that is not a duplicate, an undone one too
+   * (the guest was in the venue; the host does not get that place back).
+   */
+  private static async everIn(db: Pick<Tx, 'checkin'>, ticketId: string): Promise<boolean> {
+    return (await db.checkin.count({ where: { ticketId, isDuplicate: false } })) > 0;
   }
 
   /**
@@ -94,6 +151,13 @@ export class PlacesService {
   private static async countSent(tx: Tx, userId: string, n: number) {
     if ((await countToday(tx, `places_sent:all:${userId}`, n)) > DAILY_PLACES_SENT) {
       throw new HttpException({ message: `At most ${DAILY_PLACES_SENT} places can be sent in a day`, reasonCode: 'DAILY_PLACES_LIMIT' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  /** Take-backs and send-tos today, across events; refused (and rolled back with the request) past the daily cap. */
+  private static async countChanges(tx: Tx, userId: string) {
+    if ((await countToday(tx, `place_changes:all:${userId}`)) > DAILY_PLACE_CHANGES) {
+      throw new HttpException({ message: `At most ${DAILY_PLACE_CHANGES} places can be taken back or sent on in a day`, reasonCode: 'DAILY_PLACES_LIMIT' }, HttpStatus.TOO_MANY_REQUESTS);
     }
   }
 
@@ -179,10 +243,14 @@ export class PlacesService {
 
   /** Takes a sent place back until its guest is checked in; the guest's code stops working. */
   async takeBack(userId: string, eventId: string, ticketId: string): Promise<{ ok: true }> {
-    const t = await this.hosted(userId, eventId, ticketId);
+    const t = await this.hosted(userId, eventId, ticketId, true);
+    if (ended(t.ticketType.event)) throw eventEnded();
     const own = await this.callerPhone(userId);
     await this.prisma.$transaction(async (tx) => {
-      await this.lock(tx, userId, own, [], eventId, [t.orderId]);
+      const { event } = await this.lock(tx, userId, own, [], eventId, [t.orderId]);
+      if (ended(event)) throw eventEnded();
+      if (await PlacesService.everIn(tx, ticketId)) throw checkedIn();
+      await PlacesService.countChanges(tx, userId);
       await PlacesService.takeBackOne(tx, readOf(t));
     }, SEATED_TX);
     void this.notify.placeTakenBack([t.holderUserId], userId, eventId);
@@ -194,12 +262,17 @@ export class PlacesService {
     const phone = PlacesService.phone(dto.phone);
     const own = await this.callerPhone(userId);
     PlacesService.notOwn([phone], own);
-    const t = await this.hosted(userId, eventId, ticketId);
+    const t = await this.hosted(userId, eventId, ticketId, true);
     if (ended(t.ticketType.event)) throw eventEnded();
+    // The same guest again changes nothing (the QR version does not move, no history row, no notice)
+    const holder = await this.prisma.user.findUnique({ where: { id: t.holderUserId }, select: { phone: true } });
+    if (holder?.phone === phone) throw new ConflictException({ message: 'This place is already with that guest', reasonCode: 'SAME_GUEST' });
     const newGuest = await this.prisma.$transaction(async (tx) => {
       const { ids, event } = await this.lock(tx, userId, own, [phone], eventId, [t.orderId]);
       if (ended(event)) throw eventEnded();
+      if (await PlacesService.everIn(tx, ticketId)) throw checkedIn();
       await PlacesService.countSent(tx, userId, 1);
+      await PlacesService.countChanges(tx, userId);
       const back = await PlacesService.takeBackOne(tx, readOf(t));
       const guestId = ids.get(phone)!;
       await PlacesService.sendOne(tx, userId, back, guestId, PlacesService.typedName(dto.name), new Date());
@@ -227,5 +300,138 @@ export class PlacesService {
     }, SEATED_TX);
     void this.notify.placeReleased(t.holderUserId, userId, eventId);
     return { ok: true };
+  }
+
+  /**
+   * The caller's places at one event: every live place they hold outright or host, and the places they gave away
+   * (from the history), in seat order. 404 when they have none here. Reads only. A host sees the name they typed and
+   * the masked number, never the guest's profile name or full number, so a number cannot be used to look a person up.
+   */
+  async view(userId: string, eventId: string): Promise<PlacesView> {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, slug: true, title: true, titleMy: true, startsAt: true, endsAt: true, status: true, transfersEnabled: true, transferCutoffHours: true },
+    });
+    if (!event) throw notFound();
+    const rows = await this.prisma.ticket.findMany({
+      where: { ...countedFor(userId), ticketType: { eventId } },
+      include: { ticketType: { select: { id: true, name: true, nameMy: true } }, holder: { select: { phone: true } } },
+    });
+    const own = new Set(rows.map((t) => t.id));
+    const history = await this.prisma.ticketTransfer.findMany({
+      where: { fromUserId: userId, kind: { in: ['RELEASE', 'TRANSFER'] }, ticket: { ticketType: { eventId }, status: { in: ['VALID', 'CHECKED_IN'] } } },
+      orderBy: { createdAt: 'desc' },
+      include: { ticket: { include: { ticketType: { select: { id: true, name: true, nameMy: true } } } } },
+    });
+    // One row per ticket (the latest); a ticket the caller holds outright or hosts again is not "given away"
+    const gone = new Map<string, (typeof history)[number]>();
+    for (const h of history) if (!own.has(h.ticketId) && !gone.has(h.ticketId)) gone.set(h.ticketId, h);
+    if (!rows.length && !gone.size) throw notFound();
+    const receivers = new Map((await this.prisma.user.findMany({ where: { id: { in: [...new Set([...gone.values()].map((h) => h.toUserId))] } }, select: { id: true, phone: true } })).map((u) => [u.id, u.phone]));
+    // Hosted places that were ever let in at the door (even if undone) cannot be taken back
+    const hostedIds = rows.filter((t) => t.hostUserId).map((t) => t.id);
+    const everIn = new Set(hostedIds.length ? (await this.prisma.checkin.findMany({ where: { ticketId: { in: hostedIds }, isDuplicate: false }, select: { ticketId: true } })).map((c) => c.ticketId) : []);
+    const seating = this.moduleRef.get(EventSeatsService, { strict: false });
+    const outlines = new Map((await seating.tableOutlinesOfEvent(eventId)).map((o) => [o.key, o]));
+    const isEnded = ended(event);
+
+    type Row = { label: string | null; id: string; place: PlaceView; outline: TableOutline | undefined };
+    const out: Row[] = [];
+    const base = (t: { id: string; seatKey: string | null; seatLabel: string | null; seatLabelMy: string | null; isComplimentary: boolean; ticketType: { id: string; name: string; nameMy: string | null } }) => {
+      const key = t.seatKey ? tableKeyOfSeatKey(t.seatKey) : null;
+      const outline = key ? outlines.get(key) : undefined;
+      const n = t.seatKey ? Number(t.seatKey.slice(t.seatKey.lastIndexOf(':') + 1)) : NaN;
+      return {
+        outline,
+        shared: {
+          ticketId: t.id,
+          seatLabel: t.seatLabel,
+          seatLabelMy: t.seatLabelMy,
+          ...(outline ? { tableKey: outline.key, ...(Number.isInteger(n) ? { place: n } : {}) } : {}),
+          ticketType: { id: t.ticketType.id, name: t.ticketType.name, nameMy: t.ticketType.nameMy },
+        },
+      };
+    };
+    for (const t of rows) {
+      const state = placeState(t) as Exclude<PlaceState, 'GIVEN_AWAY'>;
+      const { outline, shared } = base(t);
+      const hosted = !!t.hostUserId;
+      const block = hosted ? (state === 'ARRIVED' ? 'ALREADY_CHECKED_IN' : (TicketsService.transferBlock(t, event)?.reasonCode ?? null)) : null;
+      out.push({
+        label: t.seatLabel,
+        id: t.id,
+        outline,
+        place: {
+          ...shared,
+          state,
+          name: hosted ? t.shareName : null,
+          phone: hosted ? maskPhone(t.holder.phone) : null,
+          canSend: state === 'NOT_SENT' && !isEnded,
+          canTakeBack: hosted && state !== 'ARRIVED' && !isEnded && !everIn.has(t.id),
+          canRelease: hosted && block === null,
+          releaseBlock: block,
+          textsLeft: Math.max(0, this.textsPerPlace() - t.shareSmsCount),
+          isComplimentary: t.isComplimentary,
+        },
+      });
+    }
+    for (const h of gone.values()) {
+      const { outline, shared } = base(h.ticket);
+      out.push({
+        label: h.ticket.seatLabel,
+        id: h.ticketId,
+        outline,
+        place: { ...shared, state: 'GIVEN_AWAY', name: null, phone: maskPhone(receivers.get(h.toUserId)), canSend: false, canTakeBack: false, canRelease: false, releaseBlock: null, textsLeft: 0, isComplimentary: h.ticket.isComplimentary },
+      });
+    }
+    // Seat order (natural: "A2" before "A10"), then the places without a seat by id
+    out.sort((a, b) => (a.label && b.label ? naturalCompare(a.label, b.label) || (a.id < b.id ? -1 : 1) : a.label ? -1 : b.label ? 1 : a.id < b.id ? -1 : 1));
+    const keys = new Set(out.flatMap((r) => (r.outline ? [r.outline.key] : [])));
+    return {
+      event: { id: event.id, slug: event.slug, title: event.title, titleMy: event.titleMy, startsAt: event.startsAt, endsAt: event.endsAt, status: event.status },
+      places: out.map((r) => r.place),
+      tables: [...outlines.values()].filter((o) => keys.has(o.key)),
+      textsPerPlace: this.textsPerPlace(),
+      textsLeftToday: 0,
+    };
+  }
+
+  /** Texts a host may ask for per place: 0 until the text step (Task 5) fills it from the platform setting. */
+  private textsPerPlace(): number {
+    return 0;
+  }
+
+  /**
+   * The events the caller has places to share at: not ended more than 7 days ago, where they host any place or hold
+   * two or more outright; soonest first. A host who sent every place is still listed (their way back into the event).
+   */
+  async events(userId: string): Promise<PlacesEvent[]> {
+    const rows = await this.prisma.ticket.findMany({
+      where: { ...countedFor(userId), ticketType: { event: { endsAt: { gt: new Date(Date.now() - 7 * 86400e3) } } } },
+      select: { hostUserId: true, ticketType: { select: { eventId: true } } },
+    });
+    const by = new Map<string, { places: number; sent: number; outright: number }>();
+    for (const t of rows) {
+      const c = by.get(t.ticketType.eventId) ?? { places: 0, sent: 0, outright: 0 };
+      c.places += 1;
+      if (t.hostUserId) c.sent += 1;
+      else c.outright += 1;
+      by.set(t.ticketType.eventId, c);
+    }
+    const listed = [...by.entries()].filter(([, c]) => c.sent > 0 || c.outright >= 2);
+    if (!listed.length) return [];
+    const events = await this.prisma.event.findMany({ where: { id: { in: listed.map(([id]) => id) } }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+    return events.map((e) => ({
+      eventId: e.id,
+      slug: e.slug,
+      title: e.title,
+      titleMy: e.titleMy,
+      startsAt: e.startsAt,
+      endsAt: e.endsAt,
+      status: e.status,
+      coverImageUrl: this.media.url(e.coverImageUrl) ?? null,
+      places: by.get(e.id)!.places,
+      sent: by.get(e.id)!.sent,
+    }));
   }
 }
