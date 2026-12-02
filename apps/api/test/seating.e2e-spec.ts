@@ -19,6 +19,7 @@ import { expandSeats } from '../src/modules/seating/layout';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
 import { expireHold } from './expire-hold';
 import { gated } from './lock-gate';
+import { uniquePhone } from './unique-phone';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -1493,6 +1494,24 @@ run('Seat everywhere', () => {
     const dash = await http.get(`${base(ev.id)}/dashboard`).set(O).expect(200);
     expect(dash.body.ticketTypes.find((x: any) => x.id === ev.free).seats).toEqual({ available: 4, held: 0, offered: 0, guest: 0, sold: 1, comp: 0 });
     expect(dash.body.ticketTypes.find((x: any) => x.id === ev.std).seats).toEqual({ available: 4, held: 0, offered: 0, guest: 0, sold: 0, comp: 1 });
+  });
+
+  it('a scan of a revoked guest ticket\'s old QR says VOID, not out of date', async () => {
+    const ev = await seatedEvent('RevokedScan');
+    await http.post(`${base(ev.id)}/seating/hold`).set(O).send({ seats: ['A:2:2'], label: 'Press' }).expect(201);
+    const phone = uniquePhone();
+    await http.post(`${base(ev.id)}/seating/comps`).set(O).send({ seats: ['A:2:2'], guestName: 'Daw Mya', phone, label: 'VIP guest' }).expect(201);
+    const G = await login(phone);
+    const t = (await mine(G)).find((x) => x.seatKey === 'A:2:2');
+    const scanOf = (qr: string) => http.post(`/v1/crew/events/${ev.id}/scan`).set(O).send({ qr }).expect(200);
+    await http.post(`${base(ev.id)}/seating/comps/${t.id}/revoke`).set(O).expect(200);
+    expect(await prisma.ticket.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ status: 'VOID', qrVersion: 2 });
+    const r = await scanOf(t.qr);
+    expect(r.body.result).toBe('VOID');
+    expect(r.body.reason).toBeUndefined();
+    // a QR that was never valid for this version still fails the signature check first
+    const [p, s] = (t.qr as string).split('.');
+    expect((await scanOf(`${p}.${s.slice(0, -4)}AAAA`)).body).toMatchObject({ result: 'INVALID', reason: 'signature' });
   });
 
   it('attendee CSV has Seat column', async () => {

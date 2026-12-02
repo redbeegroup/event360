@@ -676,7 +676,7 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect(o.counts[ev.x].tables).toMatchObject({ comp: 0, guest: 1, sold: 0, total: 12 });
       expect(o.counts[ev.x]).toMatchObject({ comp: 0, guest: 10 });
       const scan = await http.post(`/v1/crew/events/${ev.id}/scan`).set(O).send({ qr: oldQr }).expect(200);
-      expect(scan.body.result).toBe('INVALID');
+      expect(scan.body.result).toBe('VOID');
     });
 
     it('whole revoke is complete or refused', async () => {

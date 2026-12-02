@@ -189,7 +189,8 @@ run('Direct sales', () => {
       expect((await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId } })).status).toBe('CANCELLED');
       expect(await ttRow(ev.x)).toMatchObject({ sold: 0 });
       const scan = await http.post(`/v1/crew/events/${ev.id}/scan`).set(main.O).send({ qr: oldQr }).expect(200);
-      expect(scan.body.result).toBe('INVALID');
+      // intended change: the old QR of a cancelled sale's ticket answers VOID (was INVALID / outdated_qr)
+      expect(scan.body.result).toBe('VOID');
       expect((await http.get(ds(ev)).set(main.O).expect(200)).body[0]).toMatchObject({ status: 'CANCELLED', cancelOutcome: 'ON_HOLD' });
 
       // the held seats can be sold directly again; this time cancelled back on sale
@@ -389,6 +390,22 @@ run('Direct sales', () => {
         toUsers.mockRestore();
         send.mockRestore();
       }
+    });
+
+    it('the old QR after a transfer is out of date; once the sale is cancelled it is VOID', async () => {
+      const ev = await ballroomEvent(main, 'OldQr');
+      await prisma.event.update({ where: { id: ev.id }, data: { transfersEnabled: true, transferCutoffHours: 0 } });
+      const B = await login();
+      const r = await record(ev, sale(['S:1:1', 'S:1:2'], { phone: B.phone })).expect(201);
+      const t = await prisma.ticket.findFirstOrThrow({ where: { orderId: r.body.orderId, seatKey: 'S:1:2' } });
+      const oldQr = await qrOf(t.id);
+      await http.post(`/v1/me/tickets/${t.id}/transfer`).set(B).send({ phone: newPhone() }).expect(200);
+      const now = await prisma.ticket.findUniqueOrThrow({ where: { id: t.id } });
+      expect(now).toMatchObject({ status: 'VALID', qrVersion: t.qrVersion + 1 });
+      const scan = () => http.post(`/v1/crew/events/${ev.id}/scan`).set(main.O).send({ qr: oldQr }).expect(200);
+      expect((await scan()).body).toMatchObject({ result: 'INVALID', reason: 'outdated_qr' });
+      await cancel(ev, r.body.orderId, 'ON_SALE').expect(200);
+      expect((await scan()).body.result).toBe('VOID');
     });
 
     it('holders after a transfer told on cancel', async () => {

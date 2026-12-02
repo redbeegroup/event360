@@ -262,7 +262,11 @@ export class CheckinService {
     }
     const t = await this.loadTicket(claims.tid);
     if (!t || t.ticketType.eventId !== eventId) return { result: 'INVALID' as ScanResult, reason: 'unknown_ticket', ticket: null };
-    if (t.qrVersion !== claims.v) return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide, known) };
+    if (t.qrVersion !== claims.v) {
+      // A cancelled or revoked ticket bumps the version too: say what became of it, not that the QR is out of date
+      if (t.status === 'VOID' || t.status === 'REFUNDED') return { result: t.status as ScanResult, ticket: await this.viewOf(t, guide, known) };
+      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide, known) };
+    }
     return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide, known);
   }
 
