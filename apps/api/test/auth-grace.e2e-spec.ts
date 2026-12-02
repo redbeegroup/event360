@@ -12,7 +12,9 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomInt } from 'crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { corsOptions } from '../src/common/cors';
 import { AuthService, graceWindowOpen, REFRESH_GRACE_SECONDS } from '../src/modules/auth/auth.service';
+import { REFRESH_GRACE_HEADER } from '../src/modules/auth/refresh-grace.middleware';
 import { SmsService } from '../src/modules/notifications/sms.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 
@@ -36,6 +38,7 @@ run('Refresh grace period', () => {
     process.env.OTP_DEV_ECHO = 'true';
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
+    app.enableCors(corsOptions('https://allowed.e2e.test,https://other.e2e.test'));
     app.setGlobalPrefix('v1', { exclude: ['healthz', 'readyz'] });
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     await app.init();
@@ -365,6 +368,41 @@ run('Refresh grace period', () => {
     const aGrace = await ok(a); // a's own grace is still there
     await ok(aNext); // and its sibling rules are its own
     await reused(aGrace);
+  });
+
+  describe('the server advertises the grace (apps retry a lost refresh only when they have seen it)', () => {
+    const graceHeader = (r: request.Response) => expect(r.headers['x-e360-refresh-grace']).toBe('1');
+
+    it('on an authenticated JSON response, a 401, an unknown route and the refresh response itself', async () => {
+      expect(REFRESH_GRACE_HEADER).toBe('X-E360-Refresh-Grace');
+      const a = await signIn();
+      const meOk = await me(a).expect(200);
+      expect(meOk.headers['content-type']).toMatch(/json/);
+      graceHeader(meOk);
+      graceHeader(await http.get('/v1/auth/me').expect(401));
+      graceHeader(await refresh({ ...a, refreshToken: 'not-a-token' }).expect(401));
+      graceHeader(await http.get('/v1/no-such-route').expect(404));
+      const r = await refresh(a).expect(200);
+      graceHeader(r);
+      graceHeader(await http.get('/healthz'));
+    });
+
+    it('is exposed to the web app by CORS for an allowed origin, and not for others', async () => {
+      const a = await signIn();
+      const r = await me(a).set('Origin', 'https://allowed.e2e.test').expect(200);
+      expect(r.headers['access-control-allow-origin']).toBe('https://allowed.e2e.test');
+      expect(r.headers['access-control-expose-headers']?.split(',').map((h: string) => h.trim())).toContain(REFRESH_GRACE_HEADER);
+      graceHeader(r);
+      const pre = await http
+        .options('/v1/auth/refresh')
+        .set('Origin', 'https://allowed.e2e.test')
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type');
+      expect(pre.status).toBeLessThan(300);
+      expect(pre.headers['access-control-allow-origin']).toBe('https://allowed.e2e.test');
+      const other = await me(a).set('Origin', 'https://evil.e2e.test').expect(200);
+      expect(other.headers['access-control-allow-origin']).toBeUndefined();
+    });
   });
 
   it('an expired token or an inactive user is refused as before', async () => {
