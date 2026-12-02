@@ -8,12 +8,11 @@ import {
   releaseSeatsAction,
   revokeCompAction,
   saveAssignmentsAction,
-  type DirectSaleRow,
   type SeatRes,
   type SeatRule,
 } from '../organizer/actions';
 import { expandSeats, type Layout } from '../lib/seat-layout';
-import { DirectSaleForm, DirectSaleList } from './DirectSales';
+import { DirectSaleForm, DirectSaleList, type DirectSaleRowView } from './DirectSales';
 import { DEFAULT_SEAT_COLORS, SeatMapView } from './SeatMapView';
 
 export interface SeatRow {
@@ -113,7 +112,7 @@ export function SeatsManager({
   /** Ticket type id -> map colour, as the API gives the buyer apps (GET seating `colors`). */
   colors: Record<string, string>;
   guests: GuestRow[];
-  directSales: DirectSaleRow[];
+  directSales: DirectSaleRowView[];
   canEdit: boolean;
   /** Finance members read the direct-sale list; only owners and managers (canEdit) record or cancel. */
   canSeeSales: boolean;

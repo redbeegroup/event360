@@ -24,6 +24,9 @@ const nTables = (n: number, L: Labels) => fill(n === 1 ? L.tbNTable : L.tbNTable
 const METHODS = ['BANK_TRANSFER', 'CASH', 'OTHER'] as const;
 const methodName = (m: string, L: Labels) => (m === 'BANK_TRANSFER' ? L.tbDsBank : m === 'CASH' ? L.tbDsCash : L.tbDsOther);
 
+/** A list row with its money and times already formatted on the server (a browser formats Myanmar digits differently, which breaks hydration). */
+export type DirectSaleRowView = DirectSaleRow & { text: { amount: string; fee: string; listed: string; created: string; cancelled: string | null } };
+
 /** Words for a failed record / cancel; falls back to the API's own message. */
 export function directSaleError(r: Extract<SeatRes<unknown>, { ok: false }>, L: Labels): string {
   switch (r.code) {
@@ -200,7 +203,7 @@ export function DirectSaleList({
   eventId: string;
   lang: Lang;
   labels: Labels;
-  rows: DirectSaleRow[];
+  rows: DirectSaleRowView[];
   canEdit: boolean;
   /** The event has started or is completed: a sale can no longer be cancelled. */
   eventStarted: boolean;
@@ -253,22 +256,22 @@ export function DirectSaleList({
                       </details>
                     </td>
                     <td>
-                      <strong>{mmk(r.amountMmk, lang)}</strong>
+                      <strong>{r.text.amount}</strong>
                       <div className="muted small">{L.tbDsTyped}</div>
-                      {r.feeMmk > 0 && <div className="muted small">{fill(L.tbDsFeeLine, { fee: mmk(r.feeMmk, lang), listed: mmk(r.listedPriceMmk, lang) })}</div>}
+                      {r.feeMmk > 0 && <div className="muted small">{fill(L.tbDsFeeLine, { fee: r.text.fee, listed: r.text.listed })}</div>}
                     </td>
                     <td>{methodName(r.method, L)}</td>
                     <td>{r.note ?? ''}</td>
                     <td>
                       {r.recordedBy.name ?? '—'}
-                      <div className="muted small">{when(r.createdAt, lang)}</div>
+                      <div className="muted small">{r.text.created}</div>
                     </td>
                     <td style={{ minWidth: 200 }}>
                       {cancelled ? (
                         <span className="small">
                           <span className="badge CANCELLED">{L.tbDsCancelledBadge}</span>{' '}
                           {r.cancelOutcome === 'ON_HOLD' ? L.tbDsKeptHold : L.tbDsWentBack}
-                          {r.cancelledAt && <div className="muted">{when(r.cancelledAt, lang)}</div>}
+                          {r.text.cancelled && <div className="muted">{r.text.cancelled}</div>}
                         </span>
                       ) : (
                         canEdit &&

@@ -1,7 +1,8 @@
 import { EventHeader } from '../../../../../components/EventHeader';
 import { SeatsManager, type Counts, type GuestRow, type SeatRow, type TypeRow } from '../../../../../components/SeatsManager';
 import { api } from '../../../../../lib/api';
-import { t } from '../../../../../lib/i18n';
+import { fmtDate, fmtMmk, t } from '../../../../../lib/i18n';
+import type { DirectSaleRowView } from '../../../../../components/DirectSales';
 import type { Layout } from '../../../../../lib/seat-layout';
 import type { EventDto } from '../../../../../lib/types';
 import type { DirectSaleRow, SeatRule } from '../../../../actions';
@@ -30,7 +31,7 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
     api<unknown>(`${base}/crew-codes`).catch(() => null), // null = not an editor (same check as the event page)
   ]);
   const labels = Object.fromEntries(
-    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm|tb)[A-Z]/.test(k) || ['name', 'phone', 'status'].includes(k))),
+    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm|tb)[A-Z]/.test(k) || ['name', 'phone', 'status', 'note'].includes(k))),
   ) as Record<string, string>;
   const types: TypeRow[] = e.ticketTypes.map((x) => ({ id: x.id, name: x.name, nameMy: x.nameMy, ...(x.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}) }));
   const rules: SeatRule[] = ov.rules.map((r) => ({ sectionKey: r.sectionKey, ...(r.rowLabel != null ? { rowLabel: r.rowLabel } : {}), ticketTypeId: r.ticketTypeId }));
@@ -56,7 +57,10 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
           counts={ov.counts}
           colors={ov.colors ?? {}}
           guests={guests}
-          directSales={sales ?? []}
+          directSales={(sales ?? []).map((r): DirectSaleRowView => ({
+            ...r,
+            text: { amount: fmtMmk(r.amountMmk, tr.lang), fee: fmtMmk(r.feeMmk, tr.lang), listed: fmtMmk(r.listedPriceMmk, tr.lang), created: fmtDate(r.createdAt, tr.lang), cancelled: r.cancelledAt ? fmtDate(r.cancelledAt, tr.lang) : null },
+          }))}
           canSeeSales={sales !== null}
           eventStarted={e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now()}
           canEdit={codes !== null}
