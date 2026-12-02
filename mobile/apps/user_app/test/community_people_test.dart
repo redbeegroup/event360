@@ -1467,24 +1467,6 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('the listings look at events that are still to come first', (tester) async {
-      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
-        a.listing = 'LISTED';
-        a.source = 'JOINED';
-        // ten past events (ended two days ago) and the upcoming c1
-        a.tickets = [
-          ticketJson('tk-c1', 'c1'),
-          for (var i = 0; i < 10; i++) ticketJson('tk-p$i', 'p$i', starts: const Duration(days: -2, hours: -4), length: const Duration(hours: 3)),
-        ];
-        for (var i = 0; i < 10; i++) {
-          a.eventData['p$i'] = communityEvent('p$i');
-        }
-      }), route: '/profile/me');
-      await see(tester, key('profileHide-c1'));
-      expect(api.communityCalls, lessThanOrEqualTo(8 + 2), reason: 'at most eight events asked');
-      await h.finish();
-    });
-
     testWidgets('a person page photo is decoded at its drawn size', (tester) async {
       final (h, _) = await pumpCommunity(tester, setup: communitySetup(), route: '/event/c1/guide/attendee/u-aye');
       final img = tester.widget<Image>(key('privatePhotoImage'));

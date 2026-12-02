@@ -75,6 +75,32 @@ class _FailingSaveStore extends MemoryTokenStore {
   }
 }
 
+/// Saving and clearing both fail once seeded (a broken keystore); the marker still works.
+class _BrokenStore extends MemoryTokenStore {
+  var _seeded = false;
+  Future<void> seed(String a, String r) async {
+    await super.save(a, r);
+    _seeded = true;
+  }
+
+  @override
+  Future<void> save(String access, String refresh) async {
+    if (_seeded) throw StateError('keystore locked');
+    await super.save(access, refresh);
+  }
+
+  @override
+  Future<void> clear() async {
+    if (_seeded) throw StateError('keystore locked');
+    await super.clear();
+  }
+}
+
+class _NoMarkerStore extends MemoryTokenStore {
+  @override
+  Future<void> setRetryMarker(String marker) async => throw StateError('keystore locked');
+}
+
 void main() {
   group('verifyOtp', () {
     Future<(String?, MemoryTokenStore)> verify(String body) async {
@@ -97,8 +123,9 @@ void main() {
   });
 
   group('token refresh outcomes', () {
-    ({Event360Api api, _ScriptAdapter ad, MemoryTokenStore store, List<int> ended}) setup((int, String) Function(RequestOptions) refresh) {
+    ({Event360Api api, _ScriptAdapter ad, MemoryTokenStore store, List<int> ended}) setup((int, String) Function(RequestOptions) refresh, {void Function(MemoryTokenStore)? onStore}) {
       final store = MemoryTokenStore()..save('old', 'rt');
+      onStore?.call(store);
       var fresh = false;
       final ad = _ScriptAdapter((o) {
         if (o.path == '/auth/refresh') {
@@ -158,7 +185,6 @@ void main() {
       final cases = <String, (int, String) Function(RequestOptions)>{
         'receiveTimeout': (o) => throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20)),
         'sendTimeout': (o) => throw DioException.sendTimeout(requestOptions: o, timeout: const Duration(seconds: 20)),
-        'badCertificate': (o) => throw DioException.badCertificate(requestOptions: o),
         'cancel': (o) => throw DioException.requestCancelled(requestOptions: o, reason: 'x'),
         'unknown': (o) => throw DioException(requestOptions: o, type: DioExceptionType.unknown, error: 'boom'),
         '503': (o) => (503, '{"message":"down"}'),
@@ -234,6 +260,116 @@ void main() {
       await expectLater(h2.api.myOrganizations(), throwsA(isA<ApiException>()));
       expect(h2.ad.paths.where((p) => p == '/auth/refresh').length, 1);
       expect(h2.ended.length, 1);
+    });
+
+    test('a certificate failure on native never reached the server: tokens kept, no retry, no hook', () async {
+      var bad = true;
+      final h = setup((o) => bad ? throw DioException.badCertificate(requestOptions: o) : ok);
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isNetwork, 'network', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h.ended, isEmpty);
+      expect(await h.store.accessToken(), 'old');
+      expect(await h.store.refreshToken(), 'rt');
+      bad = false;
+      await h.api.myOrganizations();
+      expect(await h.store.accessToken(), 'new');
+    });
+
+    test('refresh requests use their own shorter timeouts', () async {
+      final seen = <RequestOptions>[];
+      final h = setup((o) {
+        seen.add(o);
+        return ok;
+      });
+      await h.api.myOrganizations();
+      expect(seen.single.connectTimeout, const Duration(seconds: 5));
+      expect(seen.single.receiveTimeout, const Duration(seconds: 10));
+    });
+
+    test('a lost reply: the retry is marked first and the marker is cleared with the new pair', () async {
+      String? markerAtRetry;
+      var calls = 0;
+      late MemoryTokenStore store;
+      final h = setup((o) {
+        if (++calls == 1) throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 10));
+        markerAtRetry = store.marker;
+        return ok;
+      }, onStore: (s) => store = s);
+      await h.api.myOrganizations();
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(markerAtRetry, isNotNull);
+      expect(markerAtRetry, isNot(contains('rt2')));
+      expect(await h.store.retryMarker(), isNull);
+      expect(h.ended, isEmpty);
+    });
+
+    test('retry succeeded but saving and clearing both fail: the next refresh presents nothing and ends the session', () async {
+      final store = _BrokenStore();
+      await store.seed('old', 'rt');
+      final sent = <Object?>[];
+      var first = true;
+      final ended = <int>[];
+      final ad = _ScriptAdapter((o) {
+        if (o.path == '/auth/refresh') {
+          sent.add((o.data as Map)['refreshToken']);
+          if (first) {
+            first = false;
+            throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 10));
+          }
+          return (200, '{"accessToken":"new","refreshToken":"rt2"}');
+        }
+        return (401, '{"message":"x"}');
+      });
+      final api = Event360Api(const AppConfig(app: Event360App.organizer, apiBaseUrl: 'https://api.example'), store,
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      api.onSessionExpired = () => ended.add(1);
+      await expectLater(api.myOrganizations(), throwsA(isA<ApiException>()));
+      expect(sent, ['rt', 'rt']);
+      expect(ended.length, 1);
+      await expectLater(api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(sent, ['rt', 'rt'], reason: 'no third presentation');
+      expect(ended.length, 2, reason: 'the session ends again locally');
+    });
+
+    test('restart with the marker present: nothing is presented and the session ends locally', () async {
+      final store = MemoryTokenStore()..save('old', 'rt-secret-token');
+      await store.setRetryMarker(tokenMarker('rt-secret-token'));
+      final ended = <int>[];
+      final ad = _ScriptAdapter((o) => o.path == '/auth/refresh' ? ok : (401, '{"message":"x"}'));
+      final api = Event360Api(const AppConfig(app: Event360App.organizer, apiBaseUrl: 'https://api.example'), store,
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      api.onSessionExpired = () => ended.add(1);
+      await expectLater(api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(ad.paths.where((p) => p == '/auth/refresh'), isEmpty);
+      expect(ended.length, 1);
+      expect(await store.refreshToken(), isNull);
+      expect(await store.retryMarker(), isNull);
+    });
+
+    test('a marker for another token does not block a refresh', () async {
+      final store = MemoryTokenStore()..save('old', 'rt');
+      await store.setRetryMarker(tokenMarker('something-else'));
+      final ad = _ScriptAdapter((o) => o.path == '/auth/refresh' ? ok : ((o.headers['Authorization'] == 'Bearer new') ? (200, '{"id":"u","phone":"0","organizations":[]}') : (401, '{"message":"x"}')));
+      final api = Event360Api(const AppConfig(app: Event360App.organizer, apiBaseUrl: 'https://api.example'), store,
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      await api.myOrganizations();
+      expect(await store.refreshToken(), 'rt2');
+    });
+
+    test('a marker that cannot be saved means no retry and the session ends', () async {
+      final store = _NoMarkerStore();
+      await store.save('old', 'rt');
+      final ended = <int>[];
+      final ad = _ScriptAdapter((o) {
+        if (o.path == '/auth/refresh') throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 10));
+        return (401, '{"message":"x"}');
+      });
+      final api = Event360Api(const AppConfig(app: Event360App.organizer, apiBaseUrl: 'https://api.example'), store,
+          dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
+      api.onSessionExpired = () => ended.add(1);
+      await expectLater(api.myOrganizations(), throwsA(isA<ApiException>()));
+      expect(ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(ended.length, 1);
     });
 
     test('a refresh that never left the phone is not retried and keeps the tokens', () async {

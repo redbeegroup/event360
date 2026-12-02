@@ -199,6 +199,10 @@ class _GatedTokens implements TokenStore {
   Future<void> save(String access, String refresh) => api.tokensStore.save(access, refresh);
   @override
   Future<void> clear() => api.tokensStore.clear();
+  @override
+  Future<String?> retryMarker() => api.tokensStore.retryMarker();
+  @override
+  Future<void> setRetryMarker(String marker) => api.tokensStore.setRetryMarker(marker);
 }
 
 // ───── Fixtures ─────

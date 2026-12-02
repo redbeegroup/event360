@@ -107,6 +107,12 @@ class Event360Api {
         try {
           final rt = await tokens.refreshToken();
           if (rt == null) return _Refresh.rejected();
+          // A token that was (or may have been) presented twice is never presented again: a third presentation, or one
+          // after the grace period, would end every session of the user on every device.
+          if (_presentedTwice.contains(rt) || await tokens.retryMarker() == tokenMarker(rt)) {
+            await tokens.clear();
+            return _Refresh.rejected();
+          }
           try {
             return await _presentRefresh(rt);
           } on DioException catch (e) {
@@ -117,7 +123,13 @@ class Event360Api {
               await tokens.clear();
               return _Refresh.rejected();
             }
+            // Web: several tabs share the token storage but not this single-flight, so two tabs can refresh at once and
+            // one of them may present a rotated token. That is accepted; the server's grace period absorbs it.
+            _presentedTwice.add(rt);
             try {
+              // Written before the retry goes out: if the app dies or the new pair cannot be saved, the token is still
+              // recognised as spent next time and not presented a third time.
+              await tokens.setRetryMarker(tokenMarker(rt));
               return await _presentRefresh(rt);
             } catch (_) {
               await tokens.clear();
@@ -125,23 +137,36 @@ class Event360Api {
             }
           }
         } catch (_) {
-          await tokens.clear();
+          try {
+            await tokens.clear();
+          } catch (_) {
+            // The storage is broken; the markers keep the spent token from being presented again.
+          }
           return _Refresh.rejected();
         } finally {
           _refreshing = null;
         }
       }();
 
+  /// Refresh tokens already presented twice in this process; never presented again.
+  final _presentedTwice = <String>{};
+
   Future<_Refresh> _presentRefresh(String rt) async {
     final r = await _dio.post<Map<String, dynamic>>('/auth/refresh',
-        data: {'refreshToken': rt}, options: Options(extra: {'auth': false}));
+        data: {'refreshToken': rt},
+        // Shorter than the client's, so the retry starts well inside the server's 60 s grace period.
+        options: Options(extra: {'auth': false}, connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 10)));
     final access = r.data!['accessToken'] as String;
     final refresh = r.data!['refreshToken'] as String;
     try {
       await tokens.save(access, refresh);
     } catch (_) {
       // Saving failed after the server rotated the token: the token cannot be presented again, so this is not retried.
-      await tokens.clear();
+      try {
+        await tokens.clear();
+      } catch (_) {
+        // The marker and the in-memory set still keep it from being presented again.
+      }
       return _Refresh.rejected();
     }
     return _Refresh.ok();
@@ -154,6 +179,8 @@ class Event360Api {
 
   static bool _neverSent(DioException e) {
     if (kIsWeb) return false;
+    // A TLS failure (a captive portal's certificate) means no request was sent.
+    if (e.type == DioExceptionType.badCertificate) return true;
     if (e.type != DioExceptionType.connectionError && e.type != DioExceptionType.connectionTimeout) return false;
     // Dio also reports a connection closed after the request went out (before the response headers) as a connectionError.
     return !'${e.error} ${e.message}'.contains('closed before full header');
