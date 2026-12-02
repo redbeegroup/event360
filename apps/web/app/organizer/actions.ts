@@ -159,11 +159,29 @@ export async function addTicketTypeAction(_: FormState, fd: FormData): Promise<F
         priceMmk: Number(fd.get('priceMmk') ?? 0),
         quota: Number(fd.get('quota') ?? 0),
         maxPerOrder: Number(fd.get('maxPerOrder') ?? 10),
+        ...(fd.get('perTable') === 'on' ? { unit: 'TABLE' } : {}),
       },
     });
     revalidatePath(`/organizer/${orgId}/events/${id}`);
     return { ok: 'saved' };
   } catch (e) {
+    return err(e);
+  }
+}
+
+/** Switches a ticket type between "price per table" and the usual per-place price; the API refuses (UNIT_LOCKED) once it is in use. */
+export async function setTicketTypeUnitAction(_: FormState, fd: FormData): Promise<FormState> {
+  const orgId = String(fd.get('orgId'));
+  const id = String(fd.get('eventId'));
+  try {
+    await api(`/organizations/${orgId}/events/${id}/ticket-types/${fd.get('ticketTypeId')}`, {
+      method: 'PATCH',
+      json: { unit: fd.get('perTable') === 'on' ? 'TABLE' : 'SEAT' },
+    });
+    revalidatePath(`/organizer/${orgId}/events/${id}`);
+    return { ok: 'saved' };
+  } catch (e) {
+    if (e instanceof ApiError && e.body?.reasonCode === 'UNIT_LOCKED') return { error: 'unitLocked' };
     return err(e);
   }
 }
@@ -862,16 +880,22 @@ export interface SeatRule {
   rowLabel?: string;
   ticketTypeId: string;
 }
-export type SeatRes<T = null> = { ok: true; data: T } | { ok: false; error: string };
+/** A failed seat call carries the API's `reasonCode` (and any table keys or fee figures) so the screen can word it itself. */
+export type SeatRes<T = null> = { ok: true; data: T } | { ok: false; error: string; code?: string; tables?: string[]; extra?: Record<string, unknown> };
 const seatWrap = async <T>(orgId: string, eventId: string, f: () => Promise<T>): Promise<SeatRes<T>> => {
   try {
     const data = await f();
     revalidatePath(`/organizer/${orgId}/events/${eventId}/seats`);
+    revalidatePath(`/organizer/${orgId}/events/${eventId}`);
     return { ok: true, data };
   } catch (e) {
     // api() redirects to /login on 401; let that through
     if ((e as { digest?: string })?.digest?.startsWith('NEXT_REDIRECT')) throw e;
-    return { ok: false, error: e instanceof ApiError ? e.message : (e as Error).message };
+    if (e instanceof ApiError) {
+      const b = (e.body ?? {}) as { reasonCode?: string; tables?: string[] } & Record<string, unknown>;
+      return { ok: false, error: e.message, ...(b.reasonCode ? { code: b.reasonCode } : {}), ...(Array.isArray(b.tables) ? { tables: b.tables } : {}), extra: b };
+    }
+    return { ok: false, error: (e as Error).message };
   }
 };
 const seating = (orgId: string, eventId: string) => `/organizations/${orgId}/events/${eventId}/seating`;
@@ -909,6 +933,62 @@ export async function issueCompsAction(orgId: string, eventId: string, body: { s
   return seatWrap(orgId, eventId, () => api<{ tickets: unknown[] }>(`${seating(orgId, eventId)}/comps`, { method: 'POST', json: body }));
 }
 
-export async function revokeCompAction(orgId: string, eventId: string, ticketId: string) {
-  return seatWrap(orgId, eventId, () => api(`${seating(orgId, eventId)}/comps/${ticketId}/revoke`, { method: 'POST' }).then(() => null));
+/** `wholeTable` revokes every guest ticket of that table at once (a table sold whole cannot lose one place). */
+export async function revokeCompAction(orgId: string, eventId: string, ticketId: string, wholeTable = false) {
+  return seatWrap(orgId, eventId, () => api(`${seating(orgId, eventId)}/comps/${ticketId}/revoke`, { method: 'POST', ...(wholeTable ? { json: { wholeTable: true } } : {}) }).then(() => null));
+}
+
+// ───────────── Direct sales (seats or whole tables sold outside Event 360) ─────────────
+
+export interface DirectSaleBody {
+  seats: string[];
+  phone: string;
+  /** A person or a company. */
+  buyerName: string;
+  /** What the buyer paid outside Event 360: typed by the organizer, never revenue and never the base of the fee. */
+  amountMmk: number;
+  method: 'BANK_TRANSFER' | 'CASH' | 'OTHER';
+  note?: string;
+  /** The fee the check showed; the save is refused (FEE_CHANGED) when it is not the fee now. */
+  expectedFeeMmk?: number;
+}
+export interface DirectSalePreview {
+  places: number;
+  tables: number;
+  listedPriceMmk: number;
+  feeBp: number;
+  feeMmk: number;
+}
+export interface DirectSaleRow {
+  orderId: string;
+  status: 'CONFIRMED' | 'CANCELLED';
+  buyer: { name: string; phone: string };
+  seats: { seatKey: string; label: string; labelMy: string | null }[];
+  places: number;
+  tables: number;
+  amountMmk: number;
+  amountTyped: true;
+  method: DirectSaleBody['method'];
+  note: string | null;
+  listedPriceMmk: number;
+  feeBp: number;
+  feeMmk: number;
+  recordedBy: { id: string; name: string | null };
+  createdAt: string;
+  cancelledAt: string | null;
+  cancelOutcome: 'ON_SALE' | 'ON_HOLD' | null;
+}
+const directSales = (orgId: string, eventId: string) => `${seating(orgId, eventId)}/direct-sales`;
+
+/** The check step: nothing is saved; the answer is the listed price, the rate and the fee to show before Save. */
+export async function previewDirectSaleAction(orgId: string, eventId: string, body: Omit<DirectSaleBody, 'expectedFeeMmk'>) {
+  return seatWrap(orgId, eventId, () => api<DirectSalePreview & { dryRun?: boolean }>(`${directSales(orgId, eventId)}?dryRun=1`, { method: 'POST', json: body }));
+}
+
+export async function recordDirectSaleAction(orgId: string, eventId: string, body: DirectSaleBody) {
+  return seatWrap(orgId, eventId, () => api<DirectSaleRow>(directSales(orgId, eventId), { method: 'POST', json: body }));
+}
+
+export async function cancelDirectSaleAction(orgId: string, eventId: string, orderId: string, outcome: 'ON_SALE' | 'ON_HOLD') {
+  return seatWrap(orgId, eventId, () => api<DirectSaleRow>(`${directSales(orgId, eventId)}/${orderId}/cancel`, { method: 'POST', json: { outcome } }));
 }

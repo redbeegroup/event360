@@ -13,6 +13,8 @@ export interface TicketTypeDto {
   sold?: number;
   maxPerOrder: number;
   deliveryMode: string;
+  /** Present only for a ticket type priced per whole table (quota, sold and remaining then count tables). */
+  unit?: 'TABLE';
 }
 
 export interface EventDto {

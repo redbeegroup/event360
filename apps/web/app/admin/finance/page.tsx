@@ -6,7 +6,8 @@ import { RecordPayout, VoidPayout } from '../../components/PayoutAdmin';
 import { api } from '../../lib/api';
 import { fmtDate, fmtMmk, t, toLocalInput } from '../../lib/i18n';
 import { payoutLabels } from '../../lib/payoutLabels';
-import { completeRefundAction, recordPayoutAction, refundOrderAction, retryRefundAction, saveFeeAction, voidPayoutAction } from '../actions';
+import { PaymentReceivedForm } from '../../components/PaymentReceivedForm';
+import { completeRefundAction, recordPaymentReceivedAction, recordPayoutAction, refundOrderAction, retryRefundAction, saveFeeAction, voidPayoutAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,12 @@ interface Balance {
   commissionMmk: number;
   paidOutMmk: number;
   owedMmk: number;
+  directSaleFeesMmk?: number;
+  receivedMmk?: number;
+  /** Live direct sales (typed amounts, listed price, fees); only when there are any. In no other figure of this row. */
+  directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number };
+  /** Direct sales whose typed amount is above the listed price; only when above 0. */
+  directSalesAboveListed?: number;
 }
 interface PayoutRow {
   id: string;
@@ -62,6 +69,7 @@ interface PayoutRow {
   voidReason: string | null;
 }
 
+const fill = (s: string, n: number) => s.replace('{n}', String(n));
 const STATUSES = ['PENDING_PAYMENT', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED'];
 const badge = (s: string) => (s === 'PAID' || s === 'SUCCEEDED' ? 'PUBLISHED' : s === 'PENDING_PAYMENT' || s === 'PENDING' || s === 'MANUAL' ? 'SUBMITTED' : s === 'REFUNDED' ? 'DRAFT' : 'REJECTED');
 
@@ -189,7 +197,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
         <>
           <div className="table-card">
             <table>
-              <thead><tr><th>{tr.organization}</th><th>{tr.paidOrders}</th><th>{tr.gross}</th><th>{tr.refunded}</th><th>{tr.commission}</th><th>{tr.pyPaidOutCol}</th><th>{tr.owed}</th></tr></thead>
+              <thead><tr><th>{tr.organization}</th><th>{tr.paidOrders}</th><th>{tr.gross}</th><th>{tr.refunded}</th><th>{tr.commission}</th><th>{tr.tbFeesLine}</th><th>{tr.pyPaidOutCol}</th><th>{tr.owed}</th></tr></thead>
               <tbody>
                 {balances.map((b) => (
                   <tr key={b.organizationId}>
@@ -198,23 +206,53 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                     <td>{fmtMmk(b.grossMmk, tr.lang)}</td>
                     <td>{fmtMmk(b.refundedMmk, tr.lang)}</td>
                     <td>{fmtMmk(b.commissionMmk, tr.lang)}</td>
+                    <td>{fmtMmk(b.directSaleFeesMmk ?? 0, tr.lang)}</td>
                     <td>{fmtMmk(b.paidOutMmk, tr.lang)}</td>
-                    <td><strong>{fmtMmk(b.owedMmk, tr.lang)}</strong></td>
+                    <td>{b.owedMmk < 0 ? <strong className="danger-text">{tr.tbOwesEvent360}: {fmtMmk(-b.owedMmk, tr.lang)}</strong> : <strong>{fmtMmk(b.owedMmk, tr.lang)}</strong>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <p><a className="btn btn-outline" href="/admin/finance/balances.csv">{tr.downloadCsv}</a></p>
+          {balances.some((b) => b.directSales) && (
+            <>
+              <h2>{tr.tbPaidOutside}</h2>
+              <p className="muted">{tr.tbAdminDirectNote}</p>
+              <div className="table-card" data-testid="direct-sales-table">
+                <table>
+                  <thead><tr><th>{tr.organization}</th><th>{tr.tbDsCount}</th><th>{tr.tbDsColAmount} ({tr.tbDsTyped})</th><th>{tr.tbDsListed}</th><th>{tr.tbFeesLine}</th></tr></thead>
+                  <tbody>
+                    {balances.filter((b) => b.directSales).map((b) => (
+                      <tr key={b.organizationId}>
+                        <td><Link href={`/admin/organizations/${b.organizationId}`}>{b.organization}</Link></td>
+                        <td>
+                          {b.directSales!.count}
+                          {(b.directSalesAboveListed ?? 0) > 0 && <div className="small error-text">{fill(tr.tbAboveListedCount, b.directSalesAboveListed!)}</div>}
+                        </td>
+                        <td>{fmtMmk(b.directSales!.amountMmk, tr.lang)}</td>
+                        <td>{fmtMmk(b.directSales!.listedPriceMmk, tr.lang)}</td>
+                        <td>{fmtMmk(b.directSales!.feesMmk, tr.lang)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
           <h2>{tr.pyPayoutsFor}</h2>
           {balances.map((b) => (
             <div key={b.organizationId} data-testid={`payouts-${b.organizationId}`}>
               <div className="card">
                 <div className="card-head">
                   <strong>{b.organization}</strong>
-                  <span>{tr.owed}: <strong>{fmtMmk(b.owedMmk, tr.lang)}</strong></span>
+                  {b.owedMmk < 0 ? <span className="danger-text">{tr.tbOwesEvent360}: <strong>{fmtMmk(-b.owedMmk, tr.lang)}</strong></span> : <span>{tr.owed}: <strong>{fmtMmk(b.owedMmk, tr.lang)}</strong></span>}
                 </div>
-                <RecordPayout orgId={b.organizationId} orgName={b.organization} owedMmk={b.owedMmk} defaultPaidAt={nowLocal} action={recordPayoutAction} labels={pl} errorText={payoutErrors} />
+                {b.owedMmk < 0 ? (
+                  <PaymentReceivedForm orgId={b.organizationId} owedMmk={b.owedMmk} nowLocal={nowLocal} tr={tr} />
+                ) : (
+                  <RecordPayout orgId={b.organizationId} orgName={b.organization} owedMmk={b.owedMmk} defaultPaidAt={nowLocal} action={recordPayoutAction} labels={pl} errorText={payoutErrors} />
+                )}
                 {(payoutsOf.get(b.organizationId) ?? []).length === 0 && <p className="muted">{tr.pyNone}</p>}
               </div>
               {(payoutsOf.get(b.organizationId) ?? []).length > 0 && (

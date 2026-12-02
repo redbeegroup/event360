@@ -13,7 +13,9 @@ interface Dashboard {
   daily: { day: string; orders: number; tickets: number; revenueMmk: number; views: number }[];
   checkinsByQuarterHour: { at: string; count: number }[];
   checkinsByGate: { gate: string; count: number }[];
-  ticketTypes: { id: string; name: string; sold: number; quota: number; priceMmk: number }[];
+  ticketTypes: { id: string; name: string; sold: number; quota: number; priceMmk: number; unit?: 'TABLE' }[];
+  /** Paid outside Event 360 (typed by the organizer); present only when there are any, and in none of the figures above. */
+  directSales?: { count: number; places: number; amountMmk: number };
 }
 
 interface WaitlistCounts {
@@ -144,6 +146,16 @@ export default async function DashboardPage({ params }: { params: Promise<{ orgI
       <div className="stat-grid">
         {tiles.map((x) => <StatTile key={x.label} label={x.label} value={x.value} unit={x.unit} />)}
       </div>
+      {d.directSales && (
+        <>
+          <h2>{tr.tbPaidOutside}</h2>
+          <div className="stat-grid" data-testid="paid-outside">
+            <StatTile label={tr.tbDsCount} value={n.format(d.directSales.count)} />
+            <StatTile label={tr.tbDsPlaces} value={n.format(d.directSales.places)} />
+            <StatTile label={`${tr.tbDsColAmount} (${tr.tbDsTyped})`} value={fmtMmk(d.directSales.amountMmk, tr.lang)} />
+          </div>
+        </>
+      )}
       {seating?.layout && (
         <SeatMapPreview
           layout={seating.layout}
@@ -160,7 +172,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ orgI
         <Bars points={daily('views')} title={tr.dashDailyViews} fmt={(v) => n.format(Math.round(v))} tableLabel={tr.dashShowTable} xLabel={tr.day} lang={tr.lang} />
       </div>
       <div className="card">
-        <HBars title={tr.dashByType} rows={d.ticketTypes.map((x) => ({ name: x.name, value: x.sold, of: x.quota }))} lang={tr.lang} />
+        <HBars title={tr.dashByType} rows={d.ticketTypes.map((x) => ({ name: x.unit === 'TABLE' ? `${x.name} (${tr.tbTables})` : x.name, value: x.sold, of: x.quota }))} lang={tr.lang} />
       </div>
       <div className="card">
         {d.checkinsByQuarterHour.length === 0 ? (

@@ -25,6 +25,7 @@ import {
   type AttendanceStats,
   type StreamingOverview,
   addTicketTypeAction,
+  setTicketTypeUnitAction,
   cancelEventAction,
   deleteTicketTypeAction,
   saveListAction,
@@ -114,7 +115,9 @@ interface WaitlistCounts {
 }
 
 interface Sales {
-  ticketTypes: { id: string; name: string; priceMmk: number; quota: number; sold: number; held: number; offered?: number; revenueMmk: number }[];
+  ticketTypes: { id: string; name: string; priceMmk: number; quota: number; sold: number; held: number; offered?: number; revenueMmk: number; unit?: 'TABLE' }[];
+  /** Sales recorded outside Event 360 by the organizer; present only when there are any. Never part of the figures above. */
+  directSales?: { count: number; places: number; amountMmk: number };
   paidOrders: number;
   grossMmk: number;
   commissionMmk: number;
@@ -376,13 +379,23 @@ export default async function EventEditPage({ params, searchParams }: { params: 
           <tbody>
             {e.ticketTypes.map((tt) => (
               <tr key={tt.id}>
-                <td>{pick(tr.lang, tt.name, tt.nameMy)}</td>
+                <td>
+                  {pick(tr.lang, tt.name, tt.nameMy)}
+                  {tt.unit === 'TABLE' && <div className="muted small">{tr.tbPerTableShort}</div>}
+                  {!closed && (tt.sold ?? 0) === 0 && (
+                    <ActionForm action={setTicketTypeUnitAction} submitLabel={tr.save} variant="secondary" errorText={{ unitLocked: tr.tbErrUnitLocked }} okText={okText}>
+                      {hidden}
+                      <input type="hidden" name="ticketTypeId" value={tt.id} />
+                      <label className="check small"><input type="checkbox" name="perTable" defaultChecked={tt.unit === 'TABLE'} /> {tr.tbPerTable}</label>
+                    </ActionForm>
+                  )}
+                </td>
                 <td>
                   {tt.priceMmk === 0 ? tr.free : fmtMmk(tt.priceMmk, tr.lang)}
                   {tt.nextPrice && <div className="muted small">{tr.risesTo(fmtMmk(tt.nextPrice.priceMmk, tr.lang), fmtDate(tt.nextPrice.startsAt, tr.lang))}</div>}
                 </td>
-                <td>{tt.sold ?? 0}</td>
-                <td>{tt.quota}</td>
+                <td>{tt.sold ?? 0}{tt.unit === 'TABLE' && <span className="muted small"> {tr.tbTables}</span>}</td>
+                <td>{tt.quota}{tt.unit === 'TABLE' && <span className="muted small"> {tr.tbTables}</span>}</td>
                 <td>{tt.maxPerOrder}</td>
                 <td>
                   {!closed && (tt.sold ?? 0) === 0 && (
@@ -446,6 +459,8 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                 <div className="field"><label>{tr.quota}</label><input name="quota" type="number" min={1} defaultValue={100} required /></div>
                 <div className="field"><label>{tr.maxPerOrder}</label><input name="maxPerOrder" type="number" min={1} max={50} defaultValue={4} required /></div>
               </div>
+              <label className="check"><input type="checkbox" name="perTable" /> {tr.tbPerTable}</label>
+              <p className="muted small" style={{ marginTop: 0 }}>{tr.tbPerTableHint}</p>
             </ActionForm>
           </div>
         </>
@@ -607,6 +622,18 @@ export default async function EventEditPage({ params, searchParams }: { params: 
         </>
       )}
 
+      {sales?.directSales && (
+        <>
+          <h2>{tr.tbPaidOutside}</h2>
+          <p className="muted">{tr.tbPaidOutsideHint}</p>
+          <div className="stat-grid" data-testid="paid-outside">
+            <StatTile label={tr.tbDsCount} value={sales.directSales.count} />
+            <StatTile label={tr.tbDsPlaces} value={sales.directSales.places} />
+            <StatTile label={`${tr.tbDsColAmount} (${tr.tbDsTyped})`} value={fmtMmk(sales.directSales.amountMmk, tr.lang)} />
+          </div>
+        </>
+      )}
+
       {sales && hasPaid && (
         <>
           <h2>{tr.salesTitle}</h2>
@@ -622,7 +649,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
               <thead><tr><th>{tr.name}</th><th>{tr.price}</th><th>{tr.sold}</th><th>{tr.held}</th><th>{tr.offered}</th><th>{tr.quota}</th><th>{tr.revenue}</th></tr></thead>
               <tbody>
                 {sales.ticketTypes.filter((x) => x.priceMmk > 0).map((x) => (
-                  <tr key={x.id}><td>{x.name}</td><td>{fmtMmk(x.priceMmk, tr.lang)}</td><td>{x.sold}</td><td>{x.held}</td><td>{x.offered ?? 0}</td><td>{x.quota}</td><td>{fmtMmk(x.revenueMmk, tr.lang)}</td></tr>
+                  <tr key={x.id}><td>{x.name}{x.unit === 'TABLE' && <span className="muted small"> · {tr.tbPerTableShort}</span>}</td><td>{fmtMmk(x.priceMmk, tr.lang)}</td><td>{x.sold}</td><td>{x.held}</td><td>{x.offered ?? 0}</td><td>{x.quota}</td><td>{fmtMmk(x.revenueMmk, tr.lang)}</td></tr>
                 ))}
               </tbody>
             </table>

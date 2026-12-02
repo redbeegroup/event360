@@ -4,7 +4,7 @@ import { api } from '../../../../../lib/api';
 import { t } from '../../../../../lib/i18n';
 import type { Layout } from '../../../../../lib/seat-layout';
 import type { EventDto } from '../../../../../lib/types';
-import type { SeatRule } from '../../../../actions';
+import type { DirectSaleRow, SeatRule } from '../../../../actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,17 +21,18 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
   const { orgId, id } = await params;
   const { pdf } = await searchParams;
   const base = `/organizations/${orgId}/events/${id}`;
-  const [tr, e, ov, guests, codes] = await Promise.all([
+  const [tr, e, ov, guests, sales, codes] = await Promise.all([
     t(),
     api<EventDto>(base),
     api<Overview>(`${base}/seating`),
     api<GuestRow[]>(`${base}/seating/guests`).catch(() => [] as GuestRow[]),
+    api<DirectSaleRow[]>(`${base}/seating/direct-sales`).catch(() => null), // null = may not read them
     api<unknown>(`${base}/crew-codes`).catch(() => null), // null = not an editor (same check as the event page)
   ]);
   const labels = Object.fromEntries(
-    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm)[A-Z]/.test(k) || ['name', 'phone', 'status'].includes(k))),
+    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm|tb)[A-Z]/.test(k) || ['name', 'phone', 'status'].includes(k))),
   ) as Record<string, string>;
-  const types: TypeRow[] = e.ticketTypes.map((x) => ({ id: x.id, name: x.name, nameMy: x.nameMy }));
+  const types: TypeRow[] = e.ticketTypes.map((x) => ({ id: x.id, name: x.name, nameMy: x.nameMy, ...(x.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}) }));
   const rules: SeatRule[] = ov.rules.map((r) => ({ sectionKey: r.sectionKey, ...(r.rowLabel != null ? { rowLabel: r.rowLabel } : {}), ticketTypeId: r.ticketTypeId }));
 
   return (
@@ -55,6 +56,9 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
           counts={ov.counts}
           colors={ov.colors ?? {}}
           guests={guests}
+          directSales={sales ?? []}
+          canSeeSales={sales !== null}
+          eventStarted={e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now()}
           canEdit={codes !== null}
         />
       )}

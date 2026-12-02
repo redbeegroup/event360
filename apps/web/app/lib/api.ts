@@ -10,7 +10,7 @@ export const REFRESH_COOKIE = 'e360_rt';
 export class ApiError extends Error {
   constructor(
     public status: number,
-    public body: { message?: string | string[]; problems?: string[] } | null,
+    public body: { message?: string | string[]; problems?: string[]; reasonCode?: string } | null,
   ) {
     super(Array.isArray(body?.message) ? body!.message.join(', ') : (body?.message ?? `HTTP ${status}`));
   }

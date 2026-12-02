@@ -8,10 +8,12 @@ import {
   releaseSeatsAction,
   revokeCompAction,
   saveAssignmentsAction,
+  type DirectSaleRow,
   type SeatRes,
   type SeatRule,
 } from '../organizer/actions';
-import type { Layout } from '../lib/seat-layout';
+import { expandSeats, type Layout } from '../lib/seat-layout';
+import { DirectSaleForm, DirectSaleList } from './DirectSales';
 import { DEFAULT_SEAT_COLORS, SeatMapView } from './SeatMapView';
 
 export interface SeatRow {
@@ -26,9 +28,14 @@ export interface Counts {
   guest: number;
   sold: number;
   comp: number;
+  /** TABLE types only: the same figures in tables. */
+  tables?: { available: number; held: number; guest: number; sold: number; comp: number; total: number };
 }
 export interface GuestRow {
   id: string;
+  seatKey?: string | null;
+  /** "<section>:<table>" when the place is at a table. */
+  tableKey?: string;
   guestName: string | null;
   phone: string | null;
   seatLabel: string | null;
@@ -41,11 +48,14 @@ export interface TypeRow {
   id: string;
   name: string;
   nameMy: string | null;
+  /** Present only for a ticket type priced per table. */
+  unit?: 'TABLE';
 }
 
 type Target = { sectionKey: string; rowLabel?: string };
 
 const fill = (s: string, n: number) => s.replace('{n}', String(n));
+const tablesWord = (L: Record<string, string>, n: number) => fill(n === 1 ? L.tbNTable : L.tbNTables, n);
 
 /** Rules after setting (or clearing, with null) the ticket type of a whole section or one row. */
 export function applyRule(rules: SeatRule[], layout: Layout, target: Target, typeId: string | null): SeatRule[] {
@@ -62,7 +72,10 @@ export function applyRule(rules: SeatRule[], layout: Layout, target: Target, typ
   } else if (sectionRule) {
     // A row cannot be carved out of a section rule, so spell the section out row by row without this one
     next = next.filter((r) => !(r.sectionKey === sectionKey && r.rowLabel == null));
-    for (const row of layout.sections.find((s) => s.key === sectionKey)?.rows ?? []) {
+    const sec = layout.sections.find((s) => s.key === sectionKey);
+    // A table is the row of a TABLES section, so a rule for one table is a rule for one row
+    const rows = sec?.kind === 'TABLES' ? (sec.tables ?? []).map((t) => ({ label: t.label })) : (sec?.rows ?? []);
+    for (const row of rows) {
       if (row.label !== rowLabel && !next.some((r) => r.sectionKey === sectionKey && r.rowLabel === row.label)) {
         next.push({ sectionKey, rowLabel: row.label, ticketTypeId: sectionRule.ticketTypeId });
       }
@@ -83,7 +96,10 @@ export function SeatsManager({
   counts,
   colors,
   guests,
+  directSales,
   canEdit,
+  canSeeSales,
+  eventStarted,
 }: {
   orgId: string;
   eventId: string;
@@ -97,11 +113,16 @@ export function SeatsManager({
   /** Ticket type id -> map colour, as the API gives the buyer apps (GET seating `colors`). */
   colors: Record<string, string>;
   guests: GuestRow[];
+  directSales: DirectSaleRow[];
   canEdit: boolean;
+  /** Finance members read the direct-sale list; only owners and managers (canEdit) record or cancel. */
+  canSeeSales: boolean;
+  /** Started or completed: the API refuses to cancel a direct sale then. */
+  eventStarted: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [mode, setMode] = useState<'assign' | 'guests'>('assign');
+  const [mode, setMode] = useState<'assign' | 'guests' | 'direct'>('assign');
   const [areaMode, setAreaMode] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
   const [standing, setStanding] = useState(false);
@@ -119,6 +140,33 @@ export function SeatsManager({
   const typeColors = useMemo(() => types.map((t, i) => colors[t.id] ?? DEFAULT_SEAT_COLORS[i % DEFAULT_SEAT_COLORS.length]), [types, colors]);
   const bySeat = useMemo(() => new Map(seats.map((s) => [s.seatKey, s])), [seats]);
 
+  const unitOf = useMemo(() => new Map(types.map((t) => [t.id, t.unit === 'TABLE' ? 'TABLE' : 'SEAT'] as const)), [types]);
+  /** Every place of every table by table key, and the table of each table place. */
+  const { placesOfTable, tableOfSeat } = useMemo(() => {
+    const placesOfTable = new Map<string, string[]>();
+    const tableOfSeat = new Map<string, string>();
+    for (const s of expandSeats(layout)) {
+      if (!s.tableKey) continue;
+      tableOfSeat.set(s.seatKey, s.tableKey);
+      const list = placesOfTable.get(s.tableKey);
+      if (list) list.push(s.seatKey);
+      else placesOfTable.set(s.tableKey, [s.seatKey]);
+    }
+    return { placesOfTable, tableOfSeat };
+  }, [layout]);
+  /** A table is whole when its places carry a ticket type priced per table. */
+  const isWhole = (tableKey: string) => (placesOfTable.get(tableKey) ?? []).some((k) => unitOf.get(bySeat.get(k)?.ticketTypeId ?? '') === 'TABLE');
+  /** The keys a selection really takes: every place of a table that is sold whole. */
+  const expand = (ks: Iterable<string>) => {
+    const out = new Set<string>();
+    for (const k of ks) {
+      const tk = tableOfSeat.get(k);
+      if (tk && isWhole(tk)) for (const p of placesOfTable.get(tk) ?? []) out.add(p);
+      else out.add(k);
+    }
+    return out;
+  };
+
   const { seatTypes, status, held } = useMemo(() => {
     const seatTypes: Record<string, number> = {};
     const status: Record<string, string> = {};
@@ -131,6 +179,17 @@ export function SeatsManager({
     return { seatTypes, status, held };
   }, [seats, typeIdx]);
 
+  const tableMarks = useMemo(() => {
+    const m: Record<string, { title: string; stroke?: string }> = {};
+    for (const tk of placesOfTable.keys()) {
+      const typeId = (placesOfTable.get(tk) ?? []).map((k) => bySeat.get(k)?.ticketTypeId).find(Boolean);
+      const idx = typeId ? typeIdx.get(typeId) : undefined;
+      const whole = typeId ? unitOf.get(typeId) === 'TABLE' : false;
+      m[tk] = { title: typeId ? (whole ? L.tbWholeTable : L.tbBySeat) : L.stUnassigned, ...(whole && idx != null ? { stroke: typeColors[idx] } : {}) };
+    }
+    return m;
+  }, [placesOfTable, bySeat, typeIdx, unitOf, typeColors, L]);
+
   const legend = useMemo(() => {
     const n = new Map<string, number>();
     let none = 0;
@@ -141,6 +200,16 @@ export function SeatsManager({
     return { n, none, guest: held.size, taken: Object.keys(status).length };
   }, [seats, held, status]);
 
+  const explain = (r: Extract<SeatRes<unknown>, { ok: false }>) => {
+    const names = (r.tables ?? []).map((k) => k.split(':').slice(1).join(':')).join(', ');
+    switch (r.code) {
+      case 'WHOLE_TABLE': return `${L.tbErrWholeTable}${names ? ` (${names})` : ''}`;
+      case 'TABLE_IN_USE': return `${L.tbErrTableInUse}${names ? ` (${names})` : ''}`;
+      case 'TABLE_TYPE_NEEDS_TABLES': return L.tbErrNeedsTables;
+      case 'UNIT_LOCKED': return L.tbErrUnitLocked;
+      default: return r.error;
+    }
+  };
   const run = (f: () => Promise<SeatRes<unknown>>, ok: string, after?: () => void) => {
     setMsg(null);
     start(async () => {
@@ -150,7 +219,7 @@ export function SeatsManager({
         after?.();
         router.refresh();
       } else {
-        setMsg({ kind: 'error', text: r.error });
+        setMsg({ kind: 'error', text: explain(r) });
       }
     });
   };
@@ -159,7 +228,7 @@ export function SeatsManager({
   const openTarget = (t: Target) => {
     const sec = layout.sections.find((s) => s.key === t.sectionKey);
     setMsg(null);
-    if (!sec || sec.kind !== 'SEATED') {
+    if (!sec || sec.kind === 'STANDING') {
       setTarget(null);
       setStanding(true);
       return;
@@ -178,44 +247,75 @@ export function SeatsManager({
   const targetName = (t: Target) => {
     const sec = layout.sections.find((s) => s.key === t.sectionKey);
     const secName = (lang === 'my' && sec?.nameMy) || sec?.name || t.sectionKey;
-    return t.rowLabel != null ? `${secName} · ${L.stRowWord} ${t.rowLabel}` : `${secName} (${L.stSectionWord})`;
+    if (t.rowLabel != null) return `${secName} · ${sec?.kind === 'TABLES' ? L.tbTableLabel : L.stRowWord} ${t.rowLabel}`;
+    return `${secName} (${sec?.kind === 'TABLES' ? L.tbZoneWord : L.stSectionWord})`;
+  };
+  /** Types a target may take: a type priced per table only goes on tables. */
+  const typesFor = (t: Target) => (layout.sections.find((s) => s.key === t.sectionKey)?.kind === 'TABLES' ? types : types.filter((x) => x.unit !== 'TABLE'));
+  /** "Whole table" / "By the seat" for the table (or the tables of a zone) as its ticket type says. */
+  const modeOf = (t: Target): string | null => {
+    const sec = layout.sections.find((s) => s.key === t.sectionKey);
+    if (sec?.kind !== 'TABLES') return null;
+    const id = currentTypeOf(t);
+    if (!id) return null;
+    return unitOf.get(id) === 'TABLE' ? L.tbWholeTable : L.tbBySeat;
   };
 
   // ── guests mode
+  // A place of a table sold whole selects the whole table; a by-the-seat table works place by place
   const toggle = (key: string) => {
     setMsg(null);
     setSelected((cur) => {
       const n = new Set(cur);
-      if (n.has(key)) n.delete(key);
-      else n.add(key);
+      const group = [...expand([key])];
+      if (n.has(key)) group.forEach((k) => n.delete(k));
+      else group.forEach((k) => n.add(k));
       return n;
     });
   };
   const selectMany = (keys: string[], add: boolean) => {
     setMsg(null);
-    setSelected((cur) => new Set(add ? [...cur, ...keys] : keys));
+    setSelected((cur) => new Set(add ? [...cur, ...expand(keys)] : expand(keys)));
+  };
+  /** A click on a table's outline takes all its places (selected again: all of them off). */
+  const toggleTable = (sectionKey: string, label: string) => {
+    setMsg(null);
+    const all = placesOfTable.get(`${sectionKey}:${label}`) ?? [];
+    setSelected((cur) => {
+      const n = new Set(cur);
+      if (all.length > 0 && all.every((k) => n.has(k))) all.forEach((k) => n.delete(k));
+      else all.forEach((k) => n.add(k));
+      return n;
+    });
   };
   const sel = useMemo(() => {
     let available = 0;
     let heldN = 0;
     let other = 0;
     const heldLabels = new Set<string>();
+    let untyped = 0;
+    const wholeTables = new Set<string>();
     for (const k of selected) {
       const s = bySeat.get(k);
+      if (!s?.ticketTypeId) untyped++;
+      const tk = tableOfSeat.get(k);
+      if (tk && isWhole(tk)) wholeTables.add(tk);
       if (s?.status === 'AVAILABLE') available++;
       else if (s?.status === 'GUEST_HOLD') {
         heldN++;
         if (s.holdLabel) heldLabels.add(s.holdLabel);
       } else other++;
     }
-    return { available, heldN, other, heldLabels: [...heldLabels] };
-  }, [selected, bySeat]);
+    return { available, heldN, other, untyped, tables: wholeTables.size, heldLabels: [...heldLabels] };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, bySeat, unitOf]);
   const keys = [...selected];
   const canHold = canEdit && !pending && keys.length > 0 && sel.available === keys.length && holdLabel.trim() !== '';
   const canRelease = canEdit && !pending && keys.length > 0 && sel.heldN === keys.length;
   const canIssue = canRelease && guestName.trim() !== '' && phone.trim() !== '';
 
-  const changeMode = (m: 'assign' | 'guests') => {
+  const sellable = canEdit && keys.length > 0 && sel.available + sel.heldN === keys.length && sel.untyped === 0;
+  const changeMode = (m: 'assign' | 'guests' | 'direct') => {
     setMode(m);
     setMsg(null);
     setTarget(null);
@@ -233,9 +333,9 @@ export function SeatsManager({
   return (
     <>
       <div className="row" role="tablist" style={{ marginBottom: 12 }}>
-        {(['assign', 'guests'] as const).map((m) => (
+        {(canEdit ? (['assign', 'guests', 'direct'] as const) : (['assign', 'guests'] as const)).map((m) => (
           <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? undefined : 'secondary'} onClick={() => changeMode(m)}>
-            {m === 'assign' ? L.stModeAssign : L.stModeGuests}
+            {m === 'assign' ? L.stModeAssign : m === 'guests' ? L.stModeGuests : L.tbDsRecord}
           </button>
         ))}
       </div>
@@ -244,7 +344,7 @@ export function SeatsManager({
 
       <div className="seats-grid">
         <div className="seats-map">
-          {mode === 'guests' && (
+          {mode !== 'assign' && (
             <label className="check">
               <input type="checkbox" checked={areaMode} onChange={(e) => setAreaMode(e.target.checked)} />
               <span>{L.stSelectArea}</span>
@@ -256,10 +356,12 @@ export function SeatsManager({
             status={status}
             colors={typeColors}
             held={held}
-            selected={mode === 'guests' ? selected : undefined}
-            onToggle={mode === 'guests' ? toggle : undefined}
-            onSelectMany={mode === 'guests' ? selectMany : undefined}
-            boxSelect={mode === 'guests' ? (areaMode ? 'always' : 'shift') : 'off'}
+            selected={mode !== 'assign' ? selected : undefined}
+            onToggle={mode !== 'assign' ? toggle : undefined}
+            onSelectMany={mode !== 'assign' ? selectMany : undefined}
+            boxSelect={mode !== 'assign' ? (areaMode ? 'always' : 'shift') : 'off'}
+            tableMarks={tableMarks}
+            onTableClick={mode === 'assign' ? (canEdit ? (k, l) => openTarget({ sectionKey: k, rowLabel: l }) : undefined) : toggleTable}
             onSectionClick={mode === 'assign' && canEdit ? (k) => openTarget({ sectionKey: k }) : undefined}
             onRowClick={mode === 'assign' && canEdit ? (k, r) => openTarget({ sectionKey: k, rowLabel: r }) : undefined}
             showRowLabels
@@ -277,7 +379,7 @@ export function SeatsManager({
                 <li key={t.id}>
                   <span className="sw" style={{ background: typeColors[i] }} />
                   <span>{tName(t)}</span>
-                  <span className="muted">{legend.n.get(t.id) ?? 0} {L.stSeatsWord}</span>
+                  <span className="muted">{t.unit === 'TABLE' ? tablesWord(L, counts[t.id]?.tables?.total ?? 0) : `${legend.n.get(t.id) ?? 0} ${L.stSeatsWord}`}</span>
                 </li>
               ))}
               <li><span className="sw" style={{ background: '#e5e3ee' }} /><span>{L.stUnassigned}</span><span className="muted">{legend.none} {L.stSeatsWord}</span></li>
@@ -288,14 +390,15 @@ export function SeatsManager({
 
           {mode === 'assign' && (
             <div className="card">
-              <p className="muted" style={{ marginTop: 0 }}>{L.stAssignHint}</p>
+              <p className="muted" style={{ marginTop: 0 }}>{placesOfTable.size > 0 ? L.tbAssignHint : L.stAssignHint}</p>
               {standing && <p className="muted">{L.stStandingNote}</p>}
               {target && (
                 <div role="dialog" aria-label={`${L.stPickFor} ${targetName(target)}`}>
                   <strong>{L.stPickFor} {targetName(target)}</strong>
+                  {modeOf(target) && <p className="muted" style={{ margin: '6px 0 0' }}>{L.tbSoldAs}: <strong>{modeOf(target)}</strong></p>}
                   {dropsOverrides(target) && <p className="muted" style={{ margin: '6px 0 0' }}>{L.stOverrideHint}</p>}
                   <div className="type-picker">
-                    {types.map((t, i) => (
+                    {types.map((t, i) => ({ t, i })).filter(({ t }) => typesFor(target).includes(t)).map(({ t, i }) => (
                       <button
                         key={t.id}
                         type="button"
@@ -303,7 +406,7 @@ export function SeatsManager({
                         disabled={pending}
                         onClick={() => assign(t.id)}
                       >
-                        <span className="sw" style={{ background: typeColors[i] }} /> {tName(t)}
+                        <span className="sw" style={{ background: typeColors[i] }} /> {tName(t)}{t.unit === 'TABLE' ? ` · ${L.tbWholeTable}` : ''}
                       </button>
                     ))}
                     <button type="button" className="secondary" disabled={pending} onClick={() => assign(null)}>{L.stUnassign}</button>
@@ -318,7 +421,7 @@ export function SeatsManager({
             <div className="card">
               <p className="muted" style={{ marginTop: 0 }}>{L.stHint}</p>
               <p>
-                <strong>{L.stSelected}: {keys.length}</strong>
+                <strong>{L.stSelected}: {keys.length}{sel.tables > 0 ? ` · ${tablesWord(L, sel.tables)}` : ''}</strong>
                 {keys.length > 0 && (
                   <span className="muted">
                     {' '}({sel.available} {L.stSelAvailable}, {sel.heldN} {L.stSelHeld}{sel.other ? `, ${sel.other} ${L.stSelOther}` : ''})
@@ -368,6 +471,22 @@ export function SeatsManager({
               </button>
             </div>
           )}
+          {mode === 'direct' && canEdit && (
+            <>
+              <p className="muted" style={{ margin: 0 }}>{L.stHint}{keys.length > 0 && <> <button type="button" className="link" onClick={() => setSelected(new Set())}>{L.stClear}</button></>}</p>
+              <DirectSaleForm
+                orgId={orgId}
+                eventId={eventId}
+                lang={lang}
+                labels={L}
+                keys={keys}
+                places={keys.length}
+                tables={sel.tables}
+                ready={sellable}
+                onSaved={() => setSelected(new Set())}
+              />
+            </>
+          )}
         </div>
       </div>
 
@@ -382,8 +501,14 @@ export function SeatsManager({
               const c = counts[t.id];
               return (
                 <tr key={t.id}>
-                  <td><span className="sw" style={{ background: typeColors[i] }} /> {tName(t)}</td>
-                  <td>{c?.available ?? 0}</td><td>{c?.held ?? 0}</td><td>{c?.guest ?? 0}</td><td>{c?.sold ?? 0}</td><td>{c?.comp ?? 0}</td>
+                  <td><span className="sw" style={{ background: typeColors[i] }} /> {tName(t)}{t.unit === 'TABLE' && <span className="muted small"> · {L.tbWholeTable}</span>}</td>
+                  {t.unit === 'TABLE' && c?.tables ? (
+                    <>
+                      <td>{fill(L.tbOfTables, c.tables.available).replace('{total}', String(c.tables.total))}</td><td>{c.tables.held}</td><td>{c.tables.guest}</td><td>{c.tables.sold}</td><td>{c.tables.comp}</td>
+                    </>
+                  ) : (
+                    <><td>{c?.available ?? 0}</td><td>{c?.held ?? 0}</td><td>{c?.guest ?? 0}</td><td>{c?.sold ?? 0}</td><td>{c?.comp ?? 0}</td></>
+                  )}
                 </tr>
               );
             })}
@@ -440,7 +565,8 @@ export function SeatsManager({
                           className="danger"
                           disabled={pending}
                           onClick={() => {
-                            if (window.confirm(L.stRevokeConfirm)) run(() => revokeCompAction(orgId, eventId, g.id), L.stRevokedOk, () => setPicked((cur) => { const n = new Set(cur); n.delete(g.id); return n; }));
+                            const whole = !!g.tableKey && !!g.seatKey && unitOf.get(bySeat.get(g.seatKey)?.ticketTypeId ?? '') === 'TABLE';
+                            if (window.confirm(whole ? L.tbRevokeWhole : L.stRevokeConfirm)) run(() => revokeCompAction(orgId, eventId, g.id, whole), L.stRevokedOk, () => setPicked((cur) => { const n = new Set(cur); n.delete(g.id); return n; }));
                           }}
                         >
                           {L.stRevoke}
@@ -454,6 +580,7 @@ export function SeatsManager({
           </>
         )}
       </div>
+      {(canSeeSales || directSales.length > 0) && <DirectSaleList orgId={orgId} eventId={eventId} lang={lang} labels={L} rows={directSales} canEdit={canEdit} eventStarted={eventStarted} />}
     </>
   );
 }

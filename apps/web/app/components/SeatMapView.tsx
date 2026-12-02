@@ -25,6 +25,8 @@ export interface SeatMapViewProps {
   onRowClick?: (sectionKey: string, rowLabel: string) => void;
   /** A click on a table's outline (not on one of its places). */
   onTableClick?: (sectionKey: string, tableLabel: string) => void;
+  /** Per table key ("<section>:<label>"): a tooltip, and an outline colour (e.g. the ticket type of a table sold whole). */
+  tableMarks?: Record<string, { title?: string; stroke?: string }>;
   /** Rubber-band selection result. `add` is true with Shift/Ctrl/Cmd held. Needs `boxSelect` other than 'off'. */
   onSelectMany?: (seatKeys: string[], add: boolean) => void;
   /** Zoom (+ / - / Fit, wheel, pinch) and drag-to-pan. Default true; false draws the plain static map. */
@@ -56,6 +58,7 @@ export function SeatMapView({
   onSectionClick,
   onRowClick,
   onTableClick,
+  tableMarks,
   onSelectMany,
   zoomable = true,
   boxSelect = 'off',
@@ -319,15 +322,17 @@ export function SeatMapView({
         </g>
       ))}
       {tables.map((t) => {
+        const mark = tableMarks?.[t.key];
         const common = {
           fill: '#f3f1fa',
-          stroke: '#8b86a3',
-          strokeWidth: 1.5,
+          stroke: mark?.stroke ?? '#8b86a3',
+          strokeWidth: mark?.stroke ? 3 : 1.5,
           style: onTableClick ? { cursor: 'pointer' } : undefined,
           onClick: onTableClick ? () => onTableClick(t.sectionKey, t.label) : undefined,
         };
         return (
           <g key={`table-${t.key}`}>
+            {mark?.title && <title>{mark.title}</title>}
             {t.shape === 'ROUND' ? (
               <circle cx={t.cx} cy={t.cy} r={t.w / 2} {...common} />
             ) : (

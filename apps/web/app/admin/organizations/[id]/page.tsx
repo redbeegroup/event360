@@ -5,7 +5,8 @@ import { RecordPayout } from '../../../components/PayoutAdmin';
 import { api } from '../../../lib/api';
 import { fmtDate, fmtMmk, t, toLocalInput } from '../../../lib/i18n';
 import { payoutLabels } from '../../../lib/payoutLabels';
-import { adminInviteMemberAction, recordPayoutAction, setKycAction } from '../../actions';
+import { PaymentReceivedForm } from '../../../components/PaymentReceivedForm';
+import { adminInviteMemberAction, recordPayoutAction, setDirectSaleFeeAction, setKycAction } from '../../actions';
 
 interface OrgDetail {
   id: string;
@@ -17,6 +18,8 @@ interface OrgDetail {
   verifiedAt: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
+  /** Direct-sale fee in basis points; shown only when above 0. */
+  directSaleFeeBp?: number;
   members: { role: string; user: { id: string; email: string | null; displayName: string | null; phone: string | null } }[];
   invitations: { id: string; email: string; orgRole: string; expiresAt: string }[];
   _count: { events: number };
@@ -25,7 +28,7 @@ interface OrgDetail {
 export default async function OrgDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const tr = await t();
-  const [o, summary] = await Promise.all([api<OrgDetail>(`/admin/organizations/${id}`), api<{ owedMmk: number }>(`/admin/finance/organizations/${id}/summary`).catch(() => null)]);
+  const [o, summary] = await Promise.all([api<OrgDetail>(`/admin/organizations/${id}`), api<{ owedMmk: number; directSaleFeesMmk?: number; directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number }; directSalesAboveListed?: number }>(`/admin/finance/organizations/${id}/summary`).catch(() => null)]);
   return (
     <>
       <PageHeader
@@ -51,15 +54,34 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
         </div>
       </div>
 
+      <h2>{tr.tbFeeRateTitle}</h2>
+      <div className="card">
+        <p className="muted">{tr.tbFeeRateHint}</p>
+        <ActionForm action={setDirectSaleFeeAction} submitLabel={tr.save} okText={{ saved: tr.saved }} errorText={{ badRate: tr.tbFeeRateBad }}>
+          <input type="hidden" name="id" value={o.id} />
+          <div className="field"><label htmlFor="ds-fee">{tr.tbFeeRateLabel}</label><input id="ds-fee" name="percent" type="number" min={0} max={100} step={0.01} defaultValue={(o.directSaleFeeBp ?? 0) / 100} required /></div>
+        </ActionForm>
+      </div>
+
       {summary && (
         <>
           <h2>{tr.pyTitle}</h2>
           <div className="card">
             <div className="card-head">
               <strong>{o.name}</strong>
-              <span>{tr.owed}: <strong>{fmtMmk(summary.owedMmk, tr.lang)}</strong></span>
+              {summary.owedMmk < 0 ? <span className="danger-text">{tr.tbOwesEvent360}: <strong>{fmtMmk(-summary.owedMmk, tr.lang)}</strong></span> : <span>{tr.owed}: <strong>{fmtMmk(summary.owedMmk, tr.lang)}</strong></span>}
             </div>
-            <RecordPayout orgId={o.id} orgName={o.name} owedMmk={summary.owedMmk} defaultPaidAt={toLocalInput(new Date())} action={recordPayoutAction} labels={payoutLabels(tr)} errorText={{ alreadyVoided: tr.pyAlreadyVoided }} />
+            {summary.directSales && (
+              <p className="muted" data-testid="org-direct">
+                {tr.tbPaidOutside}: {summary.directSales.count} · {fmtMmk(summary.directSales.amountMmk, tr.lang)} ({tr.tbDsTyped}) · {tr.tbDsListed}: {fmtMmk(summary.directSales.listedPriceMmk, tr.lang)} · {tr.tbFeesLine}: {fmtMmk(summary.directSales.feesMmk, tr.lang)}
+                {(summary.directSalesAboveListed ?? 0) > 0 && <span className="error-text"> · {tr.tbAboveListedCount.replace('{n}', String(summary.directSalesAboveListed))}</span>}
+              </p>
+            )}
+            {summary.owedMmk < 0 ? (
+              <PaymentReceivedForm orgId={o.id} owedMmk={summary.owedMmk} nowLocal={toLocalInput(new Date())} tr={tr} />
+            ) : (
+              <RecordPayout orgId={o.id} orgName={o.name} owedMmk={summary.owedMmk} defaultPaidAt={toLocalInput(new Date())} action={recordPayoutAction} labels={payoutLabels(tr)} errorText={{ alreadyVoided: tr.pyAlreadyVoided }} />
+            )}
           </div>
         </>
       )}

@@ -11,6 +11,11 @@ interface Summary {
   earnedMmk: number;
   paidOutMmk: number;
   owedMmk: number;
+  /** Direct-sale fees taken from the balance, and money Event 360 received back from the organizer. */
+  directSaleFeesMmk?: number;
+  receivedMmk?: number;
+  /** Live direct sales; only when there are any. Their amounts are in none of the figures. */
+  directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number };
   eventsNetMmk: number;
   reconciled: boolean;
   events: { eventId: string; title: string; grossMmk: number; discountMmk: number; commissionMmk: number; refundsMmk: number; netMmk: number }[];
@@ -40,13 +45,28 @@ export default async function PayoutsPage({ params, searchParams }: { params: Pr
       <div className="stat-grid">
         <StatTile label={tr.pyEarned} value={money(s.earnedMmk)} testId="earned" />
         <StatTile label={tr.pyPaidOut} value={money(s.paidOutMmk)} testId="paid-out" />
+        {(s.directSaleFeesMmk ?? 0) > 0 && <StatTile label={tr.tbFeesLine} value={money(s.directSaleFeesMmk!)} testId="direct-fees" />}
+        {(s.receivedMmk ?? 0) > 0 && <StatTile label={tr.tbReceivedLine} value={money(s.receivedMmk!)} testId="received" />}
         <StatTile
-          label={owing ? '' : tr.pyOwed}
-          value={owing ? tr.pyYouOwe.replace('{amount}', money(-s.owedMmk)) : money(s.owedMmk)}
+          label={owing ? tr.tbOwesEvent360 : tr.pyOwed}
+          value={money(owing ? -s.owedMmk : s.owedMmk)}
           testId="owed"
           tone={owing ? 'danger' : undefined}
         />
       </div>
+      {owing && <p className="muted" data-testid="owes-note">{tr.tbOwesNote}</p>}
+
+      {s.directSales && (
+        <>
+          <h2>{tr.tbPaidOutside}</h2>
+          <p className="muted">{tr.tbPaidOutsideNote}</p>
+          <div className="stat-grid" data-testid="paid-outside">
+            <StatTile label={tr.tbDsCount} value={s.directSales.count} />
+            <StatTile label={`${tr.tbDsColAmount} (${tr.tbDsTyped})`} value={money(s.directSales.amountMmk)} />
+            <StatTile label={tr.tbFeesLine} value={money(s.directSales.feesMmk)} />
+          </div>
+        </>
+      )}
 
       <h2>{tr.pyPerEvent}</h2>
       <div className="table-card">

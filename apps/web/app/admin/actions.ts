@@ -343,6 +343,43 @@ export async function recordPayoutAction(_: FormState, fd: FormData): Promise<Fo
   }
 }
 
+/** The platform admin's per-organizer direct-sale fee, typed as a percent and sent as basis points. 0 = no fee. */
+export async function setDirectSaleFeeAction(_: FormState, fd: FormData): Promise<FormState> {
+  const id = String(fd.get('id'));
+  const percent = Number(String(fd.get('percent') ?? '').trim());
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return { error: 'badRate' };
+  try {
+    await api(`/admin/organizations/${id}/direct-sale-fee`, { method: 'PUT', json: { directSaleFeeBp: Math.round(percent * 100) } });
+    revalidatePath(`/admin/organizations/${id}`);
+    revalidatePath('/admin/finance');
+    return { ok: 'saved' };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/** Money an organizer paid back to Event 360 because direct-sale fees took the balance below zero. */
+export async function recordPaymentReceivedAction(_: FormState, fd: FormData): Promise<FormState> {
+  const receivedAt = String(fd.get('receivedAt') ?? '');
+  try {
+    const r = await api<{ owedMmk: number }>(`/admin/finance/organizations/${fd.get('orgId')}/payments-received`, {
+      method: 'POST',
+      json: {
+        amountMmk: Number(fd.get('amountMmk')),
+        receivedAt: receivedAt ? fromLocalInput(receivedAt) : new Date().toISOString(),
+        reference: String(fd.get('reference') ?? '').trim(),
+        note: String(fd.get('note') ?? '').trim() || undefined,
+      },
+    });
+    revalidatePath('/admin/finance');
+    revalidatePath(`/admin/organizations/${fd.get('orgId')}`);
+    return { ok: 'recorded', data: { owedMmk: r.owedMmk } };
+  } catch (e) {
+    if (e instanceof ApiError && e.body?.reasonCode === 'MORE_THAN_OWED') return { error: 'moreThanOwed' };
+    return err(e);
+  }
+}
+
 export async function voidPayoutAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
     await api(`/admin/finance/payouts/${fd.get('id')}/void`, { method: 'POST', json: { reason: String(fd.get('reason') ?? '').trim() } });
