@@ -24,11 +24,29 @@ interface OrgDetail {
   invitations: { id: string; email: string; orgRole: string; expiresAt: string }[];
   _count: { events: number };
 }
+interface AdminDirectSale {
+  orderId: string;
+  status: 'CONFIRMED' | 'CANCELLED';
+  event: { id: string; title: string; titleMy: string | null };
+  buyer: { name: string; phone: string };
+  places: number;
+  tables: number;
+  amountMmk: number;
+  listedPriceMmk: number;
+  feeMmk: number;
+  feeBp: number;
+  method: string;
+  note: string | null;
+  recordedBy: { id: string; name: string | null };
+  createdAt: string;
+  cancelledAt: string | null;
+  aboveListed?: true;
+}
 
 export default async function OrgDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const tr = await t();
-  const [o, summary] = await Promise.all([api<OrgDetail>(`/admin/organizations/${id}`), api<{ owedMmk: number; directSaleFeesMmk?: number; directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number }; directSalesAboveListed?: number }>(`/admin/finance/organizations/${id}/summary`).catch(() => null)]);
+  const [o, summary, sales] = await Promise.all([api<OrgDetail>(`/admin/organizations/${id}`), api<{ owedMmk: number; directSaleFeesMmk?: number; directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number }; directSalesAboveListed?: number }>(`/admin/finance/organizations/${id}/summary`).catch(() => null), api<AdminDirectSale[]>(`/admin/finance/organizations/${id}/direct-sales`).catch(() => [] as AdminDirectSale[])]);
   return (
     <>
       <PageHeader
@@ -80,8 +98,42 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
             {summary.owedMmk < 0 ? (
               <PaymentReceivedForm orgId={o.id} owedMmk={summary.owedMmk} nowLocal={toLocalInput(new Date())} tr={tr} />
             ) : (
-              <RecordPayout orgId={o.id} orgName={o.name} owedMmk={summary.owedMmk} defaultPaidAt={toLocalInput(new Date())} action={recordPayoutAction} labels={payoutLabels(tr)} errorText={{ alreadyVoided: tr.pyAlreadyVoided }} />
+              <RecordPayout orgId={o.id} orgName={o.name} owedMmk={summary.owedMmk} defaultPaidAt={toLocalInput(new Date())} action={recordPayoutAction} labels={payoutLabels(tr)} errorText={{ alreadyVoided: tr.pyAlreadyVoided, balanceNegative: tr.tbBalanceNegative }} />
             )}
+          </div>
+        </>
+      )}
+
+      {sales.length > 0 && (
+        <>
+          <h2 id="direct-sales">{tr.tbAdmList}</h2>
+          <p className="muted">{tr.tbAdminDirectNote}</p>
+          <div className="table-card" data-testid="admin-direct-sales">
+            <table>
+              <thead>
+                <tr><th>{tr.event}</th><th>{tr.tbDsColBuyer}</th><th>{tr.tbDsColSeats}</th><th>{tr.tbDsColAmount} ({tr.tbDsTyped})</th><th>{tr.tbDsListed}</th><th>{tr.tbDsFee}</th><th>{tr.tbDsColBy}</th></tr>
+              </thead>
+              <tbody>
+                {sales.map((r) => (
+                  <tr key={r.orderId} className={r.status === 'CANCELLED' ? 'dim' : undefined}>
+                    <td>{(tr.lang === 'my' && r.event.titleMy) || r.event.title}</td>
+                    <td>{r.buyer.name}<div className="muted small">{r.buyer.phone}</div></td>
+                    <td>{r.tables > 0 ? `${r.tables} ${tr.tbTables} · ` : ''}{r.places} {tr.tbDsColSeats}</td>
+                    <td>
+                      <strong>{fmtMmk(r.amountMmk, tr.lang)}</strong>
+                      {r.aboveListed && <div><span className="badge REJECTED">{tr.tbAboveListed}</span></div>}
+                    </td>
+                    <td>{fmtMmk(r.listedPriceMmk, tr.lang)}</td>
+                    <td>{fmtMmk(r.feeMmk, tr.lang)} <span className="muted small">({(r.feeBp / 100).toString()}%)</span></td>
+                    <td>
+                      {r.recordedBy.name ?? '—'}
+                      <div className="muted small">{fmtDate(r.createdAt, tr.lang)}</div>
+                      {r.status === 'CANCELLED' && <div className="small"><span className="badge CANCELLED">{tr.tbDsCancelledBadge}</span>{r.cancelledAt ? ` ${fmtDate(r.cancelledAt, tr.lang)}` : ''}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}

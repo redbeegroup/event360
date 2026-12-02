@@ -11,6 +11,7 @@ import {
   type SeatRes,
   type SeatRule,
 } from '../organizer/actions';
+import { seatError, cleanPhone } from '../lib/seat-errors';
 import { expandSeats, type Layout } from '../lib/seat-layout';
 import { DirectSaleForm, DirectSaleList, type DirectSaleRowView } from './DirectSales';
 import { DEFAULT_SEAT_COLORS, SeatMapView } from './SeatMapView';
@@ -99,6 +100,7 @@ export function SeatsManager({
   canEdit,
   canSeeSales,
   eventStarted,
+  eventCancelled,
 }: {
   orgId: string;
   eventId: string;
@@ -118,6 +120,7 @@ export function SeatsManager({
   canSeeSales: boolean;
   /** Started or completed: the API refuses to cancel a direct sale then. */
   eventStarted: boolean;
+  eventCancelled: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -199,16 +202,7 @@ export function SeatsManager({
     return { n, none, guest: held.size, taken: Object.keys(status).length };
   }, [seats, held, status]);
 
-  const explain = (r: Extract<SeatRes<unknown>, { ok: false }>) => {
-    const names = (r.tables ?? []).map((k) => k.split(':').slice(1).join(':')).join(', ');
-    switch (r.code) {
-      case 'WHOLE_TABLE': return `${L.tbErrWholeTable}${names ? ` (${names})` : ''}`;
-      case 'TABLE_IN_USE': return `${L.tbErrTableInUse}${names ? ` (${names})` : ''}`;
-      case 'TABLE_TYPE_NEEDS_TABLES': return L.tbErrNeedsTables;
-      case 'UNIT_LOCKED': return L.tbErrUnitLocked;
-      default: return r.error;
-    }
-  };
+  const explain = (r: Extract<SeatRes<unknown>, { ok: false }>) => seatError(r, L);
   const run = (f: () => Promise<SeatRes<unknown>>, ok: string, after?: () => void) => {
     setMsg(null);
     start(async () => {
@@ -455,7 +449,7 @@ export function SeatsManager({
                 disabled={!canIssue}
                 onClick={() =>
                   run(
-                    () => issueCompsAction(orgId, eventId, { seats: keys, guestName: guestName.trim(), phone: phone.trim(), label: compLabel.trim() || undefined }),
+                    () => issueCompsAction(orgId, eventId, { seats: keys, guestName: guestName.trim(), phone: cleanPhone(phone), label: compLabel.trim() || undefined }),
                     fill(L.stIssuedOk, keys.length),
                     () => {
                       setSelected(new Set());
@@ -579,7 +573,7 @@ export function SeatsManager({
           </>
         )}
       </div>
-      {(canSeeSales || directSales.length > 0) && <DirectSaleList orgId={orgId} eventId={eventId} lang={lang} labels={L} rows={directSales} canEdit={canEdit} eventStarted={eventStarted} />}
+      {(canSeeSales || directSales.length > 0) && <DirectSaleList orgId={orgId} eventId={eventId} lang={lang} labels={L} rows={directSales} canEdit={canEdit} eventStarted={eventStarted} eventCancelled={eventCancelled} />}
     </>
   );
 }

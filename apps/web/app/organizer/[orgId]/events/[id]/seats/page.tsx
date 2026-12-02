@@ -62,7 +62,8 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
             text: { amount: fmtMmk(r.amountMmk, tr.lang), fee: fmtMmk(r.feeMmk, tr.lang), listed: fmtMmk(r.listedPriceMmk, tr.lang), created: fmtDate(r.createdAt, tr.lang), cancelled: r.cancelledAt ? fmtDate(r.cancelledAt, tr.lang) : null },
           }))}
           canSeeSales={sales !== null}
-          eventStarted={e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now()}
+          eventStarted={e.status !== 'CANCELLED' && (e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now())}
+          eventCancelled={e.status === 'CANCELLED'}
           canEdit={codes !== null}
         />
       )}

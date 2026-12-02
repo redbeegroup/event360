@@ -386,7 +386,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                     <ActionForm action={setTicketTypeUnitAction} submitLabel={tr.save} variant="secondary" errorText={{ unitLocked: tr.tbErrUnitLocked }} okText={okText}>
                       {hidden}
                       <input type="hidden" name="ticketTypeId" value={tt.id} />
-                      <label className="check small"><input type="checkbox" name="perTable" defaultChecked={tt.unit === 'TABLE'} /> {tr.tbPerTable}</label>
+                      <label className="check small" htmlFor={`pt-${tt.id}`}><input id={`pt-${tt.id}`} type="checkbox" name="perTable" defaultChecked={tt.unit === 'TABLE'} /> {tr.tbPerTable}</label>
                     </ActionForm>
                   )}
                 </td>
@@ -459,7 +459,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                 <div className="field"><label>{tr.quota}</label><input name="quota" type="number" min={1} defaultValue={100} required /></div>
                 <div className="field"><label>{tr.maxPerOrder}</label><input name="maxPerOrder" type="number" min={1} max={50} defaultValue={4} required /></div>
               </div>
-              <label className="check"><input type="checkbox" name="perTable" /> {tr.tbPerTable}</label>
+              <label className="check" htmlFor="pt-new"><input id="pt-new" type="checkbox" name="perTable" /> {tr.tbPerTable}</label>
               <p className="muted small" style={{ marginTop: 0 }}>{tr.tbPerTableHint}</p>
             </ActionForm>
           </div>

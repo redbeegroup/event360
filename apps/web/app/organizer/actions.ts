@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import type { FormState } from '../actions';
 import { api, ApiError } from '../lib/api';
 import { cmFail, isHttpUrl, isUuid } from '../lib/community';
-import { fromLocalInput, t } from '../lib/i18n';
+import { fmtMmk, fromLocalInput, t } from '../lib/i18n';
 
 const err = (e: unknown): FormState => (e instanceof ApiError ? { error: e.message, problems: e.problems } : { error: (e as Error).message });
 /** A textarea reaches the server with CRLF line endings; stored text has LF. Every text is sent with LF so the API's no-op detection holds. */
@@ -881,7 +881,7 @@ export interface SeatRule {
   ticketTypeId: string;
 }
 /** A failed seat call carries the API's `reasonCode` (and any table keys or fee figures) so the screen can word it itself. */
-export type SeatRes<T = null> = { ok: true; data: T } | { ok: false; error: string; code?: string; tables?: string[]; extra?: Record<string, unknown> };
+export type SeatRes<T = null> = { ok: true; data: T } | { ok: false; error: string; code?: string; status?: number; tables?: string[]; extra?: Record<string, unknown> };
 const seatWrap = async <T>(orgId: string, eventId: string, f: () => Promise<T>): Promise<SeatRes<T>> => {
   try {
     const data = await f();
@@ -893,7 +893,7 @@ const seatWrap = async <T>(orgId: string, eventId: string, f: () => Promise<T>):
     if ((e as { digest?: string })?.digest?.startsWith('NEXT_REDIRECT')) throw e;
     if (e instanceof ApiError) {
       const b = (e.body ?? {}) as { reasonCode?: string; tables?: string[] } & Record<string, unknown>;
-      return { ok: false, error: e.message, ...(b.reasonCode ? { code: b.reasonCode } : {}), ...(Array.isArray(b.tables) ? { tables: b.tables } : {}), extra: b };
+      return { ok: false, error: e.message, status: e.status, ...(b.reasonCode ? { code: b.reasonCode } : {}), ...(Array.isArray(b.tables) ? { tables: b.tables } : {}), extra: b };
     }
     return { ok: false, error: (e as Error).message };
   }
@@ -958,7 +958,17 @@ export interface DirectSalePreview {
   listedPriceMmk: number;
   feeBp: number;
   feeMmk: number;
+  /** The same figures worded on the server, so the form and the list show the same digits and currency word. */
+  text?: { listed: string; rate: string; fee: string };
 }
+const feeText = async (p: { listedPriceMmk: number; feeBp: number; feeMmk: number }) => {
+  const lang = (await t()).lang;
+  return {
+    listed: fmtMmk(p.listedPriceMmk, lang),
+    rate: `${new Intl.NumberFormat(lang === 'my' ? 'my-MM' : 'en-US', { maximumFractionDigits: 2 }).format(p.feeBp / 100)}%`,
+    fee: fmtMmk(p.feeMmk, lang),
+  };
+};
 export interface DirectSaleRow {
   orderId: string;
   status: 'CONFIRMED' | 'CANCELLED';
@@ -982,11 +992,19 @@ const directSales = (orgId: string, eventId: string) => `${seating(orgId, eventI
 
 /** The check step: nothing is saved; the answer is the listed price, the rate and the fee to show before Save. */
 export async function previewDirectSaleAction(orgId: string, eventId: string, body: Omit<DirectSaleBody, 'expectedFeeMmk'>) {
-  return seatWrap(orgId, eventId, () => api<DirectSalePreview & { dryRun?: boolean }>(`${directSales(orgId, eventId)}?dryRun=1`, { method: 'POST', json: body }));
+  return seatWrap(orgId, eventId, async () => {
+    const p = await api<DirectSalePreview & { dryRun?: boolean }>(`${directSales(orgId, eventId)}?dryRun=1`, { method: 'POST', json: body });
+    return { ...p, text: await feeText(p) };
+  });
 }
 
 export async function recordDirectSaleAction(orgId: string, eventId: string, body: DirectSaleBody) {
-  return seatWrap(orgId, eventId, () => api<DirectSaleRow>(directSales(orgId, eventId), { method: 'POST', json: body }));
+  const r = await seatWrap(orgId, eventId, () => api<DirectSaleRow>(directSales(orgId, eventId), { method: 'POST', json: body }));
+  // A fee that moved since the check comes back with its new figures, worded like the check's
+  if (!r.ok && r.code === 'FEE_CHANGED' && r.extra && typeof r.extra.feeMmk === 'number' && typeof r.extra.listedPriceMmk === 'number' && typeof r.extra.feeBp === 'number') {
+    r.extra = { ...r.extra, text: await feeText({ listedPriceMmk: r.extra.listedPriceMmk, feeBp: r.extra.feeBp, feeMmk: r.extra.feeMmk }) };
+  }
+  return r;
 }
 
 export async function cancelDirectSaleAction(orgId: string, eventId: string, orderId: string, outcome: 'ON_SALE' | 'ON_HOLD') {

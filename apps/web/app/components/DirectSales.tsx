@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import {
   cancelDirectSaleAction,
   previewDirectSaleAction,
@@ -11,14 +11,12 @@ import {
   type DirectSaleRow,
   type SeatRes,
 } from '../organizer/actions';
+import { cleanPhone, seatError, validPhone } from '../lib/seat-errors';
 
 type Labels = Record<string, string>;
 type Lang = 'en' | 'my';
 
 const fill = (s: string, vars: Record<string, string | number>) => Object.entries(vars).reduce((a, [k, v]) => a.replaceAll(`{${k}}`, String(v)), s);
-const mmk = (n: number, lang: Lang) => `${new Intl.NumberFormat(lang === 'my' ? 'my-MM' : 'en-US').format(n)} ${lang === 'my' ? 'ကျပ်' : 'MMK'}`;
-const when = (iso: string, lang: Lang) => new Intl.DateTimeFormat(lang === 'my' ? 'my-MM' : 'en-GB', { timeZone: 'Asia/Yangon', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
-const percent = (bp: number, lang: Lang) => `${new Intl.NumberFormat(lang === 'my' ? 'my-MM' : 'en-US', { maximumFractionDigits: 2 }).format(bp / 100)}%`;
 const nTables = (n: number, L: Labels) => fill(n === 1 ? L.tbNTable : L.tbNTables, { n });
 
 const METHODS = ['BANK_TRANSFER', 'CASH', 'OTHER'] as const;
@@ -28,20 +26,7 @@ const methodName = (m: string, L: Labels) => (m === 'BANK_TRANSFER' ? L.tbDsBank
 export type DirectSaleRowView = DirectSaleRow & { text: { amount: string; fee: string; listed: string; created: string; cancelled: string | null } };
 
 /** Words for a failed record / cancel; falls back to the API's own message. */
-export function directSaleError(r: Extract<SeatRes<unknown>, { ok: false }>, L: Labels): string {
-  switch (r.code) {
-    case 'WHOLE_TABLE': return L.tbErrWholeTable;
-    case 'SEATS_NOT_AVAILABLE': return L.tbDsErrTaken;
-    case 'SEAT_HAS_NO_TYPE': return L.tbDsErrNoType;
-    case 'EVENT_ENDED': return L.tbDsErrEnded;
-    case 'NO_SEAT_MAP': return L.stNoMap;
-    case 'ALREADY_CHECKED_IN': return L.tbDsErrCheckedIn;
-    case 'DIRECT_SALE_CANCELLED': return L.tbDsErrCancelled;
-    case 'EVENT_STARTED': return L.tbDsErrStarted;
-    case 'FEE_CHANGED': return L.tbDsFeeChanged;
-    default: return r.error;
-  }
-}
+export const directSaleError = (r: Extract<SeatRes<unknown>, { ok: false }>, L: Labels): string => seatError(r, L);
 
 /**
  * "Record a direct sale" for the places or tables selected on the map. Two steps: a check (nothing saved) that shows the
@@ -73,17 +58,20 @@ export function DirectSaleForm({
   const [pending, start] = useTransition();
   const [phone, setPhone] = useState('');
   const [buyerName, setBuyerName] = useState('');
-  const [amount, setAmount] = useState('0');
+  const [amount, setAmount] = useState('');
+  const saving = useRef(false);
+  const [phoneBad, setPhoneBad] = useState(false);
   const [method, setMethod] = useState<DirectSaleBody['method']>('BANK_TRANSFER');
   const [note, setNote] = useState('');
   const [checked, setChecked] = useState<{ preview: DirectSalePreview; sig: string } | null>(null);
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
   const amountN = amount.trim() === '' ? NaN : Number(amount);
-  const valid = ready && keys.length > 0 && phone.trim() !== '' && buyerName.trim() !== '' && Number.isInteger(amountN) && amountN >= 0;
+  const phoneClean = cleanPhone(phone);
+  const valid = ready && keys.length > 0 && validPhone(phoneClean) && buyerName.trim() !== '' && Number.isInteger(amountN) && amountN >= 0;
   const body = (): Omit<DirectSaleBody, 'expectedFeeMmk'> => ({
     seats: keys,
-    phone: phone.trim(),
+    phone: phoneClean,
     buyerName: buyerName.trim(),
     amountMmk: amountN,
     method,
@@ -104,16 +92,18 @@ export function DirectSaleForm({
     });
   };
   const save = () => {
-    if (!checked) return;
+    if (!checked || saving.current) return;
+    saving.current = true; // set before anything renders, so a second click cannot send again
     setMsg(null);
     start(async () => {
       const r = await recordDirectSaleAction(orgId, eventId, { ...body(), expectedFeeMmk: checked.preview.feeMmk });
+      saving.current = false;
       if (r.ok) {
         setMsg({ kind: 'ok', text: L.tbDsSaved });
         setChecked(null);
         setPhone('');
         setBuyerName('');
-        setAmount('0');
+        setAmount('');
         setNote('');
         onSaved();
         router.refresh();
@@ -121,9 +111,13 @@ export function DirectSaleForm({
         // Show the new figures; the organizer must look at them and save again
         const x = r.extra as Partial<DirectSalePreview>;
         if (typeof x.feeMmk === 'number' && typeof x.listedPriceMmk === 'number' && typeof x.feeBp === 'number') {
-          setChecked({ preview: { places: x.places ?? places, tables: x.tables ?? tables, listedPriceMmk: x.listedPriceMmk, feeBp: x.feeBp, feeMmk: x.feeMmk }, sig });
-        } else setChecked(null);
-        setMsg({ kind: 'error', text: L.tbDsFeeChanged });
+          const next = { places: x.places ?? places, tables: x.tables ?? tables, listedPriceMmk: x.listedPriceMmk, feeBp: x.feeBp, feeMmk: x.feeMmk, text: x.text };
+          setMsg({ kind: 'error', text: fill(L.tbDsFeeChangedFrom, { old: checked.preview.text?.fee ?? checked.preview.feeMmk, new: next.text?.fee ?? next.feeMmk }) });
+          setChecked({ preview: next, sig });
+        } else {
+          setChecked(null);
+          setMsg({ kind: 'error', text: L.tbDsFeeChanged });
+        }
       } else {
         setMsg({ kind: 'error', text: directSaleError(r, L) });
       }
@@ -145,11 +139,11 @@ export function DirectSaleForm({
       {keys.length > 0 && !ready && <div className="error" role="status">{L.tbDsNotReady}</div>}
       {msg && <div className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</div>}
 
-      <div className="field"><label htmlFor="ds-phone">{L.phone}</label><input id="ds-phone" inputMode="tel" placeholder="09xxxxxxxxx" maxLength={30} value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+      <div className="field"><label htmlFor="ds-phone">{L.phone}</label><input id="ds-phone" inputMode="tel" placeholder="09xxxxxxxxx" maxLength={30} value={phone} aria-invalid={phoneBad || undefined} onChange={(e) => { setPhone(e.target.value); setPhoneBad(false); }} onBlur={() => setPhoneBad(phone.trim() !== '' && !validPhone(phoneClean))} />{phoneBad && <span className="error-text small">{L.tbErrPhone}</span>}</div>
       <div className="field"><label htmlFor="ds-buyer">{L.tbDsBuyer}</label><input id="ds-buyer" maxLength={200} value={buyerName} onChange={(e) => setBuyerName(e.target.value)} /></div>
       <div className="field">
         <label htmlFor="ds-amount">{L.tbDsAmount}</label>
-        <input id="ds-amount" type="number" min={0} step={1} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <input id="ds-amount" type="number" min={0} step={1} inputMode="numeric" required value={amount} onChange={(e) => setAmount(e.target.value)} />
         <span className="muted small">{L.tbDsAmountHint}</span>
       </div>
       <div className="field">
@@ -165,9 +159,9 @@ export function DirectSaleForm({
           <strong>{L.tbDsBefore}</strong>
           <table style={{ width: '100%' }}>
             <tbody>
-              <tr><td>{L.tbDsListed}</td><td><strong>{mmk(p.listedPriceMmk, lang)}</strong></td></tr>
-              <tr><td>{L.tbDsRate}</td><td><strong>{percent(p.feeBp, lang)}</strong></td></tr>
-              <tr><td>{L.tbDsFee}</td><td><strong>{mmk(p.feeMmk, lang)}</strong></td></tr>
+              <tr><td>{L.tbDsListed}</td><td><strong>{p.text?.listed ?? p.listedPriceMmk}</strong></td></tr>
+              <tr><td>{L.tbDsRate}</td><td><strong>{p.text?.rate ?? p.feeBp / 100 + '%'}</strong></td></tr>
+              <tr><td>{L.tbDsFee}</td><td><strong>{p.text?.fee ?? p.feeMmk}</strong></td></tr>
             </tbody>
           </table>
           <p className="muted small" style={{ margin: '6px 0 0' }}>{p.feeBp === 0 || p.feeMmk === 0 ? L.tbDsNoFee : L.tbDsFeeNote}</p>
@@ -180,7 +174,7 @@ export function DirectSaleForm({
           {p ? L.tbDsCheckAgain : L.tbDsCheck}
         </button>
         {fresh && (
-          <button type="button" className="btn-gold" disabled={!valid || pending} aria-busy={pending} onClick={save}>
+          <button type="button" className="btn-gold" disabled={!valid || pending || !fresh} aria-busy={pending} onClick={save}>
             {L.tbDsSave}
           </button>
         )}
@@ -198,6 +192,7 @@ export function DirectSaleList({
   rows,
   canEdit,
   eventStarted,
+  eventCancelled,
 }: {
   orgId: string;
   eventId: string;
@@ -207,6 +202,8 @@ export function DirectSaleList({
   canEdit: boolean;
   /** The event has started or is completed: a sale can no longer be cancelled. */
   eventStarted: boolean;
+  /** A cancelled event sells nothing, so there is no "back on sale" choice: one neutral confirm. */
+  eventCancelled: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -217,7 +214,7 @@ export function DirectSaleList({
   const cancel = (orderId: string) => {
     setMsg(null);
     start(async () => {
-      const r = await cancelDirectSaleAction(orgId, eventId, orderId, outcome);
+      const r = await cancelDirectSaleAction(orgId, eventId, orderId, eventCancelled ? 'ON_HOLD' : outcome);
       if (r.ok) {
         setMsg({ kind: 'ok', text: L.tbDsCancelledOk });
         setAsking(null);
@@ -278,9 +275,13 @@ export function DirectSaleList({
                         !eventStarted &&
                         (asking === r.orderId ? (
                           <div role="group" aria-label={L.tbDsCancelAsk}>
-                            <strong className="small">{L.tbDsCancelAsk}</strong>
-                            <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_SALE'} onChange={() => setOutcome('ON_SALE')} /> {L.tbDsBackOnSale}</label>
-                            <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_HOLD'} onChange={() => setOutcome('ON_HOLD')} /> {L.tbDsKeepHold}</label>
+                            {!eventCancelled && (
+                              <>
+                                <strong className="small">{L.tbDsCancelAsk}</strong>
+                                <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_SALE'} onChange={() => setOutcome('ON_SALE')} /> {L.tbDsBackOnSale}</label>
+                                <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_HOLD'} onChange={() => setOutcome('ON_HOLD')} /> {L.tbDsKeepHold}</label>
+                              </>
+                            )}
                             <p className="muted small">{L.tbDsCancelConfirm}</p>
                             <div className="row">
                               <button type="button" className="danger" disabled={pending} aria-busy={pending} onClick={() => cancel(r.orderId)}>{L.tbDsCancelDo}</button>

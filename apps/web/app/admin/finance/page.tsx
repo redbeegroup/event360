@@ -87,7 +87,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   const payoutsOf = new Map(balances.map((b, i) => [b.organizationId, (payoutLists[i] as PromiseFulfilledResult<PayoutRow[]>).status === 'fulfilled' ? (payoutLists[i] as PromiseFulfilledResult<PayoutRow[]>).value : []]));
   const pl = payoutLabels(tr);
   const methods = pl.methods;
-  const payoutErrors = { alreadyVoided: tr.pyAlreadyVoided };
+  const payoutErrors = { alreadyVoided: tr.pyAlreadyVoided, balanceNegative: tr.tbBalanceNegative };
   const nowLocal = toLocalInput(new Date());
   const okText = { saved: tr.saved, refunded: tr.refundStarted };
   const openRefunds = orders.concat(review).flatMap((o) => o.refunds.filter((r) => r.status === 'MANUAL' || r.status === 'FAILED').map((r) => ({ ...r, order: o })));
@@ -227,7 +227,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                       <tr key={b.organizationId}>
                         <td><Link href={`/admin/organizations/${b.organizationId}`}>{b.organization}</Link></td>
                         <td>
-                          {b.directSales!.count}
+                          <Link href={`/admin/organizations/${b.organizationId}#direct-sales`}>{b.directSales!.count}</Link>
                           {(b.directSalesAboveListed ?? 0) > 0 && <div className="small error-text">{fill(tr.tbAboveListedCount, b.directSalesAboveListed!)}</div>}
                         </td>
                         <td>{fmtMmk(b.directSales!.amountMmk, tr.lang)}</td>

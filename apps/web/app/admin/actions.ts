@@ -339,6 +339,8 @@ export async function recordPayoutAction(_: FormState, fd: FormData): Promise<Fo
     revalidatePath(`/admin/organizations/${fd.get('orgId')}`);
     return { ok: 'recorded', data: { owedMmk: r.owedMmk } };
   } catch (e) {
+    // The balance is below zero (direct-sale fees): money goes the other way, through a payment received
+    if (e instanceof ApiError && e.body?.reasonCode === 'BALANCE_NEGATIVE') return { error: 'balanceNegative' };
     return err(e);
   }
 }
