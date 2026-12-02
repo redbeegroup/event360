@@ -14,15 +14,15 @@ import 'providers.dart';
 final myPlacesProvider = FutureProvider.autoDispose<List<PlacesEvent>>((ref) async {
   final me = await ref.watch(sessionProvider.future);
   if (me == null || me.id.isEmpty) return <PlacesEvent>[];
+  var list = <PlacesEvent>[];
   try {
-    final list = await ref.watch(apiProvider).myPlaces();
-    return tagOwner(list, me.id);
+    list = await ref.watch(apiProvider).myPlaces();
   } on ApiException catch (e) {
     // "Could not ask" (no connection, a timeout, a server error, too many requests) is an error. A refusal (a 4xx: not allowed, not there
     // on an older server) is an answer: no places.
     if (e.status == null || e.status! >= 500 || e.isRateLimited) rethrow;
-    return tagOwner(<PlacesEvent>[], me.id);
   }
+  return tagOwner(list, me.id);
 }, retry: (_, __) => null); // an error shows at once, with its own retry
 
 /// One event's places for the host. Throws when it cannot be loaded (the screen shows a retry view).
