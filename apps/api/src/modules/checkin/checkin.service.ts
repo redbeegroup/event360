@@ -221,9 +221,12 @@ export class CheckinService {
 
   /**
    * Checks a ticket in. The VALID → CHECKED_IN transition is a single conditional UPDATE, so two gates scanning
-   * the same ticket at once can never both be accepted; the loser gets ALREADY_CHECKED_IN.
+   * the same ticket at once can never both be accepted; the loser gets ALREADY_CHECKED_IN. A QR scan passes the
+   * version it read (`qrVersion`) and the UPDATE also requires it, so a place that changed hands since the code was
+   * read (taken back, sent to someone else) is not checked in on the old code: INVALID / outdated_qr. Manual
+   * check-ins by id pass no version.
    */
-  private async checkIn(actor: Actor, ticketId: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>) {
+  private async checkIn(actor: Actor, ticketId: string, input: ScanInput, guide: boolean, known?: Map<string, GroupDto[]>, qrVersion?: number) {
     const at = this.clampTime(input.scannedAt);
     const base = {
       ticketId,
@@ -239,7 +242,7 @@ export class CheckinService {
     if (!before) return { result: 'INVALID' as ScanResult, ticket: null };
     const eventId = before.ticketType.eventId;
     const won = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.ticket.updateMany({ where: { id: ticketId, status: 'VALID' }, data: { status: 'CHECKED_IN' } });
+      const r = await tx.ticket.updateMany({ where: { id: ticketId, status: 'VALID', ...(qrVersion === undefined ? {} : { qrVersion }) }, data: { status: 'CHECKED_IN' } });
       if (r.count === 1) await tx.checkin.create({ data: { ...base, eventId } });
       return r.count === 1;
     });
@@ -248,6 +251,9 @@ export class CheckinService {
     if (now!.status === 'CHECKED_IN') {
       await this.prisma.checkin.create({ data: { ...base, eventId, isDuplicate: true } });
       return { result: 'ALREADY_CHECKED_IN' as ScanResult, ticket: await this.viewOf(now!, guide, known) };
+    }
+    if (now!.status === 'VALID' && qrVersion !== undefined && now!.qrVersion !== qrVersion) {
+      return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(now!, guide, known) };
     }
     return { result: now!.status as Exclude<TicketStatus, 'VALID' | 'CHECKED_IN'> as ScanResult, ticket: await this.viewOf(now!, guide, known) };
   }
@@ -267,7 +273,7 @@ export class CheckinService {
       if (t.status === 'VOID' || t.status === 'REFUNDED') return { result: t.status as ScanResult, ticket: await this.viewOf(t, guide, known) };
       return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide, known) };
     }
-    return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide, known);
+    return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide, known, claims.v);
   }
 
   private async batchGroups(eventId: string, scans: { qr?: string; ticketId?: string }[], guide: boolean) {

@@ -56,6 +56,7 @@ model User {
   directSalesCancelled DirectSale[]           @relation("DirectSaleCancelledBy")
   paymentsReceivedBy   OrgPaymentReceived[]   @relation("OrgPaymentReceivedBy")
   tickets              Ticket[]               @relation("TicketHolder")
+  hostedTickets        Ticket[]               @relation("TicketHost")
   checkins             Checkin[]              @relation("CheckinCrew")
   waitlistEntries      WaitlistEntry[]
   profile              Profile?
@@ -620,16 +621,27 @@ model Ticket {
   guestName        String?          @map("guest_name")
   /// True once an organizer set this ticket's groups by hand; otherwise it follows its ticket type.
   groupsOverridden Boolean          @default(false) @map("groups_overridden")
+  /// Table ticket sharing: who sent this place and stays in charge of it (null = held outright by the holder).
+  hostUserId       String?          @map("host_user_id") @db.Uuid
+  /// The name the host typed for the guest (never the guest's profile name).
+  shareName        String?          @map("share_name")
+  sharedAt         DateTime?        @map("shared_at")
+  /// When the guest first opened the sent place.
+  openedAt         DateTime?        @map("opened_at")
+  /// Texts sent for this place (kept across take-backs).
+  shareSmsCount    Int              @default(0) @map("share_sms_count")
   createdAt        DateTime         @default(now()) @map("created_at")
   groups           TicketGroup[]
   eventSeat        EventSeat?
   order            Order            @relation(fields: [orderId], references: [id])
   ticketType       TicketType       @relation(fields: [ticketTypeId], references: [id])
   holder           User             @relation("TicketHolder", fields: [holderUserId], references: [id])
+  host             User?            @relation("TicketHost", fields: [hostUserId], references: [id], onDelete: Restrict)
   checkins         Checkin[]
   transfers        TicketTransfer[]
 
   @@index([holderUserId])
+  @@index([hostUserId])
   @@index([ticketTypeId, status])
   @@map("tickets")
 }
@@ -1054,15 +1066,25 @@ model PromoCode {
   @@map("promo_codes")
 }
 
+/// What a change of hands was: an ordinary passing-on, or a host sending, taking back or giving away a place.
+enum TicketTransferKind {
+  TRANSFER
+  SHARE
+  TAKE_BACK
+  RELEASE
+}
+
 model TicketTransfer {
-  id         String   @id @default(uuid()) @db.Uuid
-  ticketId   String   @map("ticket_id") @db.Uuid
-  fromUserId String   @map("from_user_id") @db.Uuid
-  toUserId   String   @map("to_user_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at")
-  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  id         String             @id @default(uuid()) @db.Uuid
+  ticketId   String             @map("ticket_id") @db.Uuid
+  fromUserId String             @map("from_user_id") @db.Uuid
+  toUserId   String             @map("to_user_id") @db.Uuid
+  kind       TicketTransferKind @default(TRANSFER)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  ticket     Ticket             @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([ticketId])
+  @@index([fromUserId, kind])
   @@map("ticket_transfers")
 }
 

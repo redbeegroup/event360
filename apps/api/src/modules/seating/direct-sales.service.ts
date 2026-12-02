@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import type { DirectSaleMethod } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { maskPhone, mmk } from '../../common/util';
-import { normalizeMyanmarPhone } from '../auth/phone';
+import { lockUserByPhone, normalizeMyanmarPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { directSaleFee } from '../payments/fee';
 import { ACC, journal } from '../payments/ledger';
@@ -132,26 +132,6 @@ export class DirectSalesService {
   }
 
   /**
-   * The buyer's account by phone, created if new, and its row locked (FOR NO KEY UPDATE, lock order step 1), inside
-   * the caller's transaction: a request that fails later rolls the new account back with everything else. INSERT …
-   * ON CONFLICT DO NOTHING makes a second request for the same new number wait for the first and then use its row
-   * (or insert it, if the first rolled back) instead of failing on the unique phone.
-   */
-  private async lockBuyer(tx: Tx, phone: string): Promise<string> {
-    await tx.$executeRaw`
-      WITH u AS (
-        INSERT INTO users (id, phone, updated_at) VALUES (gen_random_uuid(), ${phone}, now())
-        ON CONFLICT (phone) DO NOTHING
-        RETURNING id
-      )
-      INSERT INTO user_identities (id, user_id, provider, subject)
-      SELECT gen_random_uuid(), u.id, 'PHONE', ${phone} FROM u
-      ON CONFLICT (provider, subject) DO NOTHING`;
-    const [u] = await tx.$queryRaw<{ id: string }[]>`SELECT id::text AS id FROM users WHERE phone = ${phone} FOR NO KEY UPDATE`;
-    return u.id;
-  }
-
-  /**
    * The seats as a direct sale takes them: every key known and of a ticket type (400), whole tables whole (409
    * WHOLE_TABLE), each AVAILABLE or on the organizer's guest hold (409 SEATS_NOT_AVAILABLE); grouped into lines as
    * checkout groups them, with the listed price (the type's current price, per table for a TABLE type).
@@ -194,7 +174,7 @@ export class DirectSalesService {
     const out = await this.prisma.$transaction(async (tx) => {
       // The buyer's user row before the event row, as in checkout (user → event): the buyer may be checking out at
       // this event right now. Then the same checks again under the event lock (they decide)
-      const buyerId = await this.lockBuyer(tx, phone);
+      const buyerId = await lockUserByPhone(tx, phone);
       const { e, found, lines, listed, feeBp, fee, figures } = await this.evaluate(tx, orgId, eventId, keys, now, dto, { lock: true, dryRun: false });
 
       const amount = BigInt(dto.amountMmk);

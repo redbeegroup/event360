@@ -12,14 +12,14 @@ const mmtDay = (d = new Date()) => new Date(d.getTime() + MMT_MS).toISOString().
 type Db = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
 
 /**
- * Adds one to today's count for `key` (`<what>:<eventId>:<userId>`) and returns the new count. Only a number is
- * stored, never who was viewed. Inside a transaction that then fails, the count rolls back with it.
+ * Adds `by` (one unless given) to today's count for `key` (`<what>:<eventId>:<userId>`) and returns the new count.
+ * Only a number is stored, never who was viewed. Inside a transaction that then fails, the count rolls back with it.
  */
-export async function countToday(db: Db, key: string): Promise<number> {
+export async function countToday(db: Db, key: string, by = 1): Promise<number> {
   const day = mmtDay();
   const r = await db.$queryRaw<{ count: number }[]>`
-    INSERT INTO community_daily_counters (key, day, count) VALUES (${key}, ${day}::date, 1)
-    ON CONFLICT (key, day) DO UPDATE SET count = community_daily_counters.count + 1
+    INSERT INTO community_daily_counters (key, day, count) VALUES (${key}, ${day}::date, ${by}::int)
+    ON CONFLICT (key, day) DO UPDATE SET count = community_daily_counters.count + ${by}::int
     RETURNING count`;
   // Now and then, drop counts older than yesterday (they are never read again)
   if (Math.random() < 0.01) await db.$executeRaw`DELETE FROM community_daily_counters WHERE day < ${day}::date - 1`;
