@@ -24,6 +24,7 @@ class MapSeat {
     required this.labelMy,
     required this.pos,
     required this.attrs,
+    this.tableKey,
   });
 
   /// Position in expandSeats order, which is also the index into the API's `seatTypes` / `status` strings.
@@ -36,6 +37,10 @@ class MapSeat {
   final String labelMy;
   final Offset pos;
   final Set<SeatAttr> attrs;
+
+  /// `"<section>:<table>"` on a table place, null on a row seat.
+  final String? tableKey;
+  bool get isTablePlace => tableKey != null;
 
   String labelFor(String lang) => lang == 'my' ? labelMy : label;
 }
@@ -53,6 +58,7 @@ class MapSection {
     required this.width,
     required this.height,
     required this.bounds,
+    this.tables = false,
   });
 
   final String key;
@@ -73,7 +79,89 @@ class MapSection {
   /// Axis-aligned box around the whole section (seats inflated by the seat radius), in layout units.
   final Rect bounds;
 
+  /// A TABLES section: its seats are table places; bounds cover them.
+  final bool tables;
+
   String nameFor(String lang) => (lang == 'my' && nameMy != null && nameMy!.isNotEmpty) ? nameMy! : name;
+}
+
+enum TableShape { round, rect }
+
+/// A table outline in layout coordinates (rotation includes the section's).
+class MapTable {
+  const MapTable({
+    required this.key,
+    required this.sectionKey,
+    required this.label,
+    required this.shape,
+    required this.centre,
+    required this.width,
+    required this.height,
+    required this.rotation,
+    required this.places,
+  });
+
+  /// `"<section>:<label>"`.
+  final String key;
+  final String sectionKey;
+  final String label;
+  final TableShape shape;
+  final Offset centre;
+  final double width;
+  final double height;
+
+  /// Degrees.
+  final double rotation;
+
+  /// Seat indexes into [SeatLayout.seats], in place order (place 1 first).
+  final List<int> places;
+
+  /// Whether [p] (layout units) is inside the outline.
+  bool contains(Offset p) {
+    final rad = -rotation * math.pi / 180;
+    final d = p - centre;
+    final lx = d.dx * math.cos(rad) - d.dy * math.sin(rad);
+    final ly = d.dx * math.sin(rad) + d.dy * math.cos(rad);
+    if (shape == TableShape.round) return math.sqrt(lx * lx + ly * ly) <= width / 2;
+    return lx.abs() <= width / 2 && ly.abs() <= height / 2;
+  }
+}
+
+/// Mirrors `TABLE_PLACE_GAP` in the API.
+const double kTablePlaceGap = 14;
+
+double _placeRadius(int places) => math.max(kSeatSpacing, places * kSeatSpacing / (2 * math.pi));
+
+(double, double) _tableSize(TableShape shape, int places) {
+  if (shape == TableShape.round) {
+    final d = 2 * (_placeRadius(places) - kTablePlaceGap);
+    return (d, d);
+  }
+  return ((places + 1) ~/ 2 * kSeatSpacing, kSeatSpacing);
+}
+
+/// Place offsets from the table centre, unrotated, in place order (mirror of `tablePlaceOffsets`).
+List<Offset> _placeOffsets(TableShape shape, int n) {
+  if (shape == TableShape.round) {
+    final r = _placeRadius(n);
+    return [
+      for (var i = 0; i < n; i++) Offset(r * math.sin(2 * math.pi * i / n), -r * math.cos(2 * math.pi * i / n)),
+    ];
+  }
+  final top = (n + 1) ~/ 2;
+  final bottom = n - top;
+  const edge = kSeatSpacing / 2 + kTablePlaceGap;
+  return [
+    for (var i = 0; i < top; i++) Offset((i - (top - 1) / 2) * kSeatSpacing, -edge),
+    for (var i = 0; i < bottom; i++) Offset(((bottom - 1) / 2 - i) * kSeatSpacing, edge),
+  ];
+}
+
+Offset _rot(double x, double y, double deg) {
+  final r = deg * math.pi / 180;
+  final c = math.cos(r);
+  final s = math.sin(r);
+  return Offset(x * c - y * s, x * s + y * c);
 }
 
 class MapStage {
@@ -83,12 +171,15 @@ class MapStage {
 }
 
 class SeatLayout {
-  SeatLayout._(this.width, this.height, this.stage, this.sections, this.seats) {
+  SeatLayout._(this.width, this.height, this.stage, this.sections, this.seats, this.tables) {
     for (final s in seats) {
       _grid.putIfAbsent(_cell(s.pos), () => []).add(s.index);
     }
     for (final s in seats) {
       _byKey[s.seatKey] = s;
+    }
+    for (final t in tables) {
+      _tableByKey[t.key] = t;
     }
   }
 
@@ -97,15 +188,29 @@ class SeatLayout {
   final MapStage? stage;
   final List<MapSection> sections;
 
-  /// Seated sections only, in layout order (same order as the API's strings).
+  /// Every seated row seat in layout order, then every table place (same order as the API's strings).
   final List<MapSeat> seats;
+
+  /// Table outlines in layout order.
+  final List<MapTable> tables;
 
   final Map<(int, int), List<int>> _grid = {};
   final Map<String, MapSeat> _byKey = {};
+  final Map<String, MapTable> _tableByKey = {};
 
   static (int, int) _cell(Offset p) => ((p.dx / kSeatSpacing).floor(), (p.dy / kSeatSpacing).floor());
 
   MapSeat? seatByKey(String key) => _byKey[key];
+
+  MapTable? tableByKey(String key) => _tableByKey[key];
+
+  /// Table whose outline contains [p] (layout units), or null. Later tables win where two overlap.
+  MapTable? tableAt(Offset p) {
+    for (final t in tables.reversed) {
+      if (t.contains(p)) return t;
+    }
+    return null;
+  }
 
   /// Seat under [p] (layout units), or null. [slop] widens the target beyond the drawn radius for fingers.
   /// When two seats overlap the nearer one wins.
@@ -156,8 +261,14 @@ class SeatLayout {
     double n(Object? v, [double d = 0]) => v is num ? v.toDouble() : d;
     final seats = <MapSeat>[];
     final sections = <MapSection>[];
+    final tableSlots = <int, Map<String, dynamic>>{}; // section index -> TABLES section, built after the row seats
     for (final raw in (j['sections'] as List? ?? const [])) {
       final sec = raw as Map<String, dynamic>;
+      if (sec['kind'] == 'TABLES') {
+        tableSlots[sections.length] = sec;
+        sections.add(MapSection(key: sec['key'] as String, name: sec['name'] as String, nameMy: sec['nameMy'] as String?, standing: false, x: n(sec['x']), y: n(sec['y']), rotation: n(sec['rotation']), capacity: null, width: 0, height: 0, bounds: Rect.zero, tables: true));
+        continue;
+      }
       final key = sec['key'] as String;
       final name = sec['name'] as String;
       final standing = sec['kind'] == 'STANDING';
@@ -247,6 +358,69 @@ class SeatLayout {
         bounds: seats.length > first ? _boundsOf([for (final s in seats.skip(first)) s.pos]).inflate(kSeatRadius) : Rect.fromLTWH(sx, sy, 0, 0),
       ));
     }
+    final tables = <MapTable>[];
+    for (final e in tableSlots.entries) {
+      final sec = e.value;
+      final key = sec['key'] as String;
+      final name = sec['name'] as String;
+      final rawMy = sec['nameMy'] as String?;
+      final nameMy = rawMy?.isNotEmpty == true ? rawMy! : name;
+      final sx = n(sec['x']);
+      final sy = n(sec['y']);
+      final secRot = n(sec['rotation']);
+      final first = seats.length;
+      for (final t in (sec['tables'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+        final label = t['label'] as String;
+        final shape = t['shape'] == 'ROUND' ? TableShape.round : TableShape.rect;
+        final count = (t['places'] as num).toInt();
+        final tx = n(t['x']);
+        final ty = n(t['y']);
+        final tRot = n(t['rotation']);
+        final tableKey = '$key:$label';
+        final (w, h) = _tableSize(shape, count);
+        final c = _rot(tx, ty, secRot);
+        final attrs = {
+          for (final a in (t['attrs'] as List? ?? const []))
+            if (a == 'RESTRICTED_VIEW') SeatAttr.restrictedView else if (a == 'WHEELCHAIR') SeatAttr.wheelchair,
+        };
+        final places = <int>[];
+        final offsets = _placeOffsets(shape, count);
+        for (var i = 0; i < offsets.length; i++) {
+          final local = _rot(offsets[i].dx, offsets[i].dy, tRot);
+          final p = _rot(tx + local.dx, ty + local.dy, secRot);
+          final num = '${i + 1}';
+          places.add(seats.length);
+          seats.add(MapSeat(
+            index: seats.length,
+            seatKey: '$tableKey:$num',
+            sectionKey: key,
+            rowLabel: label,
+            seatLabel: num,
+            label: '$name · Table $label · Seat $num',
+            labelMy: '$nameMy · စားပွဲ $label · ခုံ $num',
+            pos: Offset(sx + p.dx, sy + p.dy),
+            attrs: attrs,
+            tableKey: tableKey,
+          ));
+        }
+        tables.add(MapTable(key: tableKey, sectionKey: key, label: label, shape: shape, centre: Offset(sx + c.dx, sy + c.dy), width: w, height: h, rotation: tRot + secRot, places: places));
+      }
+      final old = sections[e.key];
+      sections[e.key] = MapSection(
+        key: old.key,
+        name: old.name,
+        nameMy: old.nameMy,
+        standing: false,
+        x: old.x,
+        y: old.y,
+        rotation: old.rotation,
+        capacity: null,
+        width: 0,
+        height: 0,
+        bounds: seats.length > first ? _boundsOf([for (final s in seats.skip(first)) s.pos]).inflate(kSeatRadius) : Rect.fromLTWH(sx, sy, 0, 0),
+        tables: true,
+      );
+    }
     final st = j['stage'] as Map<String, dynamic>?;
     return SeatLayout._(
       n(j['width'], 1),
@@ -254,6 +428,7 @@ class SeatLayout {
       st == null ? null : MapStage(rect: Rect.fromLTWH(n(st['x']), n(st['y']), n(st['w']), n(st['h'])), label: st['label'] as String?),
       sections,
       seats,
+      tables,
     );
   }
 

@@ -88,6 +88,27 @@ class SeatMapPainter extends CustomPainter {
       }
     }
 
+    for (final t in layout.tables) {
+      canvas.save();
+      canvas.translate(t.centre.dx, t.centre.dy);
+      canvas.rotate(t.rotation * math.pi / 180);
+      final body = Paint()..color = ink.withValues(alpha: 0.08);
+      final edge = Paint()
+        ..color = ink.withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      if (t.shape == TableShape.round) {
+        canvas.drawCircle(Offset.zero, t.width / 2, body);
+        canvas.drawCircle(Offset.zero, t.width / 2, edge);
+      } else {
+        final r = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: t.width, height: t.height), const Radius.circular(4));
+        canvas.drawRRect(r, body);
+        canvas.drawRRect(r, edge);
+      }
+      canvas.restore();
+      _text(canvas, t.label, t.centre, size: math.min(_labelSize, math.max(8.0, t.height * 0.5)), weight: FontWeight.w700);
+    }
+
     final fill = Paint();
     final ring = Paint()
       ..style = PaintingStyle.stroke

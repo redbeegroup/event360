@@ -44,6 +44,7 @@ class SeatMapView extends StatefulWidget {
     this.lang = 'en',
     this.controller,
     this.onSeatTap,
+    this.onTableTap,
     this.onScaleChanged,
     this.overlayBuilder,
     this.highlightSection,
@@ -63,6 +64,9 @@ class SeatMapView extends StatefulWidget {
 
   /// Index in [SeatLayout.seats]; only called when zoomed in to [kSeatTapScale] or more.
   final void Function(int seatIndex)? onSeatTap;
+
+  /// A tap inside a table's outline (not on one of its places), zoomed in to [kSeatTapScale] or more.
+  final void Function(MapTable table)? onTableTap;
 
   /// The zoom changed (screen px per layout unit).
   final void Function(double scale)? onScaleChanged;
@@ -190,7 +194,12 @@ class _SeatMapViewState extends State<SeatMapView> with SingleTickerProviderStat
     final l = widget.layout;
     if (_zoom >= kSeatTapScale) {
       final seat = l.seatAt(p);
-      if (seat != null) widget.onSeatTap?.call(seat.index);
+      if (seat != null) {
+        widget.onSeatTap?.call(seat.index);
+      } else {
+        final table = l.tableAt(p);
+        if (table != null) widget.onTableTap?.call(table);
+      }
     } else {
       final sec = l.sectionAt(p);
       if (sec != null) _zoomTo(sec.bounds, focus: p);
