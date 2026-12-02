@@ -125,7 +125,7 @@ class _ResultCardState extends State<ResultCard> {
                       if (tk.groups.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
-                          child: GroupLabels(key: const Key('resultGroups'), labels: [for (final g in tk.groups) g.label(lang)], textColor: ink),
+                          child: GroupLabels(key: const Key('resultGroups'), labels: [for (final g in tk.groups) g.label(lang)], solid: true),
                         ),
                     ],
                     for (final d in details) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, style: TextStyle(color: ink))),

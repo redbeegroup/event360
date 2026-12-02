@@ -344,7 +344,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
               title: 'A post was reported',
               titleMy: 'ပို့စ်တစ်ခုကို တိုင်ကြားထားပါသည်',
               body: `Someone reported a post in ${e.title}. Open Community to review it.`,
-              bodyMy: `${e.titleMy || e.title} တွင် ပို့စ်တစ်ခုကို တိုင်ကြားထားပါသည်။ စစ်ဆေးရန် Community ကို ဖွင့်ပါ။`,
+              bodyMy: `${e.titleMy || e.title} တွင် ပို့စ်တစ်ခုကို တိုင်ကြားထားပါသည်။ စစ်ဆေးရန် အသိုင်းအဝိုင်း ကို ဖွင့်ပါ။`,
               link: `/event/${e.id}?org=${e.organizationId}&tab=community&view=posts`,
               eventId: e.id,
               audience: 'organizer',

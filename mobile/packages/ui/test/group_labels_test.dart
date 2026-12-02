@@ -67,4 +67,16 @@ void main() {
     expect(groupColor('#fff'), isNull);
     expect(groupColor('zzzzzz'), isNull);
   });
+
+  testWidgets('GroupLabels solid: white with dark text whatever the group colour, so it shows on a coloured card', (tester) async {
+    await tester.pumpWidget(host(const ColoredBox(
+      color: Color(0xFF1F6F5C),
+      child: GroupLabels(solid: true, labels: [(id: 'g1', text: 'Tech', color: '#2E7D6B')]),
+    )));
+    final deco = tester.widget<Container>(find.byKey(const Key('groupChip-g1'))).decoration! as BoxDecoration;
+    expect(deco.color, Colors.white);
+    final ink = tester.widget<Text>(find.text('Tech')).style!.color!;
+    expect(ink.computeLuminance() < 0.1, isTrue, reason: 'dark text on the white label');
+    expect((deco.color!.computeLuminance() + 0.05) / (ink.computeLuminance() + 0.05) > 7, isTrue);
+  });
 }
