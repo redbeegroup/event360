@@ -61,31 +61,31 @@ export class CrewController {
   @Get('events/:eventId/manifest')
   @CrewAuth()
   async manifest(@Param('eventId', ParseUUIDPipe) eventId: string, @CurrentUser() u: AuthUser) {
-    await this.checkin.assertEvent(u, eventId);
-    return this.checkin.manifest(eventId);
+    const { event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.manifest(eventId, event.conferenceGuide);
   }
 
   @Post('events/:eventId/scan')
   @HttpCode(200)
   @CrewAuth()
   async scan(@Param('eventId', ParseUUIDPipe) eventId: string, @Body() dto: ScanDto, @CurrentUser() u: AuthUser) {
-    const { actor } = await this.checkin.assertEvent(u, eventId);
-    return this.checkin.scan(actor, eventId, dto.qr, dto);
+    const { actor, event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.scan(actor, eventId, dto.qr, dto, event.conferenceGuide);
   }
 
   @Post('events/:eventId/sync')
   @HttpCode(200)
   @CrewAuth()
   async sync(@Param('eventId', ParseUUIDPipe) eventId: string, @Body() dto: SyncDto, @CurrentUser() u: AuthUser) {
-    const { actor } = await this.checkin.assertEvent(u, eventId);
-    return this.checkin.sync(actor, eventId, dto.scans);
+    const { actor, event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.sync(actor, eventId, dto.scans, event.conferenceGuide);
   }
 
   @Get('events/:eventId/search')
   @CrewAuth()
   async search(@Param('eventId', ParseUUIDPipe) eventId: string, @Query('q') q: string, @CurrentUser() u: AuthUser) {
-    await this.checkin.assertEvent(u, eventId);
-    return this.checkin.search(eventId, String(q ?? '').slice(0, 60));
+    const { event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.search(eventId, String(q ?? '').slice(0, 60), event.conferenceGuide);
   }
 
   @Post('events/:eventId/tickets/:ticketId/checkin')
@@ -97,16 +97,16 @@ export class CrewController {
     @Body() dto: ScanMetaDto,
     @CurrentUser() u: AuthUser,
   ) {
-    const { actor } = await this.checkin.assertEvent(u, eventId);
-    return this.checkin.manualCheckin(actor, eventId, ticketId, dto);
+    const { actor, event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.manualCheckin(actor, eventId, ticketId, dto, event.conferenceGuide);
   }
 
   @Post('events/:eventId/tickets/:ticketId/undo')
   @HttpCode(200)
   @CrewAuth()
   async undo(@Param('eventId', ParseUUIDPipe) eventId: string, @Param('ticketId', ParseUUIDPipe) ticketId: string, @CurrentUser() u: AuthUser) {
-    const { actor } = await this.checkin.assertEvent(u, eventId);
-    return this.checkin.undo(actor, eventId, ticketId);
+    const { actor, event } = await this.checkin.assertEvent(u, eventId);
+    return this.checkin.undo(actor, eventId, ticketId, event.conferenceGuide);
   }
 
   @Get('events/:eventId/stats')

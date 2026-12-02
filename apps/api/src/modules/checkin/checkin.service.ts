@@ -5,6 +5,7 @@ import { createHash, randomInt } from 'crypto';
 import type { AuthUser } from '../../common/auth';
 import { MediaService } from '../media/media.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { effectiveGroups, toGroupDto, type GroupDto } from '../events/conference-groups';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 
 /** Roles that may scan tickets for their organization's events. */
@@ -175,7 +176,19 @@ export class CheckinService {
     return t.isComplimentary ? [name, 'Complimentary', t.compLabel].filter(Boolean).join(' · ') : name;
   }
 
-  private ticketView(t: TicketRow) {
+  /**
+   * The groups door staff see on each ticket (labels only). Guide off: none, and no query. On: two queries for any
+   * number of tickets.
+   */
+  private async groupsFor(guide: boolean, tickets: TicketRow[]): Promise<Map<string, GroupDto[]>> {
+    return guide ? effectiveGroups(this.prisma, tickets) : new Map();
+  }
+
+  private async viewOf(t: TicketRow, guide: boolean) {
+    return this.ticketView(t, (await this.groupsFor(guide, [t])).get(t.id) ?? []);
+  }
+
+  private ticketView(t: TicketRow, groups: GroupDto[]) {
     const last = t.checkins[0];
     return {
       id: t.id,
@@ -191,6 +204,7 @@ export class CheckinService {
         t.status === 'CHECKED_IN' && last
           ? { at: last.scannedAt, gate: last.gate, by: last.crewUser?.displayName ?? last.crewUser?.email ?? last.crewSession?.deviceName ?? null }
           : null,
+      groups,
     };
   }
 
@@ -208,7 +222,7 @@ export class CheckinService {
    * Checks a ticket in. The VALID → CHECKED_IN transition is a single conditional UPDATE, so two gates scanning
    * the same ticket at once can never both be accepted; the loser gets ALREADY_CHECKED_IN.
    */
-  private async checkIn(actor: Actor, ticketId: string, input: ScanInput) {
+  private async checkIn(actor: Actor, ticketId: string, input: ScanInput, guide: boolean) {
     const at = this.clampTime(input.scannedAt);
     const base = {
       ticketId,
@@ -228,17 +242,17 @@ export class CheckinService {
       if (r.count === 1) await tx.checkin.create({ data: { ...base, eventId } });
       return r.count === 1;
     });
-    if (won) return { result: 'ACCEPTED' as ScanResult, ticket: this.ticketView((await this.loadTicket(ticketId))!) };
+    if (won) return { result: 'ACCEPTED' as ScanResult, ticket: await this.viewOf((await this.loadTicket(ticketId))!, guide) };
     const now = await this.loadTicket(ticketId);
     if (now!.status === 'CHECKED_IN') {
       await this.prisma.checkin.create({ data: { ...base, eventId, isDuplicate: true } });
-      return { result: 'ALREADY_CHECKED_IN' as ScanResult, ticket: this.ticketView(now!) };
+      return { result: 'ALREADY_CHECKED_IN' as ScanResult, ticket: await this.viewOf(now!, guide) };
     }
-    return { result: now!.status as Exclude<TicketStatus, 'VALID' | 'CHECKED_IN'> as ScanResult, ticket: this.ticketView(now!) };
+    return { result: now!.status as Exclude<TicketStatus, 'VALID' | 'CHECKED_IN'> as ScanResult, ticket: await this.viewOf(now!, guide) };
   }
 
   /** Online scan of a ticket QR. */
-  async scan(actor: Actor, eventId: string, qr: string, input: ScanInput) {
+  async scan(actor: Actor, eventId: string, qr: string, input: ScanInput, guide: boolean) {
     const claims = this.tokens.verify(qr.trim());
     if (!claims) return { result: 'INVALID' as ScanResult, reason: 'signature', ticket: null };
     if (claims.eid !== eventId) {
@@ -247,34 +261,34 @@ export class CheckinService {
     }
     const t = await this.loadTicket(claims.tid);
     if (!t || t.ticketType.eventId !== eventId) return { result: 'INVALID' as ScanResult, reason: 'unknown_ticket', ticket: null };
-    if (t.qrVersion !== claims.v) return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: this.ticketView(t) };
-    return this.checkIn(actor, t.id, { ...input, method: 'QR' });
+    if (t.qrVersion !== claims.v) return { result: 'INVALID' as ScanResult, reason: 'outdated_qr', ticket: await this.viewOf(t, guide) };
+    return this.checkIn(actor, t.id, { ...input, method: 'QR' }, guide);
   }
 
   /** Scans recorded while the device was offline, applied in the order they happened. */
-  async sync(actor: Actor, eventId: string, scans: { clientId: string; qr?: string; ticketId?: string; method?: CheckinMethod; gate?: string; deviceId?: string; scannedAt?: string }[]) {
+  async sync(actor: Actor, eventId: string, scans: { clientId: string; qr?: string; ticketId?: string; method?: CheckinMethod; gate?: string; deviceId?: string; scannedAt?: string }[], guide: boolean) {
     const ordered = [...scans].sort((a, b) => String(a.scannedAt ?? '').localeCompare(String(b.scannedAt ?? '')));
     const results = [];
     for (const s of ordered) {
       const input: ScanInput = { gate: s.gate, deviceId: s.deviceId, scannedAt: s.scannedAt, offline: true };
       let r;
-      if (s.qr) r = await this.scan(actor, eventId, s.qr, input);
+      if (s.qr) r = await this.scan(actor, eventId, s.qr, input, guide);
       else if (s.ticketId) {
         const t = await this.loadTicket(s.ticketId);
-        r = !t || t.ticketType.eventId !== eventId ? { result: 'INVALID' as ScanResult, ticket: null } : await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' });
+        r = !t || t.ticketType.eventId !== eventId ? { result: 'INVALID' as ScanResult, ticket: null } : await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' }, guide);
       } else r = { result: 'INVALID' as ScanResult, ticket: null };
       results.push({ clientId: s.clientId, ...r });
     }
     return { results };
   }
 
-  async manualCheckin(actor: Actor, eventId: string, ticketId: string, input: ScanInput) {
+  async manualCheckin(actor: Actor, eventId: string, ticketId: string, input: ScanInput, guide: boolean) {
     const t = await this.loadTicket(ticketId);
     if (!t || t.ticketType.eventId !== eventId) throw new NotFoundException('Ticket not found for this event');
-    return this.checkIn(actor, ticketId, { ...input, method: 'MANUAL' });
+    return this.checkIn(actor, ticketId, { ...input, method: 'MANUAL' }, guide);
   }
 
-  async undo(actor: Actor, eventId: string, ticketId: string) {
+  async undo(actor: Actor, eventId: string, ticketId: string, guide: boolean) {
     const t = await this.loadTicket(ticketId);
     if (!t || t.ticketType.eventId !== eventId) throw new NotFoundException('Ticket not found for this event');
     const by = actor.userId ? `user:${actor.userId}` : `crew:${actor.sessionId}`;
@@ -284,11 +298,11 @@ export class CheckinService {
       return r.count === 1;
     });
     if (!ok) throw new ConflictException({ message: 'This ticket is not checked in', reasonCode: 'NOT_CHECKED_IN' });
-    return { ticket: this.ticketView((await this.loadTicket(ticketId))!) };
+    return { ticket: await this.viewOf((await this.loadTicket(ticketId))!, guide) };
   }
 
   /** Manual lookup by holder name, phone digits or the 8-character ticket code. */
-  async search(eventId: string, q: string) {
+  async search(eventId: string, q: string, guide: boolean) {
     const term = q.trim();
     if (term.length < 2) return [];
     let digits = term.replace(/\D/g, '');
@@ -306,23 +320,27 @@ export class CheckinService {
       )
       ORDER BY t.created_at LIMIT 20`;
     const tickets = await this.prisma.ticket.findMany({ where: { id: { in: rows.map((r) => r.id) } }, include: ticketInclude });
-    return tickets.map((t) => this.ticketView(t));
+    const groups = await this.groupsFor(guide, tickets);
+    return tickets.map((t) => this.ticketView(t, groups.get(t.id) ?? []));
   }
 
   /** Everything a device needs to check tickets without the network. */
-  async manifest(eventId: string) {
-    const [types, tickets] = await Promise.all([
+  async manifest(eventId: string, guide: boolean) {
+    const [types, tickets, eventGroups] = await Promise.all([
       this.prisma.ticketType.findMany({ where: { eventId }, select: { id: true, name: true, nameMy: true } }),
       this.prisma.ticket.findMany({ where: { ticketType: { eventId } }, include: ticketInclude }),
+      guide ? this.prisma.eventGroup.findMany({ where: { eventId } }) : [],
     ]);
+    const groups = await this.groupsFor(guide, tickets);
     return {
       eventId,
       generatedAt: new Date(),
       publicKey: this.tokens.publicKeyRaw(),
       ticketTypes: types,
+      groups: [...eventGroups].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)).map(toGroupDto),
       tickets: tickets.map((t) => {
-        const v = this.ticketView(t);
-        return { id: t.id, code: v.code, tt: t.ticketTypeId, v: t.qrVersion, status: t.status, holderName: v.holderName, phoneLast4: v.phoneLast4, seat: v.seat, seatMy: v.seatMy, checkedInAt: v.checkedIn?.at ?? null };
+        const v = this.ticketView(t, []);
+        return { id: t.id, code: v.code, tt: t.ticketTypeId, v: t.qrVersion, status: t.status, holderName: v.holderName, phoneLast4: v.phoneLast4, seat: v.seat, seatMy: v.seatMy, checkedInAt: v.checkedIn?.at ?? null, groupIds: (groups.get(t.id) ?? []).map((x) => x.id) };
       }),
     };
   }
