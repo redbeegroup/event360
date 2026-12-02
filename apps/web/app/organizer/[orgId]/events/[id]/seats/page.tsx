@@ -38,7 +38,7 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
     api<unknown>(`${base}/crew-codes`).catch(() => null), // null = not an editor (same check as the event page)
   ]);
   const labels = Object.fromEntries(
-    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm|tb)[A-Z]/.test(k) || ['name', 'phone', 'status', 'note'].includes(k))),
+    Object.entries(tr).filter(([k, v]) => typeof v === 'string' && (/^(st|sm|tb|sh)[A-Z]/.test(k) || ['name', 'phone', 'status', 'note'].includes(k))),
   ) as Record<string, string>;
   const types: TypeRow[] = e.ticketTypes.map((x) => ({ id: x.id, name: x.name, nameMy: x.nameMy, ...(x.unit === 'TABLE' ? { unit: 'TABLE' as const } : {}) }));
   const rules: SeatRule[] = ov.rules.map((r) => ({ sectionKey: r.sectionKey, ...(r.rowLabel != null ? { rowLabel: r.rowLabel } : {}), ticketTypeId: r.ticketTypeId }));

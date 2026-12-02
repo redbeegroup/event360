@@ -1282,3 +1282,7 @@
 "shTextsPerPlace","Texts per shared place","မျှဝေသော နေရာတစ်ခုလျှင် စာတို အရေအတွက်","portal"
 "shTextsPerPlaceHint","When a ticket holder shares places with guests and asks for it, Event 360 texts the guests who do not have the app. 0 switches it off.","လက်မှတ်ပိုင်ရှင်က ဧည့်သည်များထံ နေရာများ မျှဝေပြီး တောင်းဆိုသောအခါ App မရှိသော ဧည့်သည်များကို Event 360 က စာတိုပို့ပါမည်။ 0 ဆိုလျှင် ပိတ်ထားသည်။","portal"
 "shTextLimits","Limits (fixed): 2 texts a day to any one number, 30 a day per host, 500 a day for the whole platform.","ကန့်သတ်ချက် (ပြောင်း၍မရ) — နံပါတ်တစ်ခုသို့ တစ်ရက် စာတို ၂ စောင်၊ လက်မှတ်ပိုင်ရှင်တစ်ဦးလျှင် တစ်ရက် ၃၀၊ ပလက်ဖောင်းတစ်ခုလုံး တစ်ရက် ၅၀၀။","portal"
+"shGuestOf","Guest of {name}","{name} ၏ ဧည့်သည်","portal"
+"shTextsPerPlace","Texts per shared place","မျှဝေသော နေရာတစ်ခုလျှင် စာတို အရေအတွက်","portal"
+"shTextsPerPlaceHint","When a ticket holder shares places with guests and asks for it, Event 360 texts the guests who do not have the app. 0 switches it off.","လက်မှတ်ပိုင်ရှင်က ဧည့်သည်များထံ နေရာများ မျှဝေပြီး တောင်းဆိုသောအခါ App မရှိသော ဧည့်သည်များကို Event 360 က စာတိုပို့ပါမည်။ 0 ဆိုလျှင် ပိတ်ထားသည်။","portal"
+"shTextLimits","Limits (fixed): 2 texts a day to any one number, 30 a day per host, 500 a day for the whole platform.","ကန့်သတ်ချက် (ပြောင်း၍မရ) — နံပါတ်တစ်ခုသို့ တစ်ရက် စာတို ၂ စောင်၊ လက်မှတ်ပိုင်ရှင်တစ်ဦးလျှင် တစ်ရက် ၃၀၊ ပလက်ဖောင်းတစ်ခုလုံး တစ်ရက် ၅၀၀။","portal"

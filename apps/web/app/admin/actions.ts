@@ -86,6 +86,7 @@ export async function saveSmsSettingsAction(_: FormState, fd: FormData): Promise
         enabled: fd.get('enabled') === 'on',
         testMode: fd.get('testMode') === 'on',
         waitlistSms: fd.get('waitlistSms') === 'on',
+        ...(s('sharePlaceTexts') !== '' ? { sharePlaceTexts: Number(s('sharePlaceTexts')) } : {}),
       },
     });
     revalidatePath('/admin/settings');

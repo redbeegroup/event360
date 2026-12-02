@@ -82,6 +82,9 @@ interface Attendee {
   seatLabelMy: string | null;
   isComplimentary: boolean;
   guestName: string | null;
+  /** Sent places only: the name the host typed, and who the host is. */
+  shareName?: string | null;
+  guestOf?: string;
   ticketType: { name: string };
   holder: { displayName: string | null; phone: string | null };
   /** Conference guide only (switch on) */
@@ -958,7 +961,10 @@ export default async function EventEditPage({ params, searchParams }: { params: 
             <tbody>
               {attendees.map((a) => (
                 <tr key={a.id}>
-                  <td>{a.holder.displayName || a.guestName || '—'}</td>
+                  <td>
+                    {a.holder.displayName || a.shareName || a.guestName || '—'}
+                    {a.guestOf && <div className="muted small">{tr.shGuestOf.replace('{name}', a.guestOf)}</div>}
+                  </td>
                   <td>{a.holder.phone ?? '—'}</td>
                   <td>
                     {a.ticketType.name}

@@ -37,6 +37,8 @@ export interface GuestRow {
   /** "<section>:<table>" when the place is at a table. */
   tableKey?: string;
   guestName: string | null;
+  /** Sent places only: the host's name. */
+  hostName?: string;
   phone: string | null;
   seatLabel: string | null;
   seatLabelMy: string | null;
@@ -582,7 +584,10 @@ export function SeatsManager({
                           />
                         )}
                       </td>
-                      <td>{g.guestName ?? '—'}</td>
+                      <td>
+                        {g.guestName ?? '—'}
+                        {g.hostName && <div className="muted small">{L.shGuestOf.replace('{name}', g.hostName)}</div>}
+                      </td>
                       <td>{g.phone ?? '—'}</td>
                       <td>
                         {line.whole ? (

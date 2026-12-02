@@ -15,6 +15,8 @@ interface SmsView {
   enabled: boolean;
   testMode: boolean;
   waitlistSms: boolean;
+  /** 0-3; missing on an older API means 2. */
+  sharePlaceTexts?: number;
   otpTemplate: string;
   canStoreSecrets: boolean;
   balance: { balance: number; currency: string } | null;
@@ -122,6 +124,16 @@ export default async function SettingsPage() {
           <label className="check"><input type="checkbox" name="enabled" defaultChecked={sms.enabled} /> {tr.smsEnabled}</label>
           <label className="check"><input type="checkbox" name="testMode" defaultChecked={sms.testMode} /> {tr.smsTestModeLabel}</label>
           <label className="check"><input type="checkbox" name="waitlistSms" defaultChecked={sms.waitlistSms !== false} /> {tr.smsWaitlistLabel}</label>
+          {sms.sharePlaceTexts !== undefined && (
+            <div className="field">
+              <label htmlFor="sharePlaceTexts">{tr.shTextsPerPlace}</label>
+              <select id="sharePlaceTexts" name="sharePlaceTexts" style={{ maxWidth: 120 }} defaultValue={String(sms.sharePlaceTexts)}>
+                {[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <small className="muted" style={{ display: "block" }}>{tr.shTextsPerPlaceHint}</small>
+              <small className="muted" style={{ display: "block" }}>{tr.shTextLimits}</small>
+            </div>
+          )}
         </ActionForm>
       </div>
 
