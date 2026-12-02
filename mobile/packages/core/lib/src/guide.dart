@@ -17,7 +17,7 @@ GuidePhase guidePhase({required DateTime startsAt, required DateTime endsAt, Str
 }
 
 /// Time until the start, rounded to the nearest minute, hour or day (at least 1 minute): minutes below an hour, hours below a
-/// day (59 min 59 s is 1 hour, 2 h 40 is 3 hours), then days (23 h 40 is 1 day).
+/// day (59 min 59 s is 1 hour, 2 h 40 is 3 hours), then days: the difference in calendar days in Yangon time, at least 1 (23 h 40 is 1 day).
 ({int value, String unit}) startsIn(DateTime startsAt, DateTime now) {
   final d = startsAt.difference(now);
   // No clamp against a large shift here: on the web build `1 << 62` is 0 and clamp(1, 0) throws.
@@ -26,7 +26,11 @@ GuidePhase guidePhase({required DateTime startsAt, required DateTime endsAt, Str
   if (m < 60) return (value: m, unit: 'minutes');
   final h = (m / 60).round();
   if (h < 24) return (value: h, unit: 'hours');
-  return (value: (h / 24).round(), unit: 'days');
+  // Days are calendar days in Yangon time, so a start tomorrow evening is "1 day" however many hours away (23 h 40 and
+  // exactly 24 h are 1 day too: never below 1). Plain int arithmetic, safe on the web.
+  final a = startsAt.toUtc().add(yangonOffset), b = now.toUtc().add(yangonOffset);
+  final days = DateTime.utc(a.year, a.month, a.day).difference(DateTime.utc(b.year, b.month, b.day)).inDays;
+  return (value: days < 1 ? 1 : days, unit: 'days');
 }
 
 /// True from the earlier of 00:00 Yangon on the start date and six hours before the start, until the end.

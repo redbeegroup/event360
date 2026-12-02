@@ -434,18 +434,20 @@ class MyListings extends ListBase<MyListing> {
   void operator []=(int index, MyListing value) => throw UnsupportedError('read only');
 }
 
-/// The listed ones of `GET /me/listings`: one request, no per-event fetch. A server that does not know the route yet (404) has
-/// nothing to show, which is not an error. Tagged with the signed-in user like every community value.
+/// The listed ones of `GET /me/listings`: one request, no per-event fetch. Only a 200 with no items means "listed nowhere": any
+/// failure, a 404 from a server that does not have the route yet (a rolling deploy) included, is an error, so the screen offers a
+/// retry instead of telling someone who may be listed that they are not. Asked again when the set of tickets changes (a purchase,
+/// a refund, a transfer). Tagged with the signed-in user like every community value.
 final myListingsProvider = FutureProvider.autoDispose<MyListings>((ref) async {
   final user = ref.watch(communityUserProvider);
   if (user == null) return MyListings(const []);
-  List<EventListing> all;
-  try {
-    all = await ref.read(apiProvider).myListings();
-  } on ApiException catch (e) {
-    if (!e.isNotFound) rethrow;
-    all = const [];
-  }
+  // The tickets as a signature once they are loaded; a change between two loaded lists reloads this. (Not a watch of the list
+  // itself: its early saved copy and the fresh answer would each cost a request.)
+  ref.listen<String?>(myTicketsProvider.select((a) => a.value == null ? null : (a.value!.map((t) => '${t.id}:${t.status}').toList()..sort()).join(',')),
+      (prev, next) {
+    if (prev != null && next != null && prev != next) ref.invalidateSelf();
+  });
+  final all = await ref.read(apiProvider).myListings();
   return tagOwner(
     MyListings([
       for (final l in all)

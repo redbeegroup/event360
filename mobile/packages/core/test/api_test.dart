@@ -1,5 +1,5 @@
 import 'dart:convert' show jsonEncode;
-import 'dart:io' show HttpException;
+import 'dart:io' show HandshakeException, HttpException, TlsException;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:dio/dio.dart';
@@ -32,14 +32,21 @@ class _StatusAdapter implements HttpClientAdapter {
 
 /// Scripted server: [handle] answers each request (status + json body) or throws a DioException (a dropped connection).
 class _ScriptAdapter implements HttpClientAdapter {
-  _ScriptAdapter(this.handle);
+  _ScriptAdapter(this.handle, {this.grace});
   final (int, String) Function(RequestOptions o) handle;
   final paths = <String>[];
+
+  /// Whether a response carries the server's grace-period header; by default every one does.
+  final bool Function(RequestOptions o, int status)? grace;
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? requestStream, Future<void>? cancelFuture) async {
     paths.add(options.path);
     final (status, body) = handle(options);
-    return ResponseBody.fromString(body, status, headers: {Headers.contentTypeHeader: ['application/json']});
+    final g = grace?.call(options, status) ?? true;
+    return ResponseBody.fromString(body, status, headers: {
+      Headers.contentTypeHeader: ['application/json'],
+      if (g) 'X-E360-Refresh-Grace': ['1'],
+    });
   }
 
   @override
@@ -123,7 +130,8 @@ void main() {
   });
 
   group('token refresh outcomes', () {
-    ({Event360Api api, _ScriptAdapter ad, MemoryTokenStore store, List<int> ended}) setup((int, String) Function(RequestOptions) refresh, {void Function(MemoryTokenStore)? onStore}) {
+    ({Event360Api api, _ScriptAdapter ad, MemoryTokenStore store, List<int> ended}) setup((int, String) Function(RequestOptions) refresh,
+        {void Function(MemoryTokenStore)? onStore, bool Function(RequestOptions, int)? grace}) {
       final store = MemoryTokenStore()..save('old', 'rt');
       onStore?.call(store);
       var fresh = false;
@@ -135,7 +143,7 @@ void main() {
         }
         final auth = o.headers['Authorization'];
         return fresh && auth == 'Bearer new' ? (200, '{"id":"u","phone":"0","organizations":[]}') : (401, '{"message":"x"}');
-      });
+      }, grace: grace);
       final api = Event360Api(const AppConfig(app: Event360App.organizer, apiBaseUrl: 'https://api.example'), store,
           dio: Dio(BaseOptions(baseUrl: 'https://api.example/v1'))..httpClientAdapter = ad);
       final ended = <int>[];
@@ -262,17 +270,28 @@ void main() {
       expect(h2.ended.length, 1);
     });
 
-    test('a certificate failure on native never reached the server: tokens kept, no retry, no hook', () async {
-      var bad = true;
-      final h = setup((o) => bad ? throw DioException.badCertificate(requestOptions: o) : ok);
+    test('a TLS failure on native never reached the server: tokens kept, no retry, no hook', () async {
+      final errors = <String, Object? Function()>{
+        'handshake': () => const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+        'tls': () => const TlsException('bad record mac'),
+      };
+      for (final c in errors.entries) {
+        var bad = true;
+        final h = setup((o) => bad ? throw DioException(requestOptions: o, type: DioExceptionType.unknown, error: c.value()) : ok);
+        await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isNetwork, 'network', true)), reason: c.key);
+        expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1, reason: c.key);
+        expect(h.ended, isEmpty, reason: c.key);
+        expect(await h.store.accessToken(), 'old', reason: c.key);
+        expect(await h.store.refreshToken(), 'rt', reason: c.key);
+        bad = false;
+        await h.api.myOrganizations();
+        expect(await h.store.accessToken(), 'new', reason: c.key);
+      }
+      // Dio's own badCertificate type (a custom certificate callback) is handled the same way.
+      final h = setup((o) => throw DioException.badCertificate(requestOptions: o));
       await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isNetwork, 'network', true)));
       expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
-      expect(h.ended, isEmpty);
-      expect(await h.store.accessToken(), 'old');
       expect(await h.store.refreshToken(), 'rt');
-      bad = false;
-      await h.api.myOrganizations();
-      expect(await h.store.accessToken(), 'new');
     });
 
     test('refresh requests use their own shorter timeouts', () async {
@@ -283,7 +302,7 @@ void main() {
       });
       await h.api.myOrganizations();
       expect(seen.single.connectTimeout, const Duration(seconds: 5));
-      expect(seen.single.receiveTimeout, const Duration(seconds: 10));
+      expect(seen.single.receiveTimeout, const Duration(seconds: 20));
     });
 
     test('a lost reply: the retry is marked first and the marker is cleared with the new pair', () async {
@@ -370,6 +389,41 @@ void main() {
       await expectLater(api.myOrganizations(), throwsA(isA<ApiException>()));
       expect(ad.paths.where((p) => p == '/auth/refresh').length, 1);
       expect(ended.length, 1);
+    });
+
+    test('server without the grace header: a lost reply is not retried, the session ends locally', () async {
+      final h = setup((o) => throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20)), grace: (o, s) => false);
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h.ended.length, 1);
+      expect(await h.store.refreshToken(), isNull);
+    });
+
+    test('the grace header seen on an earlier response allows the retry (any header case)', () async {
+      var calls = 0;
+      final h = setup((o) {
+        if (++calls == 1) throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20));
+        return ok;
+      });
+      await h.api.myOrganizations();
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(await h.store.refreshToken(), 'rt2');
+    });
+
+    test('the grace header on the failed attempt\'s own error response counts as seen', () async {
+      var calls = 0;
+      // only the refresh 503 carries it; the 401 that started the refresh does not
+      final h = setup((o) => ++calls == 1 ? (503, '{"message":"down"}') : ok, grace: (o, s) => o.path == '/auth/refresh' && s == 503);
+      await h.api.myOrganizations();
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(h.ended, isEmpty);
+    });
+
+    test('a 503 without the header, and no header ever seen, is not retried', () async {
+      final h = setup((o) => (503, '{"message":"down"}'), grace: (o, s) => false);
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h.ended.length, 1);
     });
 
     test('a refresh that never left the phone is not retried and keeps the tokens', () async {

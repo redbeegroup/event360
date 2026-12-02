@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'community_people_test.dart' show CommunityApi, NoticeApi, communityEvent, communitySetup, key, listedExtra, pumpCommunity, see, textOf;
 import 'community_posts_test.dart' show PostsApi, mandalay, needA, needsRoute, postsSetup, typePost;
-import 'event_guide_test.dart' show Harness, pumpGuide, reveal;
+import 'event_guide_test.dart' show Harness, pumpGuide, reveal, ticketJson;
 import 'widget_test.dart' show FakeApi, phoneScreen;
 
 const english = 'SERVER ENGLISH';
@@ -275,12 +275,46 @@ void main() {
       await h2.finish();
     });
 
-    testWidgets('a server that does not know the route (404) shows nothing, not an error', (tester) async {
+    testWidgets('a server that does not know the route (404) says it could not load, with a retry, never "listed nowhere"', (tester) async {
       final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.listingsStatus = 404), route: '/profile/me');
+      await see(tester, key('profileListingsFailed'));
+      expect(key('profileListingsRetry'), findsOneWidget);
+      expect(find.text('Where you are listed'), findsOneWidget);
+      api.listingsStatus = null;
+      api.listingsItems = [item(1)];
+      await tester.tap(key('profileListingsRetry'));
+      await tester.pumpAndSettle();
+      await see(tester, key('profileListed-e1'));
+      expect(key('profileListingsFailed'), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('a 200 with no items shows no listed section and no error', (tester) async {
+      final (h, _) = await pumpCommunity(tester, setup: communitySetup(more: (a) => a.listingsItems = []), route: '/profile/me');
       await see(tester, key('profileDelete'));
-      expect(api.listingsCalls, 1);
       expect(key('profileListingsFailed'), findsNothing);
       expect(find.text('Where you are listed'), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('a change in my tickets (purchase, refund, transfer) asks for the listings again', (tester) async {
+      final (h, api) = await pumpCommunity(tester, setup: communitySetup(more: (a) {
+        a.tickets = [ticketJson('tk-c1', 'c1')];
+        a.listingsItems = [];
+      }), route: '/profile/me');
+      await see(tester, key('profileDelete'));
+      final before = api.listingsCalls;
+      // the same tickets again: no new request
+      h.container.invalidate(myTicketsProvider);
+      await tester.pumpAndSettle();
+      expect(api.listingsCalls, before, reason: 'unchanged tickets do not reload the listings');
+      // a second ticket arrives, and the server now lists me on e1
+      api.tickets = [ticketJson('tk-c1', 'c1'), ticketJson('tk-c2', 'c1')];
+      api.listingsItems = [item(1)];
+      h.container.invalidate(myTicketsProvider);
+      await tester.pumpAndSettle();
+      await see(tester, key('profileListed-e1'));
+      expect(api.listingsCalls, greaterThan(before));
       await h.finish();
     });
   });

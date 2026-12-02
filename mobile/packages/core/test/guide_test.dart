@@ -35,7 +35,7 @@ void main() {
       expect(startsIn(now.add(const Duration(hours: 2, minutes: 40)), now), (value: 3, unit: 'hours'));
       expect(startsIn(now.add(const Duration(hours: 2, minutes: 20)), now), (value: 2, unit: 'hours'));
       expect(startsIn(now.add(const Duration(minutes: 20, seconds: 50)), now), (value: 21, unit: 'minutes'));
-      expect(startsIn(now.add(const Duration(days: 2, hours: 13)), now), (value: 3, unit: 'days'));
+      expect(startsIn(now.add(const Duration(days: 2, hours: 13)), now), (value: 2, unit: 'days')); // 06:30 Yangon, 19:30 two days on
     });
     test('rounding table: minutes below 60, hours below 24, then days', () {
       expect(startsIn(now.add(const Duration(minutes: 59, seconds: 59)), now), (value: 1, unit: 'hours'));
@@ -44,8 +44,19 @@ void main() {
       expect(startsIn(now.add(const Duration(hours: 23, minutes: 29)), now), (value: 23, unit: 'hours'));
       expect(startsIn(now.add(const Duration(hours: 23, minutes: 40)), now), (value: 1, unit: 'days'));
       expect(startsIn(now.add(const Duration(hours: 24)), now), (value: 1, unit: 'days'));
+      // now is 06:30 in Yangon: 37 h later is 19:30 tomorrow, 42 h later is 00:30 the day after.
       expect(startsIn(now.add(const Duration(hours: 35)), now), (value: 1, unit: 'days'));
-      expect(startsIn(now.add(const Duration(hours: 37)), now), (value: 2, unit: 'days'));
+      expect(startsIn(now.add(const Duration(hours: 37)), now), (value: 1, unit: 'days'));
+      expect(startsIn(now.add(const Duration(hours: 42)), now), (value: 2, unit: 'days'));
+    });
+    test('days are calendar days in Yangon time', () {
+      // Mon 09:00 Yangon = 02:30Z
+      final mon = DateTime.utc(2025, 1, 13, 2, 30);
+      expect(startsIn(DateTime.utc(2025, 1, 14, 14, 30), mon), (value: 1, unit: 'days')); // Tue 21:00
+      expect(startsIn(DateTime.utc(2025, 1, 15, 1, 30), mon), (value: 2, unit: 'days')); // Wed 08:00
+      expect(startsIn(mon.add(const Duration(hours: 24)), mon), (value: 1, unit: 'days'));
+      expect(startsIn(mon.add(const Duration(hours: 23, minutes: 40)), mon), (value: 1, unit: 'days'));
+      expect(startsIn(mon.add(const Duration(hours: 36)), mon), (value: 1, unit: 'days'));
     });
     test('30 seconds is 1 minute', () {
       expect(startsIn(now.add(const Duration(seconds: 30)), now), (value: 1, unit: 'minutes'));

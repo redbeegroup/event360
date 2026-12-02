@@ -11,6 +11,7 @@ import 'models.dart';
 import 'notifications.dart';
 import 'orders.dart';
 import 'org.dart';
+import 'tls_error.dart';
 import 'token_store.dart';
 
 /// Error with a user-presentable message from the API (`message` field) and the HTTP status.
@@ -48,6 +49,19 @@ class Event360Api {
               connectTimeout: const Duration(seconds: 15),
               receiveTimeout: const Duration(seconds: 20),
             )) {
+    // The server marks every response when it supports the refresh grace period (an old server during a rolling deploy
+    // does not). Dio's header lookup is case-insensitive; on the web the server exposes it through CORS.
+    _dio.interceptors.add(InterceptorsWrapper(
+      onResponse: (r, handler) {
+        _noteGrace(r);
+        handler.next(r);
+      },
+      onError: (e, handler) {
+        final r = e.response;
+        if (r != null) _noteGrace(r);
+        handler.next(e);
+      },
+    ));
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) async {
         final access = await tokens.accessToken();
@@ -87,6 +101,11 @@ class Event360Api {
   final Dio _dio;
   final TokenStore tokens;
   Future<_Refresh>? _refreshing;
+  bool _graceSeen = false;
+
+  void _noteGrace(Response<dynamic> r) {
+    if (r.headers.value('x-e360-refresh-grace') == '1') _graceSeen = true;
+  }
 
   /// Called when a signed-in request still gets 401 after the token refresh (the session is over). The app signs the
   /// user out here, once, instead of every screen handling it. Requests that carry no session (sign-in, refresh) never call it.
@@ -123,6 +142,12 @@ class Event360Api {
               await tokens.clear();
               return _Refresh.rejected();
             }
+            // Against a server without the grace period (an old pod during a rolling deploy) a second presentation is a
+            // theft signal that ends every session of the user, so only retry once the server has said it supports it.
+            if (!_graceSeen) {
+              await tokens.clear();
+              return _Refresh.rejected();
+            }
             // Web: several tabs share the token storage but not this single-flight, so two tabs can refresh at once and
             // one of them may present a rotated token. That is accepted; the server's grace period absorbs it.
             _presentedTwice.add(rt);
@@ -154,8 +179,9 @@ class Event360Api {
   Future<_Refresh> _presentRefresh(String rt) async {
     final r = await _dio.post<Map<String, dynamic>>('/auth/refresh',
         data: {'refreshToken': rt},
-        // Shorter than the client's, so the retry starts well inside the server's 60 s grace period.
-        options: Options(extra: {'auth': false}, connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 10)));
+        // A shorter connect timeout than the client's, so the retry starts well inside the server's 60 s grace period; the
+        // receive timeout stays at 20 s because a slow but successful renewal under load must not sign the user out.
+        options: Options(extra: {'auth': false}, connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 20)));
     final access = r.data!['accessToken'] as String;
     final refresh = r.data!['refreshToken'] as String;
     try {
@@ -179,8 +205,9 @@ class Event360Api {
 
   static bool _neverSent(DioException e) {
     if (kIsWeb) return false;
-    // A TLS failure (a captive portal's certificate) means no request was sent.
-    if (e.type == DioExceptionType.badCertificate) return true;
+    // A TLS failure (a captive portal's certificate) means no request was sent. A real handshake failure arrives as
+    // `unknown` with the dart:io exception as its error; `badCertificate` only comes from a custom certificate callback.
+    if (e.type == DioExceptionType.badCertificate || isTlsFailure(e.error)) return true;
     if (e.type != DioExceptionType.connectionError && e.type != DioExceptionType.connectionTimeout) return false;
     // Dio also reports a connection closed after the request went out (before the response headers) as a connectionError.
     return !'${e.error} ${e.message}'.contains('closed before full header');
