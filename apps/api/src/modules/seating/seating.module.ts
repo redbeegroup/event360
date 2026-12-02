@@ -286,6 +286,19 @@ export class DirectSalesController {
   }
 }
 
+/** Platform admin: an organization's direct sales, to compare typed amounts with listed prices. */
+@ApiTags('admin')
+@Controller('admin/finance/organizations/:orgId/direct-sales')
+@Auth('PLATFORM_ADMIN')
+export class AdminDirectSalesController {
+  constructor(private readonly sales: DirectSalesService) {}
+
+  @Get()
+  list(@Param('orgId', ParseUUIDPipe) orgId: string) {
+    return this.sales.listForOrganization(orgId);
+  }
+}
+
 class BestSeatsDto {
   @ApiProperty() @IsUUID() ticketTypeId: string;
   @ApiProperty({ minimum: 1, maximum: 20 }) @IsInt() @Min(1) @Max(20) quantity: number;
@@ -329,7 +342,7 @@ export class PublicSeatsController {
 
 @Module({
   imports: [TicketsModule],
-  controllers: [AdminSeatMapsController, OrganizerSeatMapsController, EventSeatingController, EventGuestsController, DirectSalesController, PublicSeatsController],
+  controllers: [AdminSeatMapsController, OrganizerSeatMapsController, EventSeatingController, EventGuestsController, DirectSalesController, AdminDirectSalesController, PublicSeatsController],
   providers: [SeatMapsService, EventSeatsService, GuestsService, DirectSalesService, OrgMemberCheck],
   exports: [SeatMapsService, EventSeatsService],
 })

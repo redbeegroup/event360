@@ -588,6 +588,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       payment: live ? { id: live.id, provider: live.provider, status: live.status, action: live.action } : null,
       payments: o.payments.map((p) => ({ id: p.id, provider: p.provider, status: p.status, createdAt: p.createdAt })),
       ticketIds: o.tickets.map((t) => t.id),
+      // A direct sale: the amount was paid to the organizer, not to Event 360 (key only on such orders)
+      ...(o.channel === 'DIRECT' ? { directSale: true as const } : {}),
     };
   }
 
@@ -1189,6 +1191,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         receivedMmk: mmk(f.receivedMmk),
         // Per organizer, next to online sales: typed amounts, listed price and fees (an organizer who types low shows)
         ...directSalesView(f.directSales),
+        // Live sales typed above their listed price: a sign the listed price was lowered before recording (admin only)
+        ...(f.directSales.aboveListed ? { directSalesAboveListed: f.directSales.aboveListed } : {}),
       }))
       .sort((a, b) => b.owedMmk - a.owedMmk);
   }

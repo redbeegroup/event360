@@ -706,8 +706,8 @@ run('Direct sales', () => {
       expect(row).toMatchObject({ directSaleFeesMmk: 15_000, owedMmk: -15_000, directSales: { count: 2, amountMmk: 5_001, listedPriceMmk: 320_000, feesMmk: 15_000 } });
       expect(t.body.feeMmk).toBe(15_000);
       const csv = (await http.get('/v1/admin/finance/balances.csv').set(A).expect(200)).text as string;
-      expect(csv.split('\n')[0]).toBe('organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk');
-      expect(csv).toContain(`"${org.orgId}","0","0","0","0","0","-15000","15000","0","2","5001","320000"`);
+      expect(csv.split('\n')[0]).toBe('organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk,direct_sales_above_listed');
+      expect(csv).toContain(`"${org.orgId}","0","0","0","0","0","-15000","15000","0","2","5001","320000","0"`);
       // an organizer with no direct sales has no directSales key
       const plain = await makeOrg();
       await http.post(`/v1/admin/finance/organizations/${plain.orgId}/payouts`).set(A).send({ amountMmk: 1, paidAt: new Date().toISOString(), method: 'CASH' }).expect(201);
@@ -855,6 +855,152 @@ run('Direct sales', () => {
       const n = await halfSold();
       expect(n).toHaveLength(1);
       expect(n[0].body).toContain('81 of 145');
+    });
+  });
+  describe('round 1', () => {
+    const pastStart = (id: string) => prisma.event.update({ where: { id }, data: { startsAt: new Date(Date.now() - 60_000) } });
+    const usersWith = (phone: string) => prisma.user.count({ where: { phone: normalizeMyanmarPhone(phone)! } });
+
+    it('cancel refused once the event has started or completed; a cancelled event stays cancellable', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Started');
+      const a = await record(ev, sale(['S:1:1'], { expectedFeeMmk: 500 })).expect(201);
+      const b = await record(ev, sale(['S:1:2'], { expectedFeeMmk: 500 })).expect(201);
+      await pastStart(ev.id);
+      expect((await cancel(ev, a.body.orderId, 'ON_SALE').expect(409)).body.reasonCode).toBe('EVENT_STARTED');
+      await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() + 86400e3), status: 'COMPLETED' } });
+      expect((await cancel(ev, a.body.orderId, 'ON_HOLD').expect(409)).body.reasonCode).toBe('EVENT_STARTED');
+      expect(await prisma.ticket.count({ where: { orderId: a.body.orderId, status: 'VALID' } })).toBe(1);
+      expect((await ledgerOf(a.body.orderId)).filter((l) => l.refType === 'direct_sale_fee_void')).toHaveLength(0);
+      // cancelled (even after its start): still cancellable; back on sale means freed, never kept for the waiting list
+      await prisma.event.update({ where: { id: ev.id }, data: { status: 'CANCELLED', startsAt: new Date(Date.now() - 60_000) } });
+      const W = await login();
+      await prisma.waitlistEntry.create({ data: { ticketTypeId: ev.r, userId: (await userOf(W.phone)).id, quantity: 2 } });
+      await cancel(ev, a.body.orderId, 'ON_SALE').expect(200);
+      expect(await statuses(ev.id, ['S:1:1'])).toEqual(['AVAILABLE']);
+      await cancel(ev, b.body.orderId, 'ON_HOLD').expect(200);
+      expect(await statuses(ev.id, ['S:1:2'])).toEqual(['GUEST_HOLD']);
+      for (const id of [a.body.orderId, b.body.orderId]) expect((await ledgerOf(id)).filter((l) => l.refType === 'direct_sale_fee_void')).toHaveLength(2);
+    });
+
+    it('a failed record creates no account', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'No account');
+      const other = await ballroomEvent(main, 'Foreign');
+      const tries: [string, (phone: string) => Promise<unknown>][] = [
+        ['unknown seat', (phone) => record(ev, sale(['S:9:9'], { phone, expectedFeeMmk: 500 })).expect(400)],
+        ['foreign event', (phone) => http.post(`/v1/organizations/${org.orgId}/events/${other.id}/seating/direct-sales`).set(org.O).send(sale(['S:1:1'], { phone, expectedFeeMmk: 500 })).expect(404)],
+        ['fee changed', (phone) => record(ev, sale(['S:1:1'], { phone, expectedFeeMmk: 499 })).expect(409)],
+        ['fee not previewed', (phone) => record(ev, sale(['S:1:1'], { phone })).expect(400)],
+        ['part of a table', (phone) => record(ev, sale(['T:12:1'], { phone, expectedFeeMmk: 15_000 })).expect(409)],
+        ['dry run', (phone) => preview(ev, sale(['S:1:1'], { phone })).expect(200)],
+      ];
+      for (const [, attempt] of tries) {
+        const phone = newPhone();
+        await attempt(phone);
+        expect(await usersWith(phone)).toBe(0);
+      }
+      // taken seats, refused under the lock: rolled back with the account
+      await record(ev, sale(['S:2:1'], { expectedFeeMmk: 500 })).expect(201);
+      const late = newPhone();
+      await record(ev, sale(['S:2:1'], { phone: late, expectedFeeMmk: 500 })).expect(409);
+      expect(await usersWith(late)).toBe(0);
+      // two sales to one new number at once: both answered (201 and 201, or 201 and 409), one account, one identity
+      const phone = newPhone();
+      const res = await Promise.all([record(ev, sale(['S:1:5'], { phone, expectedFeeMmk: 500 })), record(ev, sale(['S:1:6'], { phone, expectedFeeMmk: 500 }))]);
+      expect(res.map((r) => r.status)).toEqual([201, 201]);
+      expect(await usersWith(phone)).toBe(1);
+      expect(await prisma.userIdentity.count({ where: { provider: 'PHONE', subject: normalizeMyanmarPhone(phone)! } })).toBe(1);
+      // the new account signs in like any other
+      const B = await login(phone);
+      expect((await http.get('/v1/me/tickets').set(B).expect(200)).body.filter((t: any) => t.event.id === ev.id)).toHaveLength(2);
+    });
+
+    it('a transfer that commits during the cancel: its new holder is the one told', async () => {
+      const ev = await ballroomEvent(main, 'Transfer race');
+      const B = await login();
+      const r = await record(ev, sale(['S:1:1'], { phone: B.phone })).expect(201);
+      const t = await prisma.ticket.findFirstOrThrow({ where: { orderId: r.body.orderId } });
+      const buyer = await userOf(B.phone);
+      const friendPhone = newPhone();
+      await login(friendPhone);
+      const friend = await userOf(friendPhone);
+      const notify = app.get(NotifyService);
+      await notify.idle();
+      let pending: Promise<request.Response> | undefined;
+      // The transfer holds the ticket row (uncommitted) while the cancel reads the order and then waits on that row
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.ticket.update({ where: { id: t.id }, data: { holderUserId: friend.id, qrVersion: { increment: 1 }, transferCount: { increment: 1 } } });
+          pending = cancel(ev, r.body.orderId, 'ON_SALE').then((x) => x);
+          for (let i = 0; i < 200; i++) {
+            const [w] = await prisma.$queryRaw<{ n: number }[]>`
+              SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%RETURNING holder_user_id%' AND query LIKE '%UPDATE tickets%'`;
+            if (w.n > 0) return;
+            await new Promise((ok) => setTimeout(ok, 25));
+          }
+          throw new Error('the cancel never waited on the ticket row');
+        },
+        { timeout: 20_000 },
+      );
+      expect((await pending!).status).toBe(200);
+      await notify.idle();
+      expect(await prisma.notification.count({ where: { userId: friend.id, kind: 'ticket_cancelled', eventId: ev.id } })).toBe(1);
+      expect(await prisma.notification.count({ where: { userId: buyer.id, kind: 'ticket_cancelled', eventId: ev.id } })).toBe(0);
+    });
+
+    it("the buyer's order view marks a direct sale", async () => {
+      const ev = await ballroomEvent(main, 'Order view');
+      const B = await login();
+      const r = await record(ev, sale(['S:1:1'], { phone: B.phone, amountMmk: 12_345 })).expect(201);
+      const v = (await http.get(`/v1/orders/${r.body.orderId}`).set(B).expect(200)).body;
+      expect(v).toMatchObject({ id: r.body.orderId, status: 'CONFIRMED', totalMmk: 12_345, directSale: true });
+      const o = await buy(ev.id, B, { seats: ['S:2:1'] }).expect(201);
+      expect('directSale' in (await http.get(`/v1/orders/${o.body.id}`).set(B).expect(200)).body).toBe(false);
+    });
+
+    it('sales typed above their listed price are marked for the admin', async () => {
+      const org = await makeOrg();
+      const ev = await ballroomEvent(org, 'Above');
+      const list = () => http.get(`/v1/admin/finance/organizations/${org.orgId}/direct-sales`);
+      for (const h of [org.O, org.M, org.F]) await http.get(`/v1/admin/finance/organizations/${org.orgId}/direct-sales`).set(h).expect(403);
+      await http.get('/v1/admin/finance/organizations/00000000-0000-4000-8000-000000000000/direct-sales').set(A).expect(404);
+      const balance = async () => (await http.get('/v1/admin/finance/balances').set(A).expect(200)).body.find((b: any) => b.organizationId === org.orgId);
+      const below = await record(ev, sale(['S:1:1'], { amountMmk: 10_000 })).expect(201); // equal: not above
+      expect('directSalesAboveListed' in (await balance())).toBe(false);
+      // the listed price lowered to 0 before recording, the buyer paying 50,000
+      await prisma.ticketType.update({ where: { id: ev.y }, data: { priceMmk: 0n } });
+      const above = await record(ev, sale(['V:A:1', 'V:A:2'], { amountMmk: 50_000 })).expect(201);
+      const gone = await record(ev, sale(['V:A:3'], { amountMmk: 1 })).expect(201);
+      await cancel(ev, gone.body.orderId, 'ON_SALE').expect(200);
+      expect(await balance()).toMatchObject({ directSalesAboveListed: 2 - 1, directSales: { count: 2, amountMmk: 60_000, listedPriceMmk: 10_000 } });
+      const rows = (await list().set(A).expect(200)).body;
+      expect(rows.map((x: any) => x.orderId)).toEqual([gone.body.orderId, above.body.orderId, below.body.orderId]);
+      expect(rows[1]).toMatchObject({ aboveListed: true, amountMmk: 50_000, listedPriceMmk: 0, feeMmk: 0, places: 2, event: { id: ev.id, title: `Above ${tag}` }, recordedBy: { id: org.ownerId } });
+      expect(rows[0]).toMatchObject({ aboveListed: true, status: 'CANCELLED' }); // still listed, out of the count
+      expect('aboveListed' in rows[2]).toBe(false);
+      // the organizer's own list never carries the mark
+      expect((await http.get(ds(ev)).set(org.O).expect(200)).body.some((x: any) => 'aboveListed' in x)).toBe(false);
+    });
+
+    it('seats kept on hold by a cancelled direct sale behave like any guest hold', async () => {
+      const ev = await ballroomEvent(main, 'Kept');
+      const t12 = await keysOf(ev.id, 'T', '12');
+      const r = await record(ev, sale([...t12, 'S:1:1', 'S:1:2', 'S:1:3'])).expect(201);
+      await cancel(ev, r.body.orderId, 'ON_HOLD').expect(200);
+      // release
+      await http.post(`${base(ev)}/seating/release`).set(main.O).send({ seats: ['S:1:1'] }).expect(200);
+      expect(await statuses(ev.id, ['S:1:1'])).toEqual(['AVAILABLE']);
+      // guest tickets (the whole table at once, a part of it refused)
+      await http.post(`${base(ev)}/seating/comps`).set(main.O).send({ seats: t12.slice(0, 2), guestName: 'Guest', phone: newPhone() }).expect(409);
+      const g = await http.post(`${base(ev)}/seating/comps`).set(main.O).send({ seats: [...t12, 'S:1:2'], guestName: 'Guest', phone: newPhone() }).expect(201);
+      expect(g.body.tickets).toHaveLength(11);
+      expect((await prisma.ticket.findFirstOrThrow({ where: { orderId: g.body.orderId } })).compLabel).toBe('Direct sale cancelled');
+      // another direct sale
+      await record(ev, sale(['S:1:3'])).expect(201);
+      expect(await statuses(ev.id, ['S:1:3'])).toEqual(['SOLD']);
     });
   });
 });

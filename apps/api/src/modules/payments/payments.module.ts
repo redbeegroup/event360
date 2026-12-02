@@ -351,7 +351,7 @@ export class AdminFinanceController {
     const rows = await this.payments.balances();
     const esc = (v: unknown) => `"${String(v).replace(/"/g, '""')}"`;
     const csv = [
-      'organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk',
+      'organization,organization_id,orders,gross_mmk,refunded_mmk,commission_mmk,paid_out_mmk,owed_mmk,direct_sale_fees_mmk,received_mmk,direct_sales,direct_sale_amount_mmk,direct_sale_listed_mmk,direct_sales_above_listed',
       ...rows.map((r) =>
         [
           r.organization,
@@ -367,6 +367,7 @@ export class AdminFinanceController {
           r.directSales?.count ?? 0,
           r.directSales?.amountMmk ?? 0,
           r.directSales?.listedPriceMmk ?? 0,
+          r.directSalesAboveListed ?? 0,
         ]
           .map(esc)
           .join(','),

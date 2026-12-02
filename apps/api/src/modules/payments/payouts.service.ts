@@ -18,6 +18,8 @@ export interface DirectSalesFigures {
   amountMmk: bigint;
   listedPriceMmk: bigint;
   feesMmk: bigint;
+  /** Sales whose typed amount is above their listed price (admin only; not in directSalesView). */
+  aboveListed: number;
 }
 
 export interface EventFigures {
@@ -86,13 +88,14 @@ export async function orgFigures(prisma: PrismaService | Prisma.TransactionClien
   }
   for (const f of out.values()) f.owedMmk = f.earnedMmk - f.directSaleFeesMmk - f.paidOutMmk + f.receivedMmk;
   // Direct sales per organization (an organization with direct sales but no fee has no ledger row: listed all the same)
-  const direct = await prisma.$queryRaw<{ org: string; n: number; amount: bigint; listed: bigint; fees: bigint }[]>`
-    SELECT e.organization_id::text AS org, count(*)::int AS n, COALESCE(sum(o.total_mmk), 0)::bigint AS amount,
+  const direct = await prisma.$queryRaw<{ org: string; n: number; above: number; amount: bigint; listed: bigint; fees: bigint }[]>`
+    SELECT e.organization_id::text AS org, count(*)::int AS n, (count(*) FILTER (WHERE o.total_mmk > d.listed_price_mmk))::int AS above,
+      COALESCE(sum(o.total_mmk), 0)::bigint AS amount,
       COALESCE(sum(d.listed_price_mmk), 0)::bigint AS listed, COALESCE(sum(d.fee_mmk), 0)::bigint AS fees
     FROM direct_sales d JOIN orders o ON o.id = d.order_id JOIN events e ON e.id = d.event_id
     WHERE d.cancelled_at IS NULL ${orgId ? Prisma.sql`AND e.organization_id = ${orgId}::uuid` : Prisma.empty}
     GROUP BY e.organization_id`;
-  for (const d of direct) get(d.org).directSales = { count: d.n, amountMmk: d.amount, listedPriceMmk: d.listed, feesMmk: d.fees };
+  for (const d of direct) get(d.org).directSales = { count: d.n, amountMmk: d.amount, listedPriceMmk: d.listed, feesMmk: d.fees, aboveListed: d.above };
 
   const evWhere: Prisma.EventWhereInput = orgId ? { organizationId: orgId } : { organizationId: { in: [...out.keys()] } };
   const events = await prisma.event.findMany({ where: evWhere, select: { id: true, title: true, titleMy: true, organizationId: true } });
@@ -137,7 +140,7 @@ export function emptyFigures(organizationId: string): OrgFigures {
     paidOutMmk: 0n,
     owedMmk: 0n,
     events: [],
-    directSales: { count: 0, amountMmk: 0n, listedPriceMmk: 0n, feesMmk: 0n },
+    directSales: { count: 0, amountMmk: 0n, listedPriceMmk: 0n, feesMmk: 0n, aboveListed: 0 },
   };
 }
 

@@ -83,13 +83,61 @@ export class DirectSalesService {
     private readonly notify: NotifyService,
   ) {}
 
-  private async lockedEvent(tx: Tx, orgId: string, eventId: string, refuseEnded: boolean) {
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${eventId}::uuid AND organization_id = ${orgId}::uuid FOR UPDATE`;
+  /**
+   * The event, this organization's (404), with a seat map. `lock`: FOR UPDATE (the writes); without it a plain read
+   * (the checks a request passes before anything is written, and the dry run).
+   * `for: 'record'`: refused once CANCELLED or COMPLETED (EVENT_ENDED). `for: 'cancel'`: refused once the event has
+   * started or is COMPLETED (EVENT_STARTED: people may already be inside on those tickets); a CANCELLED event stays
+   * cancellable, so the organizer can undo sales (and their fees) after cancelling it.
+   */
+  private async eventFor(tx: Tx, orgId: string, eventId: string, use: 'record' | 'cancel', lock: boolean) {
+    const rows = lock
+      ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${eventId}::uuid AND organization_id = ${orgId}::uuid FOR UPDATE`
+      : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${eventId}::uuid AND organization_id = ${orgId}::uuid`;
     if (!rows.length) throw new NotFoundException('Event not found');
     const e = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
     if (!e.seatMapVersionId) throw new ConflictException({ message: 'This event has no seat map', reasonCode: 'NO_SEAT_MAP' });
-    if (refuseEnded && ['CANCELLED', 'COMPLETED'].includes(e.status)) throw new ConflictException({ message: `Event is already ${e.status}`, reasonCode: 'EVENT_ENDED' });
+    if (use === 'record' && ['CANCELLED', 'COMPLETED'].includes(e.status)) throw new ConflictException({ message: `Event is already ${e.status}`, reasonCode: 'EVENT_ENDED' });
+    if (use === 'cancel' && e.status !== 'CANCELLED' && (e.status === 'COMPLETED' || e.startsAt <= new Date())) {
+      throw new ConflictException({ message: 'The event has started; a direct sale can no longer be cancelled', reasonCode: 'EVENT_STARTED' });
+    }
     return e;
+  }
+
+  /** Event, seats, listed price and fee of a sale; then the previewed-fee check (unless a dry run). Writes nothing. */
+  private async evaluate(tx: Tx, orgId: string, eventId: string, keys: string[], now: Date, dto: DirectSaleInput, opts: { lock: boolean; dryRun: boolean }) {
+    const e = await this.eventFor(tx, orgId, eventId, 'record', opts.lock);
+    const { found, lines, listed } = await this.readSeats(tx, eventId, keys, now);
+    const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { directSaleFeeBp: true } });
+    const feeBp = org.directSaleFeeBp;
+    const fee = directSaleFee(listed, feeBp);
+    const figures = { ...DirectSalesService.counts(lines), listedPriceMmk: mmk(listed), feeBp, feeMmk: mmk(fee) };
+    if (!opts.dryRun) {
+      // The organizer must have seen this fee: a save without the previewed fee, or with another one, saves nothing
+      if (dto.expectedFeeMmk === undefined && fee > 0n) throw new BadRequestException({ message: 'Check the fee before saving', reasonCode: 'FEE_NOT_PREVIEWED', ...figures });
+      if (dto.expectedFeeMmk !== undefined && BigInt(dto.expectedFeeMmk) !== fee) throw new ConflictException({ message: 'The fee has changed; check it again', reasonCode: 'FEE_CHANGED', ...figures });
+    }
+    return { e, found, lines, listed, feeBp, fee, figures };
+  }
+
+  /**
+   * The buyer's account by phone, created if new, and its row locked (FOR NO KEY UPDATE, lock order step 1), inside
+   * the caller's transaction: a request that fails later rolls the new account back with everything else. INSERT …
+   * ON CONFLICT DO NOTHING makes a second request for the same new number wait for the first and then use its row
+   * (or insert it, if the first rolled back) instead of failing on the unique phone.
+   */
+  private async lockBuyer(tx: Tx, phone: string): Promise<string> {
+    await tx.$executeRaw`
+      WITH u AS (
+        INSERT INTO users (id, phone, updated_at) VALUES (gen_random_uuid(), ${phone}, now())
+        ON CONFLICT (phone) DO NOTHING
+        RETURNING id
+      )
+      INSERT INTO user_identities (id, user_id, provider, subject)
+      SELECT gen_random_uuid(), u.id, 'PHONE', ${phone} FROM u
+      ON CONFLICT (provider, subject) DO NOTHING`;
+    const [u] = await tx.$queryRaw<{ id: string }[]>`SELECT id::text AS id FROM users WHERE phone = ${phone} FOR NO KEY UPDATE`;
+    return u.id;
   }
 
   /**
@@ -128,23 +176,15 @@ export class DirectSalesService {
     if (!phone) throw new BadRequestException('Enter a valid Myanmar mobile number');
     const keys = [...new Set(dto.seats)];
     const now = new Date();
-    // The buyer's account (created by phone if new) before the transaction: two sales to one new number at once
-    // would otherwise both insert it and one fail on the unique phone. A dry run creates no account
-    const buyerId = dryRun ? null : await this.buyerAccount(phone);
+    // Everything that can be checked is checked first, without locks or writes (the dry run stops here): a request
+    // refused here creates no account
+    const pre = await this.prisma.$transaction((tx) => this.evaluate(tx, orgId, eventId, keys, now, dto, { lock: false, dryRun }));
+    if (dryRun) return { dryRun: true, reReviewRequired: false, ...pre.figures };
     const out = await this.prisma.$transaction(async (tx) => {
-      // The buyer's user row before the event row, as in checkout (user → event): the buyer may be checking out
-      // at this event right now
-      if (buyerId) await tx.$queryRaw`SELECT id FROM users WHERE id = ${buyerId}::uuid FOR NO KEY UPDATE`;
-      const e = await this.lockedEvent(tx, orgId, eventId, true);
-      const { found, lines, listed } = await this.readSeats(tx, eventId, keys, now);
-      const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { directSaleFeeBp: true } });
-      const feeBp = org.directSaleFeeBp;
-      const fee = directSaleFee(listed, feeBp);
-      const figures = { ...DirectSalesService.counts(lines), listedPriceMmk: mmk(listed), feeBp, feeMmk: mmk(fee) };
-      if (dryRun) return { kind: 'preview' as const, preview: { dryRun: true as const, reReviewRequired: false as const, ...figures } };
-      // The organizer must have seen this fee: a save without the previewed fee, or with another one, saves nothing
-      if (dto.expectedFeeMmk === undefined && fee > 0n) throw new BadRequestException({ message: 'Check the fee before saving', reasonCode: 'FEE_NOT_PREVIEWED', ...figures });
-      if (dto.expectedFeeMmk !== undefined && BigInt(dto.expectedFeeMmk) !== fee) throw new ConflictException({ message: 'The fee has changed; check it again', reasonCode: 'FEE_CHANGED', ...figures });
+      // The buyer's user row before the event row, as in checkout (user → event): the buyer may be checking out at
+      // this event right now. Then the same checks again under the event lock (they decide)
+      const buyerId = await this.lockBuyer(tx, phone);
+      const { e, found, lines, listed, feeBp, fee, figures } = await this.evaluate(tx, orgId, eventId, keys, now, dto, { lock: true, dryRun: false });
 
       const amount = BigInt(dto.amountMmk);
       const order = await tx.order.create({
@@ -199,29 +239,17 @@ export class DirectSalesService {
           data: { organizationId: orgId, eventId, buyerName: dto.buyerName, buyerPhone: maskPhone(phone), amountMmk: dto.amountMmk, method: dto.method, note: dto.note ?? null, seats: keys, ...figures },
         },
       });
-      return { kind: 'saved' as const, orderId: order.id, event: e };
+      return { orderId: order.id, event: e };
     }, SEATED_TX);
-    if (out.kind === 'preview') return out.preview;
     // Inbox and push only (never SMS), and never listed by default: the buyer saw no notice
     void this.notify.directSaleIssued(out.orderId);
     void this.notify.checkSales(eventId, false);
     return this.view(out.orderId);
   }
 
-  private async buyerAccount(phone: string): Promise<string> {
-    try {
-      return (await upsertUserByPhone(this.prisma, phone)).id;
-    } catch (e) {
-      // Created by a concurrent request meanwhile: it exists now
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return (await this.prisma.user.findUniqueOrThrow({ where: { phone } })).id;
-      throw e;
-    }
-  }
-
   async cancel(orgId: string, eventId: string, orderId: string, outcome: DirectSaleOutcome, actorId: string): Promise<DirectSaleView> {
     const holders = await this.prisma.$transaction(async (tx) => {
-      // A cancel is allowed on any event (the organizer may be undoing a sale after cancelling the event)
-      await this.lockedEvent(tx, orgId, eventId, false);
+      const e = await this.eventFor(tx, orgId, eventId, 'cancel', true);
       const ds = await tx.directSale.findFirst({ where: { orderId, eventId } });
       if (!ds) throw new NotFoundException({ message: 'Direct sale not found', reasonCode: 'DIRECT_SALE_NOT_FOUND' });
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
@@ -232,13 +260,18 @@ export class DirectSalesService {
       if (o.tickets.some((t) => t.status === 'CHECKED_IN')) throw checkedIn();
       const keys = o.items.flatMap((i) => i.seatKeys);
       await assertWholeTables(tx, eventId, keys); // a whole table goes back (or stays held) as one
-      const live = o.tickets.filter((t) => t.status === 'VALID');
-      // Conditional: a gate check-in that committed meanwhile must win (and undoes the whole cancel)
-      const n = await tx.ticket.updateMany({ where: { orderId, status: 'VALID' }, data: { status: 'VOID', qrVersion: { increment: 1 } } });
-      if (n.count !== live.length || (await tx.ticket.count({ where: { orderId, status: 'CHECKED_IN' } }))) throw checkedIn();
+      // The holders are the ones this statement voids: a transfer that committed before it is seen here (its new
+      // holder is told); one that comes after waits for this row lock and then finds the ticket VOID
+      const voided = await tx.$queryRaw<{ holder: string }[]>`
+        UPDATE tickets SET status = 'VOID', qr_version = qr_version + 1
+        WHERE order_id = ${orderId}::uuid AND status = 'VALID'
+        RETURNING holder_user_id::text AS holder`;
+      // A gate check-in that committed meanwhile must win (and undoes the whole cancel)
+      if (await tx.ticket.count({ where: { orderId, status: { not: 'VOID' } } })) throw checkedIn();
       let typeIds: string[];
       if (outcome === 'ON_SALE') {
-        const back = await returnSeatsToSale(tx, Prisma.sql`seat.order_id = ${orderId}::uuid AND seat.status = 'SOLD'`);
+        // On a cancelled event the seats are freed but never reserved for the waiting list (its line is closed)
+        const back = await returnSeatsToSale(tx, Prisma.sql`seat.order_id = ${orderId}::uuid AND seat.status = 'SOLD'`, { reserve: e.status !== 'CANCELLED' });
         if (back.seatKeys.length !== keys.length) throw new ConflictException({ message: 'The seats of this sale changed, try again', reasonCode: 'DIRECT_SALE_CHANGED' });
         typeIds = back.typeIds;
       } else {
@@ -265,7 +298,7 @@ export class DirectSalesService {
       await tx.auditLog.create({
         data: { actorId, action: 'direct_sale.cancel', entityType: 'order', entityId: orderId, data: { organizationId: orgId, eventId, outcome, feeMmk: mmk(ds.feeMmk), places: keys.length } },
       });
-      return [...new Set(live.map((t) => t.holderUserId))];
+      return [...new Set(voided.map((t) => t.holder))];
     }, SEATED_TX);
     // Everyone holding one of its tickets now (after transfers too) is told
     void this.notify.directSaleCancelled(orderId, holders);
@@ -278,6 +311,29 @@ export class DirectSalesService {
     if (!e) throw new NotFoundException('Event not found');
     const rows = await this.prisma.directSale.findMany({ where: { eventId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include: VIEW_INCLUDE });
     return this.views(eventId, rows);
+  }
+
+  /**
+   * Admin: every direct sale of an organization, newest first, with its event. `aboveListed: true` (key only then)
+   * marks a sale typed above its listed price: the fee is on the listed price, so a listed price lowered before
+   * recording (a free type, a temporary price step, a price edit) shows here.
+   */
+  async listForOrganization(orgId: string) {
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { id: true } });
+    if (!org) throw new NotFoundException('Organization not found');
+    const rows = await this.prisma.directSale.findMany({
+      where: { event: { organizationId: orgId } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: { ...VIEW_INCLUDE, event: { select: { id: true, title: true, titleMy: true } } },
+    });
+    const byEvent = new Map<string, typeof rows>();
+    for (const r of rows) byEvent.set(r.eventId, [...(byEvent.get(r.eventId) ?? []), r]);
+    const views = new Map<string, DirectSaleView>();
+    for (const [eventId, list] of byEvent) for (const v of await this.views(eventId, list)) views.set(v.orderId, v);
+    return rows.map((r) => {
+      const v = views.get(r.orderId)!;
+      return { ...v, event: r.event, ...(r.order.totalMmk > r.listedPriceMmk ? { aboveListed: true as const } : {}) };
+    });
   }
 
   private async view(orderId: string): Promise<DirectSaleView> {
