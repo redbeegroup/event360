@@ -43,6 +43,7 @@ Project 3 (food and drinks) is not in this design.
 ## Decisions made with the owner
 
 - The host stays in charge of sent places, with a per-place choice to give a place away fully (option 3).
+- The QR code stays the same when a place is sent and changes when it is taken back or given to someone else.
 - A guest who already uses Event 360 gets a push notification.
 - A ready-made message for the host always; a text from Event 360 only if the host asks, within an admin limit.
 
@@ -94,8 +95,8 @@ Calls made by the designer, for the owner to correct:
   transaction, each ticket changed by a conditional update (still VALID, still held by the caller, no host, same
   QR version), so a refund, a removal or a door scan landing at the same moment makes the request fail cleanly: holder becomes the guest (account found or created by phone, inside the
   transaction, as direct sales do), `hostUserId` = caller, `shareName`, `sharedAt`, `openedAt` cleared, a `SHARE` row; per-ticket group
-  overrides set by the organizer are reset, as passing-on does. Whether the QR version changes here is the open
-  question below. `transferCount` is not touched. All or nothing per
+  overrides set by the organizer are reset, as passing-on does. The QR version is not changed (see "The QR code
+  when a place changes hands"). `transferCount` is not touched. All or nothing per
   request. The answer is the same whether or not a number is registered.
 - **Take back** `POST …/places/:ticketId/take-back`: caller is the ticket's host; ticket VALID (a checked-in
   place is refused, also when a gate scan wins the race); holder becomes the host, host cleared, name and opened
@@ -141,8 +142,7 @@ Calls made by the designer, for the owner to correct:
   line uses the profile name, else the host's typed name, else the masked number; and `hostName` when hosted.
   The saved (offline) list carries each ticket's table key so an offline scan can show the table and a count
   from what the device knows.
-- **Offline doors** keep their strict check (the code must match the saved list). With the proposal in the open
-  question, sending a place does not change its code, so offline doors are unaffected by sending; a place taken
+- **Offline doors** keep their strict check (the code must match the saved list). Sending a place does not change its code, so offline doors are unaffected by sending; a place taken
   back and re-sent can be refused offline until the device refreshes its list. The door app refreshes its list
   every minute instead of every two.
 
@@ -198,16 +198,16 @@ Door apps need no update for sending to work.
 - **Lock order** follows direct sales and guest tickets (person, then event); guest accounts are created inside
   the transaction the way direct sales do it.
 
-## Open question for the owner: does the host's own code stop when a place is sent?
+## The QR code when a place changes hands (decided with the owner)
 
-Each place has one QR code with a version; a ticket can be checked in once whatever happens. Changing the
-version on every send would make the host's saved code stop at once, but a door device that is offline or has not
-refreshed its list (every two minutes) would turn the guest away as "out of date", and guest tickets already
-printed by the organizer would stop working. Proposed: **the code does not change when a place is sent** (the
-host's copy and the guest's are the same code; whoever is scanned first uses the place, and the host is the one in
-charge of the table anyway); **it changes when a place is taken back or given to someone else**, so a guest who
-lost a place cannot use a saved code. An offline door can then wrongly refuse only a place that was just taken
-back and re-sent.
+Each place has one QR code with a version, and a ticket can be checked in once whatever happens. **The code does
+not change when a place is sent**: the host's copy and the guest's are the same code, and whoever is scanned first
+uses the place. **It changes when a place is taken back or given to someone else**, so a guest who lost a place
+cannot get in with a saved code. Giving a sent place away fully leaves the code as it is. Reason: changing it on
+every send would make offline or slow door devices turn just-invited guests away, and would kill guest tickets
+the organizer already printed. Accepted cost: a host can let someone in on a place they have sent by showing
+their own copy; the guest it was sent to is then refused. An offline door can wrongly refuse only a place that
+was just taken back and re-sent.
 
 ## Testing
 
