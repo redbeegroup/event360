@@ -20,11 +20,12 @@ class GroupLabels extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (labels.isEmpty) return const SizedBox.shrink();
+    final shown = [for (final g in labels) if (g.text.trim().isNotEmpty) g];
+    if (shown.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final fg = textColor ?? theme.colorScheme.onSurface;
     return Wrap(spacing: 6, runSpacing: 6, children: [
-      for (final g in labels)
+      for (final g in shown)
         Container(
           key: Key('groupChip-${g.id}'),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

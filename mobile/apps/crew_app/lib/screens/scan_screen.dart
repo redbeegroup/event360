@@ -162,8 +162,11 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               Positioned(
                 left: 12,
                 right: 12,
+                top: 12,
                 bottom: 12,
-                child: ResultCard(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ResultCard(
                   key: const Key('result'),
                   outcome: last,
                   lang: lang,
@@ -171,6 +174,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                   onUndo: last.accepted && !last.offline && last.ticket != null
                       ? () => confirmUndo(context, ref, last.ticket!.id, last.ticket!.holderName)
                       : null,
+                  ),
                 ),
               ),
           ]),

@@ -50,6 +50,17 @@ class ResultCard extends StatelessWidget {
       if (outcome.offline) t.offlineChecked,
     ];
     final ink = s.onColor;
+    // Large text: the seat joins the part that scrolls, so the headline and the holder always fit on screen
+    final large = MediaQuery.textScalerOf(context).scale(1) >= 1.5;
+    final seat = tk != null && tk.seat != null && tk.seat!.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(pickLang(lang, tk.seat, tk.seatMy), key: const Key('resultSeat'), style: theme.textTheme.titleLarge?.copyWith(fontSize: 28, color: ink)),
+          )
+        : null;
+    return LayoutBuilder(builder: (context, box) {
+    // Never taller than the space it is given; the headline block may take 60% of that, the body the rest
+    final headMax = box.maxHeight.isFinite ? box.maxHeight * 0.6 : double.infinity;
     return Material(
       color: s.color,
       borderRadius: BorderRadius.circular(16),
@@ -62,28 +73,42 @@ class ResultCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
           child: DefaultTextStyle.merge(
             style: TextStyle(color: ink),
+            // The headline and the holder stay pinned; when the card is capped to the space available (large text), the rest scrolls.
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Icon(s.icon, color: ink, size: 36),
-                const SizedBox(width: 12),
-                Expanded(child: Text(s.title, key: const Key('resultTitle'), style: theme.textTheme.titleLarge?.copyWith(fontSize: 24, color: ink))),
-              ]),
-              if (tk != null) ...[
-                const SizedBox(height: 10),
-                if (tk.seat != null && tk.seat!.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(pickLang(lang, tk.seat, tk.seatMy), key: const Key('resultSeat'), style: theme.textTheme.titleLarge?.copyWith(fontSize: 28, color: ink)),
-                  ),
-                Text(tk.holderName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
-                Text('${pickLang(lang, tk.ticketTypeName, tk.ticketTypeNameMy)} · #${tk.code}', style: TextStyle(fontSize: 15, color: ink)),
-                if (tk.groups.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: GroupLabels(key: const Key('resultGroups'), labels: [for (final g in tk.groups) g.label(lang)], textColor: ink),
-                  ),
-              ],
-              for (final d in details) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, style: TextStyle(color: ink))),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: headMax),
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(s.icon, color: ink, size: 36),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(s.title, key: const Key('resultTitle'), style: theme.textTheme.titleLarge?.copyWith(fontSize: 24, color: ink))),
+                    ]),
+                    if (tk != null) ...[
+                      const SizedBox(height: 10),
+                      if (!large && seat != null) seat,
+                      Text(tk.holderName, key: const Key('resultHolder'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
+                    ],
+                  ]),
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  key: const Key('resultBody'),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (tk != null) ...[
+                      if (large && seat != null) Padding(padding: const EdgeInsets.only(top: 6), child: seat),
+                      Text('${pickLang(lang, tk.ticketTypeName, tk.ticketTypeNameMy)} · #${tk.code}', style: TextStyle(fontSize: 15, color: ink)),
+                      if (tk.groups.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: GroupLabels(key: const Key('resultGroups'), labels: [for (final g in tk.groups) g.label(lang)], textColor: ink),
+                        ),
+                    ],
+                    for (final d in details) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, style: TextStyle(color: ink))),
+                  ]),
+                ),
+              ),
               if (onUndo != null)
                 Align(
                   alignment: Alignment.centerRight,
@@ -99,5 +124,6 @@ class ResultCard extends StatelessWidget {
         ),
       ),
     );
+    });
   }
 }

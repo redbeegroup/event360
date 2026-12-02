@@ -50,6 +50,9 @@ class FakeCrewApi extends Event360Api {
 
   /// The event's conference guide is on: scan, search and the manifest carry groups.
   bool withGroups = false;
+
+  /// Overrides the groups sent with a scan or search result (null: the two default groups when [withGroups]).
+  List<Map<String, dynamic>>? longGroups;
   String publicKey = '';
   final scans = <String>[];
   final synced = <Map<String, dynamic>>[];
@@ -106,7 +109,7 @@ class FakeCrewApi extends Event360Api {
     if (qr == 'refunded.qr') return ScanOutcome.fromJson({'result': 'REFUNDED', 'ticket': ticketJson('ffffffff-0000-0000-0000-000000000007', status: 'REFUNDED')});
     return ScanOutcome.fromJson({
       'result': 'ACCEPTED',
-      'ticket': {...ticketJson('cccccccc-0000-0000-0000-000000000003'), if (withGroups) 'groups': crewGroupsJson, 'seat': 'Stalls · Row A · Seat 5', 'seatMy': 'ကြမ်းခင်း · အတန်း A · ခုံ 5'},
+      'ticket': {...ticketJson('cccccccc-0000-0000-0000-000000000003'), if (withGroups || longGroups != null) 'groups': longGroups ?? crewGroupsJson, 'seat': 'Stalls · Row A · Seat 5', 'seatMy': 'ကြမ်းခင်း · အတန်း A · ခုံ 5'},
     });
   }
 
@@ -120,7 +123,7 @@ class FakeCrewApi extends Event360Api {
   @override
   Future<List<CrewTicket>> crewSearch(String eventId, String q) async {
     _net();
-    return [CrewTicket.fromJson({...ticketJson('dddddddd-0000-0000-0000-000000000004', status: 'VALID'), if (withGroups) 'groups': crewGroupsJson})];
+    return [CrewTicket.fromJson({...ticketJson('dddddddd-0000-0000-0000-000000000004', status: 'VALID'), if (withGroups || longGroups != null) 'groups': longGroups ?? crewGroupsJson})];
   }
 
   @override
@@ -475,6 +478,7 @@ void main() {
       final f = find.byType(Scrollable).at(i);
       final horizontal = tester.state<ScrollableState>(f).axisDirection == AxisDirection.right;
       for (var k = 0; k < 10; k++) {
+        if (i >= find.byType(Scrollable).evaluate().length) break; // the result card (a scrollable) hides itself meanwhile
         await tester.drag(f, horizontal ? const Offset(-250, 0) : const Offset(0, -350), warnIfMissed: false);
         await tester.pump(const Duration(milliseconds: 100));
       }

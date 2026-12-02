@@ -120,7 +120,17 @@ class CrewTicket {
   }
 }
 
-List<EventGroup> _groups(Object? v) => ((v as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList();
+/// Groups are labels only: a missing, mis-shaped or nameless entry is skipped, never allowed to fail a scan, a lookup or the saved-manifest load.
+List<EventGroup> _groups(Object? v) {
+  if (v is! List) return const [];
+  return [
+    for (final x in v)
+      if (x is Map && x['id'] is String && x['name'] is String && (x['name'] as String).isNotEmpty)
+        EventGroup(id: x['id'] as String, name: x['name'] as String, nameMy: x['nameMy'] is String ? x['nameMy'] as String : null, color: x['color'] is String ? x['color'] as String : null),
+  ];
+}
+
+List<String> _ids(Object? v) => v is List ? [for (final x in v) if (x is String) x] : const [];
 
 /// A group as the `GroupLabels` widget of `event360_ui` takes it (same record shape as ui's `GroupLabel`).
 extension EventGroupLabel on EventGroup {
@@ -180,7 +190,7 @@ class ManifestTicket {
         checkedInAt: _dtOrNull(j['checkedInAt']),
         seat: j['seat'] as String?,
         seatMy: j['seatMy'] as String?,
-        groupIds: ((j['groupIds'] as List?) ?? const []).map((x) => x as String).toList(),
+        groupIds: _ids(j['groupIds']),
       );
 
   Map<String, dynamic> toJson() => {

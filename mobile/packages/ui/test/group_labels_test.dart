@@ -45,11 +45,16 @@ void main() {
       (id: 'c', text: 'C', color: ''),
       (id: 'd', text: 'D', color: '#GGGGGG'),
       (id: 'e', text: 'E', color: '  #00ff00 '),
+      (id: 'f', text: 'F', color: '#80ff0000'),
+      (id: 'blank', text: '  ', color: '#ff0000'),
+      (id: 'none', text: '', color: null),
     ])));
+    expect(find.byKey(const Key('groupChip-blank')), findsNothing);
+    expect(find.byKey(const Key('groupChip-none')), findsNothing);
     expect(tester.takeException(), isNull);
     expect(tester.widget<Text>(find.text('A')).style?.color, Colors.black);
     final scheme = Theme.of(tester.element(find.byType(GroupLabels))).colorScheme;
-    for (final id in ['a', 'b', 'c', 'd']) {
+    for (final id in ['a', 'b', 'c', 'd', 'f']) {
       expect((tester.widget<Container>(find.byKey(Key('groupChip-$id'))).decoration! as BoxDecoration).color, scheme.outline.withValues(alpha: 0.14));
     }
     expect((tester.widget<Container>(find.byKey(const Key('groupChip-e'))).decoration! as BoxDecoration).color, const Color(0xFF00FF00).withValues(alpha: 0.14));

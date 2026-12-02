@@ -73,7 +73,10 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
       context: context,
       builder: (c) => Dialog(
         backgroundColor: Colors.transparent,
-        child: ResultCard(outcome: out, lang: ref.read(langProvider), onClose: () => Navigator.pop(c)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.8),
+          child: ResultCard(outcome: out, lang: ref.read(langProvider), onClose: () => Navigator.pop(c)),
+        ),
       ),
     );
     await _search(_q.text);

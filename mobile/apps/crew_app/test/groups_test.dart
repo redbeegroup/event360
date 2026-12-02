@@ -34,8 +34,8 @@ void main() {
       expect(chip('g-press'), findsOneWidget);
       expect(find.text(lang == 'en' ? 'Speakers' : 'ဟောပြောသူများ'), findsOneWidget);
       expect(find.text('Press'), findsOneWidget); // no Myanmar name: falls back to English
-      final card = find.ancestor(of: chip('g-speakers'), matching: find.byType(Material)).first;
-      expect(card, findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('resultGroups')), matching: chip('g-speakers')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('resultGroups')), matching: chip('g-press')), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
   }
@@ -119,4 +119,91 @@ void main() {
     expect(find.byWidgetPredicate((w) => w.key.toString().contains('groupChip-')), findsNothing);
     expect(find.descendant(of: find.byType(ListTile), matching: find.byType(Wrap)), findsNothing);
   });
+
+  testWidgets('offline manual lookup rows show groups from the saved manifest', (tester) async {
+    final api = await pumpCrew(tester, prefs: readySession());
+    api.withGroups = true;
+    final container = ProviderScope.containerOf(tester.element(find.byType(CrewApp)));
+    await tester.runAsync(() => container.read(checkinProvider.notifier).refreshManifest());
+    api.offline = true;
+    await tester.tap(find.byTooltip('Find guest'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('lookupInput')), 'Su Su');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(ListTile), matching: chip('g-speakers')), findsOneWidget);
+    expect(find.descendant(of: find.byType(ListTile), matching: chip('g-press')), findsOneWidget);
+  });
+
+  testWidgets('a corrupt groups section in the saved manifest still loads and scans offline', (tester) async {
+    final (qr, key) = await tester.runAsync(() => signedQr('aaaaaaaa-0000-0000-0000-000000000001')) as (String, String);
+    final bad = jsonEncode({
+      'eventId': eventId,
+      'generatedAt': '2027-01-15T09:00:00.000Z',
+      'publicKey': key,
+      'ticketTypes': [
+        {'id': ttId, 'name': 'General', 'nameMy': null},
+      ],
+      'groups': 'oops',
+      'tickets': [
+        {'id': 'aaaaaaaa-0000-0000-0000-000000000001', 'code': 'AAAAAAAA', 'tt': ttId, 'v': 1, 'status': 'VALID', 'holderName': 'Su Su', 'phoneLast4': null, 'checkedInAt': null, 'groupIds': {'x': 1}},
+      ],
+    });
+    final api = await pumpCrew(tester, prefs: {...readySession(), 'crew_manifest_$eventId': bad});
+    api.offline = true;
+    final container = ProviderScope.containerOf(tester.element(find.byType(CrewApp)));
+    final out = await tester.runAsync(() => container.read(checkinProvider.notifier).scan(qr));
+    await tester.pumpAndSettle();
+    expect(out!.result, 'ACCEPTED');
+    expect(find.byWidgetPredicate((w) => w.key.toString().contains('groupChip-')), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  // The headline must stay on screen however much sits under it
+  const longGroups = [
+    {'id': 'l1', 'name': 'International speakers and panel moderators', 'nameMy': 'နိုင်ငံတကာ ဟောပြောသူများနှင့် ဆွေးနွေးပွဲ ဦးဆောင်သူများ', 'color': '#c0392b'},
+    {'id': 'l2', 'name': 'Press and media accreditation', 'nameMy': 'သတင်းမီဒီယာ အသိအမှတ်ပြုလက်မှတ်ရှိသူများ', 'color': '#2e86c1'},
+    {'id': 'l3', 'name': 'Sponsors and exhibitors', 'nameMy': 'စပွန်ဆာများနှင့် ပြခန်းပိုင်ရှင်များ', 'color': null},
+    {'id': 'l4', 'name': 'Volunteers and crew', 'nameMy': 'sa-အလုပ်သမားနှင့် ကျွန်ုပ်တို့အဖွဲ့', 'color': 'bad'},
+  ];
+
+  for (final lang in ['en', 'my']) {
+    for (final groups in [true, false]) {
+      for (final where in ['scan', 'lookup']) {
+        testWidgets('large text: result title stays on screen and visible ($where, ${groups ? 'four long groups' : 'no groups'}, $lang)', (tester) async {
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final api = await pumpCrew(tester, prefs: {...readySession(), 'crew_lang': lang});
+          tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+          api.longGroups = groups ? longGroups : null;
+          if (where == 'scan') {
+            await typeScan(tester, 'good.qr');
+          } else {
+            await tester.tap(find.byIcon(Icons.person_search));
+            await tester.pumpAndSettle();
+            await tester.enterText(find.byKey(const Key('lookupInput')), 'Aung');
+            await tester.testTextInput.receiveAction(TextInputAction.search);
+            await tester.pumpAndSettle();
+            await tester.ensureVisible(find.byType(FilledButton).first);
+            await tester.pumpAndSettle();
+            await tester.tap(find.byType(FilledButton).first);
+            await tester.pumpAndSettle();
+            await tester.tap(find.byType(FilledButton).last);
+            await tester.pumpAndSettle();
+          }
+          final title = find.byKey(const Key('resultTitle'));
+          expect(title, findsOneWidget);
+          final r = tester.getRect(title);
+          final screen = Offset.zero & const Size(390, 844);
+          expect(r.top, greaterThanOrEqualTo(0));
+          expect(screen.contains(r.topLeft) && screen.contains(r.bottomRight - const Offset(0.1, 0.1)), isTrue, reason: 'title rect $r');
+          final holder = tester.getRect(find.byKey(const Key('resultHolder')));
+          expect(holder.top, greaterThanOrEqualTo(0));
+          expect(holder.bottom, lessThanOrEqualTo(844));
+          debugPrint('title top ($where, $lang, groups=$groups): ${r.top}');
+          await tester.pump(const Duration(seconds: 6));
+        });
+      }
+    }
+  }
 }

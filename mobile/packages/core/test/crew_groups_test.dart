@@ -58,4 +58,32 @@ void main() {
     expect(g.label('my').text, 'ဆရာများ');
     expect(EventGroup.fromJson(_press).label('my').text, 'Press');
   });
+
+  test('malformed groups never throw: null, non-list, non-map, missing name', () {
+    for (final bad in <Object?>[null, 'x', 5, {'a': 1}, [null, 3, 'x', {'id': 'g'}, {'name': 'No id'}, {'id': 'g', 'name': ''}, {'id': 'g', 'name': 7}]]) {
+      final m = CrewManifest.fromJson({...manifestJson(), 'groups': bad});
+      expect(m.groups, isEmpty);
+      final t = CrewTicket.fromJson({'id': 'x', 'code': 'C', 'status': 'VALID', 'holderName': 'A', 'ticketType': {'name': 'G'}, 'groups': bad});
+      expect(t.groups, isEmpty);
+    }
+    final m = CrewManifest.fromJson({
+      ...manifestJson(groups: [
+        {'id': 'g1', 'name': 'Speakers', 'nameMy': 4, 'color': 9},
+        {'id': 'g2'},
+        _press,
+      ]),
+    });
+    expect(m.groups.map((g) => g.id), ['g1', 'g2']);
+    expect(m.groups.last.name, 'Press');
+    expect(m.groups.first.nameMy, isNull);
+    expect(m.groups.first.color, isNull);
+    for (final bad in <Object?>[null, 'x', 5, {'a': 1}]) {
+      final j = manifestJson();
+      (j['tickets'] as List).first['groupIds'] = bad;
+      expect(CrewManifest.fromJson(j).tickets.single.groupIds, isEmpty);
+    }
+    final j = manifestJson(groupIds: ['g1']);
+    (j['tickets'] as List).first['groupIds'] = ['g1', 3, null];
+    expect(CrewManifest.fromJson(j).tickets.single.groupIds, ['g1']);
+  });
 }
