@@ -9,6 +9,16 @@ export interface LayoutSeat {
   dx?: number;
   dy?: number;
 }
+export type TableShape = 'ROUND' | 'RECT';
+export interface LayoutTable {
+  label: string;
+  shape: TableShape;
+  places: number;
+  x: number;
+  y: number;
+  rotation?: number;
+  attrs?: SeatAttr[];
+}
 export interface LayoutRow {
   label: string;
   seats: LayoutSeat[];
@@ -17,12 +27,13 @@ export interface LayoutSection {
   key: string;
   name: string;
   nameMy?: string;
-  kind: 'SEATED' | 'STANDING';
+  kind: 'SEATED' | 'STANDING' | 'TABLES';
   x: number;
   y: number;
   rotation?: number;
   curve?: number;
   rows?: LayoutRow[];
+  tables?: LayoutTable[];
   capacity?: number;
   w?: number;
   h?: number;
@@ -43,10 +54,31 @@ export interface ExpandedSeat {
   x: number;
   y: number;
   attrs: SeatAttr[];
+  /** "<section>:<table>"; present only on table places. */
+  tableKey?: string;
+}
+/** A table as drawn: centre, size and rotation in layout coordinates (rotation includes the section's). */
+export interface TableOutline {
+  key: string;
+  sectionKey: string;
+  label: string;
+  shape: TableShape;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  rotation: number;
+  places: number;
 }
 
 /** Layout units between seats and rows. */
 export const SEAT_SPACING = 24;
+/** Distance between a table's edge and its places. */
+export const TABLE_PLACE_GAP = 14;
+export const TABLE_MIN_PLACES = 2;
+export const TABLE_MAX_PLACES = 24;
+/** Slack added to each table's reach in the overlap check. */
+const TABLE_REACH_MARGIN = 9;
 
 const ATTRS: SeatAttr[] = ['RESTRICTED_VIEW', 'WHEELCHAIR'];
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -54,6 +86,111 @@ const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 /** Optional field: absent (undefined or null) is fine, otherwise it must pass `ok`. */
 const badOpt = (v: unknown, ok: (x: unknown) => boolean) => v != null && !ok(v);
 const seatLabelOf = (s: LayoutSeat) => s.label ?? String(s.n);
+
+type TableSpec = Pick<LayoutTable, 'shape' | 'places'>;
+/** Radius of the circle the places of a round table sit on. */
+const placeRadius = (places: number) => Math.max(SEAT_SPACING, (places * SEAT_SPACING) / (2 * Math.PI));
+function tableSize(t: TableSpec): { w: number; h: number } {
+  if (t.shape === 'ROUND') {
+    const d = 2 * (placeRadius(t.places) - TABLE_PLACE_GAP);
+    return { w: d, h: d };
+  }
+  return { w: Math.ceil(t.places / 2) * SEAT_SPACING, h: SEAT_SPACING };
+}
+/** How far a table and its places reach from its centre (overlap check). */
+function tableReach(t: TableSpec): number {
+  if (t.shape === 'ROUND') return placeRadius(t.places) + TABLE_REACH_MARGIN;
+  const { w, h } = tableSize(t);
+  return Math.hypot(w / 2, h / 2 + TABLE_PLACE_GAP) + TABLE_REACH_MARGIN;
+}
+
+/**
+ * Place positions relative to the table centre, unrotated, in place order.
+ * Round: on a circle, place 1 straight above the centre, clockwise. Rect: ceil(n/2) along the top left to right,
+ * floor(n/2) along the bottom right to left, each side centred, SEAT_SPACING apart, TABLE_PLACE_GAP from the edge.
+ */
+export function tablePlaceOffsets(t: TableSpec): { dx: number; dy: number }[] {
+  const n = t.places;
+  if (t.shape === 'ROUND') {
+    const r = placeRadius(n);
+    return Array.from({ length: n }, (_, i) => {
+      const a = (2 * Math.PI * i) / n;
+      return { dx: r * Math.sin(a), dy: -r * Math.cos(a) };
+    });
+  }
+  const top = Math.ceil(n / 2);
+  const bottom = n - top;
+  const edge = SEAT_SPACING / 2 + TABLE_PLACE_GAP;
+  const out: { dx: number; dy: number }[] = [];
+  for (let i = 0; i < top; i++) out.push({ dx: (i - (top - 1) / 2) * SEAT_SPACING, dy: -edge });
+  for (let i = 0; i < bottom; i++) out.push({ dx: ((bottom - 1) / 2 - i) * SEAT_SPACING, dy: edge });
+  return out;
+}
+
+const rot = (x: number, y: number, deg: number) => {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return { x: x * c - y * s, y: x * s + y * c };
+};
+
+function validateTables(s: Record<string, unknown>, where: string, problems: string[]) {
+  if (!Array.isArray(s.tables) || s.tables.length === 0) {
+    problems.push(`${where}: TABLES section needs tables`);
+    return;
+  }
+  const labels = new Set<string>();
+  const good: { label: string; x: number; y: number; spec: TableSpec }[] = [];
+  for (const [ti, tt] of (s.tables as unknown[]).entries()) {
+    const t = tt as Record<string, unknown> | null;
+    if (!t || typeof t !== 'object' || !isStr(t.label)) {
+      problems.push(`${where}: table #${ti + 1} needs a label`);
+      continue;
+    }
+    const tl = t.label;
+    const at = `${where}, table "${tl}"`;
+    let ok = true;
+    if (tl.includes(':')) {
+      problems.push(`${at}: label must not contain ":"`);
+      ok = false;
+    }
+    if (labels.has(tl)) {
+      problems.push(`${where}: duplicate table label "${tl}"`);
+      ok = false;
+    }
+    labels.add(tl);
+    if (t.shape !== 'ROUND' && t.shape !== 'RECT') {
+      problems.push(`${at}: shape must be ROUND or RECT`);
+      ok = false;
+    }
+    if (!isNum(t.places) || !Number.isInteger(t.places) || t.places < TABLE_MIN_PLACES || t.places > TABLE_MAX_PLACES) {
+      problems.push(`${at}: places must be a whole number from ${TABLE_MIN_PLACES} to ${TABLE_MAX_PLACES}`);
+      ok = false;
+    }
+    if (!isNum(t.x) || !isNum(t.y)) {
+      problems.push(`${at}: needs numeric x and y`);
+      ok = false;
+    }
+    if (badOpt(t.rotation, isNum)) {
+      problems.push(`${at}: rotation must be a number`);
+      ok = false;
+    }
+    if (t.attrs != null && (!Array.isArray(t.attrs) || t.attrs.some((a) => !ATTRS.includes(a as SeatAttr)))) {
+      problems.push(`${at}: invalid attrs`);
+      ok = false;
+    }
+    if (ok) good.push({ label: tl, x: t.x as number, y: t.y as number, spec: { shape: t.shape as TableShape, places: t.places as number } });
+  }
+  for (let i = 0; i < good.length; i++) {
+    for (let j = i + 1; j < good.length; j++) {
+      const a = good[i];
+      const b = good[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < tableReach(a.spec) + tableReach(b.spec)) {
+        problems.push(`${where}: tables "${a.label}" and "${b.label}" overlap`);
+      }
+    }
+  }
+}
 
 export function validateLayout(l: unknown): { ok: true; layout: Layout } | { ok: false; problems: string[] } {
   const problems: string[] = [];
@@ -145,8 +282,10 @@ export function validateLayout(l: unknown): { ok: true; layout: Layout } | { ok:
           }
         }
       }
+    } else if (s.kind === 'TABLES') {
+      validateTables(s, where, problems);
     } else {
-      problems.push(`${where}: kind must be SEATED or STANDING`);
+      problems.push(`${where}: kind must be SEATED, STANDING or TABLES`);
     }
   }
   if (problems.length) return { ok: false, problems };
@@ -155,7 +294,7 @@ export function validateLayout(l: unknown): { ok: true; layout: Layout } | { ok:
   return { ok: true, layout };
 }
 
-/** Seated sections only, in layout order. */
+/** Every SEATED row seat first (layout order), then table places (layout order). */
 export function expandSeats(l: Layout): ExpandedSeat[] {
   const out: ExpandedSeat[] = [];
   for (const sec of l.sections) {
@@ -194,6 +333,54 @@ export function expandSeats(l: Layout): ExpandedSeat[] {
         });
       });
     });
+  }
+  for (const sec of l.sections) {
+    if (sec.kind !== 'TABLES' || !sec.tables) continue;
+    for (const t of sec.tables) {
+      const tableKey = `${sec.key}:${t.label}`;
+      tablePlaceOffsets(t).forEach((o, i) => {
+        const local = rot(o.dx, o.dy, t.rotation ?? 0);
+        const p = rot(t.x + local.x, t.y + local.y, sec.rotation ?? 0);
+        const n = String(i + 1);
+        out.push({
+          seatKey: `${tableKey}:${n}`,
+          sectionKey: sec.key,
+          rowLabel: t.label,
+          seatLabel: n,
+          label: `${sec.name} · Table ${t.label} · Seat ${n}`,
+          labelMy: `${sec.nameMy || sec.name} · စားပွဲ ${t.label} · ခုံ ${n}`,
+          x: sec.x + p.x,
+          y: sec.y + p.y,
+          attrs: t.attrs ? [...t.attrs] : [],
+          tableKey,
+        });
+      });
+    }
+  }
+  return out;
+}
+
+/** Outlines of every table, in layout order, in layout coordinates. */
+export function expandTables(l: Layout): TableOutline[] {
+  const out: TableOutline[] = [];
+  for (const sec of l.sections) {
+    if (sec.kind !== 'TABLES' || !sec.tables) continue;
+    for (const t of sec.tables) {
+      const c = rot(t.x, t.y, sec.rotation ?? 0);
+      const { w, h } = tableSize(t);
+      out.push({
+        key: `${sec.key}:${t.label}`,
+        sectionKey: sec.key,
+        label: t.label,
+        shape: t.shape,
+        cx: sec.x + c.x,
+        cy: sec.y + c.y,
+        w,
+        h,
+        rotation: (t.rotation ?? 0) + (sec.rotation ?? 0),
+        places: t.places,
+      });
+    }
   }
   return out;
 }

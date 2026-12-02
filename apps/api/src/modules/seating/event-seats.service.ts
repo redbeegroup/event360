@@ -42,6 +42,12 @@ export class EventSeatsService {
   labelFor(seat: { sectionKey: string; rowLabel: string; seatLabel: string }, layout: Layout): { label: string; labelMy: string } {
     const sec = layout.sections.find((s) => s.key === seat.sectionKey);
     const name = sec?.name ?? seat.sectionKey;
+    if (sec?.kind === 'TABLES') {
+      return {
+        label: `${name} · Table ${seat.rowLabel} · Seat ${seat.seatLabel}`,
+        labelMy: `${sec.nameMy || name} · စားပွဲ ${seat.rowLabel} · ခုံ ${seat.seatLabel}`,
+      };
+    }
     return {
       label: `${name} · Row ${seat.rowLabel} · Seat ${seat.seatLabel}`,
       labelMy: `${sec?.nameMy || name} · အတန်း ${seat.rowLabel} · ခုံ ${seat.seatLabel}`,
