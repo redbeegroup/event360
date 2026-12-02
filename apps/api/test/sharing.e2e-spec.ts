@@ -12,6 +12,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { SmsService } from '../src/modules/notifications/sms.service';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
+import { lockGate, queued } from './lock-gate';
 import { uniquePhone } from './unique-phone';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
@@ -601,6 +602,31 @@ run('Sharing: sending', () => {
     await ctx.http.post(`/v1/me/tickets/${t1.id}/cancel`).set(B.h).expect(200);
   });
 
+  it('a hosted place cannot be moved by a racing ordinary transfer', async () => {
+    const ev = await ctx.freeEvent();
+    const [B, G1] = [await ctx.login(), await ctx.login()];
+    await ctx.http.post(`/v1/events/${ev.eventId}/registrations`).set(B.h).send({ ticketTypeId: ev.ttId, quantity: 1 }).expect(201);
+    const [t1] = await ctx.prisma.ticket.findMany({ where: { holderUserId: B.user.id, ticketType: { eventId: ev.eventId } } });
+    // G1 holds the place outright (given away fully), so G1's ordinary transfer passes its checks...
+    await sendOne(B, ev.eventId, t1.id, G1);
+    await act(B, ev.eventId, t1.id, 'release').expect(200);
+    // ...and, before its conditional update runs, the place is someone's guest place again with the same holder
+    const gate = await lockGate(ctx.prisma, (tx) => tx.$executeRaw`UPDATE tickets SET host_user_id = ${B.user.id}::uuid, shared_at = now() WHERE id = ${t1.id}::uuid`);
+    let tr: Promise<{ status: number; body: any }> | undefined;
+    try {
+      tr = ctx.http.post(`/v1/me/tickets/${t1.id}/transfer`).set(G1.h).send({ phone: uniquePhone() }).then((r) => r);
+      await queued(ctx.prisma, [gate.pid]);
+    } finally {
+      gate.release();
+      await gate.done;
+    }
+    const r = await tr!;
+    expect(r.status).toBe(409);
+    const after = await ticket(t1.id);
+    expect([after.holderUserId, after.hostUserId, after.status]).toEqual([G1.user.id, B.user.id, 'VALID']);
+    expect(await ctx.prisma.ticketTransfer.count({ where: { ticketId: t1.id, kind: 'TRANSFER' } })).toBe(0);
+  });
+
   it('ordinary transfer is unchanged', async () => {
     const T = await ctx.tableEvent();
     const p = T.places[0];
@@ -821,6 +847,29 @@ run('Sharing: views', () => {
   };
   const PLACE_KEYS = ['ticketId', 'seatLabel', 'seatLabelMy', 'tableKey', 'place', 'ticketType', 'state', 'name', 'phone', 'canSend', 'canTakeBack', 'canRelease', 'releaseBlock', 'textsLeft', 'isComplimentary'];
   const TICKET_KEYS = ['id', 'status', 'createdAt', 'checkedInAt', 'seatKey', 'seatLabel', 'seatLabelMy', 'isComplimentary', 'compLabel', 'ticketType', 'event', 'qr', 'canCancel', 'canTransfer', 'groups'];
+
+  it('a place given away and held again as someone\'s guest is not listed as given away', async () => {
+    const T = await ctx.tableEvent();
+    const X = await ctx.login();
+    const p = T.places[0];
+    // H gives the place away (today's transfer), X sends it back to H as X's guest
+    await ctx.http.post(`/v1/me/tickets/${p}/transfer`).set(T.host.h).send({ phone: X.phone }).expect(200);
+    await sendOne(X, T.eventId, p, T.host, 'Back again');
+    const r = (await view(T.host, T.eventId).expect(200)).body;
+    // Not GIVEN_AWAY: H holds it now, as X's guest; that is where it shows (My tickets, with its host)
+    expect(r.places.filter((x: any) => x.ticketId === p)).toEqual([]);
+    expect(r.places).toHaveLength(9);
+    const held = (await mine(T.host)).filter((x) => x.id === p);
+    expect(held).toHaveLength(1);
+    expect(held[0].host).toEqual({ name: expect.any(String) });
+    // X sees it as sent
+    const xs = (await view(X, T.eventId).expect(200)).body.places.filter((x: any) => x.ticketId === p);
+    expect(xs.map((x: any) => x.state)).toEqual(['SENT']);
+    // Given away again (X takes it back, H no longer holds it): GIVEN_AWAY once more for H
+    await act(X, T.eventId, p, 'take-back').expect(200);
+    const again = (await view(T.host, T.eventId).expect(200)).body.places.filter((x: any) => x.ticketId === p);
+    expect(again.map((x: any) => x.state)).toEqual(['GIVEN_AWAY']);
+  });
 
   it('my places shows every state', async () => {
     const T = await ctx.tableEvent();

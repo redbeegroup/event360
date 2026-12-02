@@ -59,15 +59,18 @@ run('Sharing: texts', () => {
       return { status: 200, text: async () => '{}' };
     });
   });
-  /** Today's platform-wide count of these texts: this suite starts it from 0 (and puts it back afterwards). */
-  let platformBefore = 0;
+  /**
+   * The platform-wide count of these texts: this suite counts under a key of its own (`NotifyService.placeTextsKey`),
+   * so the real counter row is never read, changed or deleted here.
+   */
+  let platformKey = '';
   const setPlatformCount = async (n: number) => {
-    await ctx.prisma.$executeRaw`DELETE FROM community_daily_counters WHERE key = ${PLATFORM_TEXTS_KEY}`;
-    if (n > 0) await countToday(ctx.prisma, PLATFORM_TEXTS_KEY, n);
+    await ctx.prisma.$executeRaw`DELETE FROM community_daily_counters WHERE key = ${platformKey}`;
+    if (n > 0) await countToday(ctx.prisma, platformKey, n);
   };
   beforeAll(async () => {
-    platformBefore = (await ctx.prisma.$queryRaw<{ count: number }[]>`SELECT count FROM community_daily_counters WHERE key = ${PLATFORM_TEXTS_KEY} ORDER BY day DESC LIMIT 1`)[0]?.count ?? 0;
-    await setPlatformCount(0);
+    platformKey = `${PLATFORM_TEXTS_KEY}:test:${ctx.tag}`;
+    ctx.notify.placeTextsKey = platformKey;
   });
   afterEach(() => {
     smsCfg = { ...BASE };
@@ -77,8 +80,8 @@ run('Sharing: texts', () => {
   });
   afterAll(async () => {
     await ctx?.notify.idle();
-    // the platform's count for today goes back to what it was before this suite
-    if (ctx) await setPlatformCount(platformBefore);
+    // only this suite's own counter row; the real platform counter is never touched
+    if (ctx) await ctx.prisma.$executeRaw`DELETE FROM community_daily_counters WHERE key = ${platformKey}`;
     jest.restoreAllMocks();
     await ctx?.close();
   });
@@ -157,8 +160,10 @@ run('Sharing: texts', () => {
     expect(pushed).toContain(GP.token);
     const got = textsTo(GN.phone, from);
     expect(got).toHaveLength(1);
+    // one generic sentence: never the event's title (a draft's title has not been reviewed)
     const title = (await ctx.prisma.event.findUniqueOrThrow({ where: { id: T.eventId } })).title;
-    expect(got[0].text).toBe(`Event 360: You were sent a place for ${title}. Open: ${appUrl()}/#/tickets`);
+    expect(got[0].text).toBe(`Event 360: You were sent a place. Open: ${appUrl()}/#/tickets`);
+    expect(got[0].text).not.toContain(title);
     expect(got[0].text).not.toMatch(/claim|0945/);
     expect(got[0].text).toContain('/#/tickets');
     expect(notifyTexts(from)).toHaveLength(1);
@@ -185,9 +190,9 @@ run('Sharing: texts', () => {
     expect(textsTo(GN.phone, from)).toHaveLength(1);
     // a number nobody has signed in with has no push: texted too
     expect(textsTo(typed, from)).toHaveLength(1);
-    expect(textsTo(typed, from)[0].text).toMatch(/^Event 360: You were sent a place for /);
-    // a title that could carry a link: the generic sentence
-    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { title: 'Win at claim-prize.xyz' } });
+    expect(textsTo(typed, from)[0].text).toBe(`Event 360: You were sent a place. Open: ${appUrl()}/#/tickets`);
+    // whatever the title says (a draft's title has not been reviewed): the same sentence
+    await ctx.prisma.event.update({ where: { id: T.eventId }, data: { title: 'Win at claim-prize.xyz', status: 'DRAFT' } });
     const G2 = await ctx.login();
     const mark = texts.length;
     await send(T.host, T.eventId, [{ ticketId: T.places[4], phone: G2.phone }], true);
@@ -472,7 +477,10 @@ run('Sharing: texts', () => {
     const [G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login()];
     const warn = jest.spyOn(ctx.notify['logger'], 'warn');
     try {
-      await setPlatformCount(PLATFORM_DAILY_PLACE_TEXTS - 1);
+      // the real ceiling is PLATFORM_DAILY_PLACE_TEXTS; this suite's own (injected) key and ceiling stand in for it
+      expect(ctx.notify.placeTextsCeiling).toBe(PLATFORM_DAILY_PLACE_TEXTS);
+      ctx.notify.placeTextsCeiling = 5;
+      await setPlatformCount(4);
       const from = texts.length;
       await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G1.phone }], true);
       expect(textsTo(G1.phone, from)).toHaveLength(1);
@@ -488,6 +496,7 @@ run('Sharing: texts', () => {
       expect(warn.mock.calls.filter(([m]) => String(m).includes('ceiling'))).toHaveLength(1);
     } finally {
       warn.mockRestore();
+      ctx.notify.placeTextsCeiling = PLATFORM_DAILY_PLACE_TEXTS;
       await setPlatformCount(0);
     }
   });

@@ -401,9 +401,11 @@ export class PlacesService {
       orderBy: { createdAt: 'desc' },
       include: { ticket: { include: { ticketType: { select: { id: true, name: true, nameMy: true } } } } },
     });
-    // One row per ticket (the latest); a ticket the caller holds outright or hosts again is not "given away"
+    // One row per ticket (the latest). A ticket the caller holds again in any way (outright, hosting, or as someone's
+    // guest) is not "given away": a guest place they hold shows once, where their tickets are (My tickets, with its
+    // host), never also as GIVEN_AWAY
     const gone = new Map<string, (typeof history)[number]>();
-    for (const h of history) if (!own.has(h.ticketId) && !gone.has(h.ticketId)) gone.set(h.ticketId, h);
+    for (const h of history) if (!own.has(h.ticketId) && h.ticket.holderUserId !== userId && !gone.has(h.ticketId)) gone.set(h.ticketId, h);
     if (!rows.length && !gone.size) throw notFound();
     const receivers = new Map((await this.prisma.user.findMany({ where: { id: { in: [...new Set([...gone.values()].map((h) => h.toUserId))] } }, select: { id: true, phone: true } })).map((u) => [u.id, u.phone]));
     // Hosted places that were ever let in at the door (even if undone) cannot be taken back

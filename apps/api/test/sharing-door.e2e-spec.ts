@@ -390,11 +390,15 @@ run("Sharing: door and organizer views", () => {
         .expect(200)
     ).body as any[];
     const hosted = att.find((r) => r.id === T.places[0]);
-    expect(hosted.holder.phone).toBe(maskPhone(gPhone));
+    // An older organizer app strips non-digits from holder.phone: a masked number goes in maskedPhone instead
+    expect(hosted.holder.phone).toBeNull();
+    expect(hosted.holder.maskedPhone).toBe(maskPhone(gPhone));
+    expect(Object.keys(hosted.holder)).toEqual(["id", "displayName", "phone", "maskedPhone"]);
     expect(hosted.shareName).toBe(`Ma Typed ${ctx.tag}`);
     expect(hosted.guestOf).toBe(`Host Org ${ctx.tag}`);
     const own = att.find((r) => r.id === T.places[1]);
     expect(own.holder.phone).toBe(hPhone);
+    expect("maskedPhone" in own.holder).toBe(false);
     expect("shareName" in own || "guestOf" in own).toBe(false);
     expect(JSON.stringify(att)).not.toContain(gPhone);
 
@@ -691,7 +695,8 @@ run("Sharing: door and organizer views", () => {
     ).body as any[];
     const row = att.find((r) => r.id === T.places[0]);
     expect(row.holder.id).toBe(G.user.id);
-    expect(row.holder.phone).toBe(maskPhone(normalizeMyanmarPhone(G.phone)));
+    expect(row.holder.phone).toBeNull();
+    expect(row.holder.maskedPhone).toBe(maskPhone(normalizeMyanmarPhone(G.phone)));
     expect(Object.keys(row)).toEqual([
       "id",
       "status",
@@ -734,6 +739,7 @@ run("Sharing: door and organizer views", () => {
     expect(fa.find((r) => r.id === t1.id).holder.phone).toBe(
       normalizeMyanmarPhone(R.phone),
     );
+    expect("maskedPhone" in fa.find((r) => r.id === t1.id).holder).toBe(false);
   });
 
   it("a typed name that holds a phone number is refused", async () => {
@@ -796,5 +802,102 @@ run("Sharing: door and organizer views", () => {
       .set(T.host.h)
       .send({ phone: G.phone, name: "Ko Ko" })
       .expect(200);
+  });
+
+  it("door search cannot rebuild a number a host typed", async () => {
+    const T = await ctx.tableEvent();
+    const G = await ctx.login();
+    const R = await ctx.login();
+    await send(T.host, T.eventId, [
+      { ticketId: T.places[0], phone: G.phone, name: "Hosted" },
+      { ticketId: T.places[2], phone: R.phone, name: "Released" },
+    ]);
+    await ctx.http
+      .post(`${places(T.eventId)}/${T.places[2]}/release`)
+      .set(T.host.h)
+      .expect(200);
+    const ids = async (q: string) =>
+      (await search(T.eventId, q)).map((x) => x.id as string);
+    for (const [who, ticketId] of [
+      [G, T.places[0]],
+      [R, T.places[2]],
+    ] as const) {
+      const full = normalizeMyanmarPhone(who.phone)!; // +959…
+      const local = `0${full.slice(3)}`; // 09…
+      // What the organizer and the door already show: the first four and the last four digits
+      const [first4, last4] = [local.slice(0, 4), local.slice(-4)];
+      const middle = local.slice(4, -4);
+      // The reconstruction: one more digit after the known start or before the known end, any piece of the middle
+      const attempts = [
+        ...Array.from({ length: 10 }, (_, d) => `${first4}${d}`),
+        ...Array.from({ length: 10 }, (_, d) => `${d}${last4}`),
+        ...Array.from({ length: 10 }, (_, d) => `${first4.slice(1)}${d}`),
+        middle,
+        middle.slice(0, 3),
+        middle.slice(1),
+        `${middle}${last4}`,
+        `${first4}${middle}`,
+        local.slice(0, -1),
+        local.slice(1),
+        full.slice(4),
+        last4.slice(1),
+        local.slice(-5),
+      ];
+      for (const q of attempts) expect(await ids(q)).not.toContain(ticketId);
+      // The full number in any accepted format, or exactly the last four digits, still finds it
+      const myanmar = local.replace(/[0-9]/g, (d) => String.fromCharCode(0x1040 + Number(d)));
+      for (const q of [local, full, full.slice(1), `${local.slice(0, 2)} ${local.slice(2, 6)} ${local.slice(6)}`, `${local.slice(0, 4)}-${local.slice(4)}`, myanmar, last4])
+        expect(await ids(q)).toContain(ticketId);
+      // Names and codes as before
+      expect(await ids(code(ticketId))).toContain(ticketId);
+    }
+    expect(await ids("Hosted")).toContain(T.places[0]);
+    // An ordinary ticket (the host's own): any three or more digits, as today
+    const h = `0${normalizeMyanmarPhone(T.host.phone)!.slice(3)}`;
+    for (const q of [h.slice(3, 6), h.slice(4, 9), h.slice(1, 8), h.slice(-5)])
+      expect(await ids(q)).toContain(T.places[1]);
+  });
+
+  it("an offline manual check-in recorded before the place changed hands is not applied", async () => {
+    const T = await ctx.tableEvent();
+    const G = await ctx.login();
+    await send(T.host, T.eventId, [
+      { ticketId: T.places[0], phone: G.phone, name: "Guest" },
+    ]);
+    // The door, offline, checks G's place in by hand; before it syncs, the host takes the place back
+    await new Promise((r) => setTimeout(r, 20));
+    const recorded = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 20));
+    await ctx.http
+      .post(`${places(T.eventId)}/${T.places[0]}/take-back`)
+      .set(T.host.h)
+      .expect(200);
+    // A place that never changed hands, checked in by hand on the same device: applied as today
+    const sync = await ctx.http
+      .post(`${crew(T.eventId)}/sync`)
+      .set(ctx.C)
+      .send({
+        scans: [
+          { clientId: "a", ticketId: T.places[0], method: "MANUAL", scannedAt: recorded, deviceId: "d1" },
+          { clientId: "b", ticketId: T.places[1], method: "MANUAL", scannedAt: recorded, deviceId: "d1" },
+        ],
+      })
+      .expect(200);
+    const by = new Map((sync.body.results as any[]).map((r) => [r.clientId, r]));
+    expect(by.get("a").result).toBe("INVALID");
+    expect(by.get("a").reason).toBe("changed_hands");
+    expect(by.get("b").result).toBe("ACCEPTED");
+    expect("reason" in by.get("b")).toBe(false);
+    const t = await ctx.prisma.ticket.findUniqueOrThrow({ where: { id: T.places[0] } });
+    expect(t.status).toBe("VALID");
+    expect(await ctx.prisma.checkin.count({ where: { ticketId: T.places[0] } })).toBe(0);
+    expect(await ctx.prisma.checkin.count({ where: { ticketId: T.places[1], offline: true } })).toBe(1);
+    // Recorded after the take-back: the host's own place now, applied as today
+    const later = await ctx.http
+      .post(`${crew(T.eventId)}/sync`)
+      .set(ctx.C)
+      .send({ scans: [{ clientId: "c", ticketId: T.places[0], method: "MANUAL", scannedAt: new Date().toISOString() }] })
+      .expect(200);
+    expect(later.body.results[0].result).toBe("ACCEPTED");
   });
 });

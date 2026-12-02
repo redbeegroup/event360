@@ -77,6 +77,9 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private readonly inflight = new Set<Promise<unknown>>();
   fcm = new FcmClient();
+  /** The platform-wide daily count of place texts and its ceiling; a test points them at its own key and value. */
+  placeTextsKey = PLATFORM_TEXTS_KEY;
+  placeTextsCeiling = PLATFORM_DAILY_PLACE_TEXTS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -346,7 +349,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     if (!cfg?.enabled) return;
     const places = await this.prisma.ticket.findMany({
       where: { OR: asked.map((a) => ({ id: a.ticketId, holderUserId: a.guestId })), status: 'VALID', hostUserId: { not: null } },
-      select: { holderUserId: true, hostUserId: true, holder: { select: { phone: true } }, ticketType: { select: { event: { select: { title: true } } } } },
+      select: { holderUserId: true, hostUserId: true, holder: { select: { phone: true } } },
     });
     const guests = new Map(places.filter((t) => t.holderUserId !== t.hostUserId && t.holder.phone).map((t) => [t.holderUserId, t]));
     if (!guests.size) return;
@@ -356,12 +359,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     );
     for (const [guestId, t] of guests) {
       if (withPush.has(guestId)) continue;
-      const sentToday = await countToday(this.prisma, PLATFORM_TEXTS_KEY);
-      if (sentToday > PLATFORM_DAILY_PLACE_TEXTS) {
-        if (sentToday === PLATFORM_DAILY_PLACE_TEXTS + 1) this.logger.warn(`place texts: the platform ceiling of ${PLATFORM_DAILY_PLACE_TEXTS} a day is reached; no more today`);
+      const sentToday = await countToday(this.prisma, this.placeTextsKey);
+      if (sentToday > this.placeTextsCeiling) {
+        if (sentToday === this.placeTextsCeiling + 1) this.logger.warn(`place texts: the platform ceiling of ${this.placeTextsCeiling} a day is reached; no more today`);
         continue;
       }
-      await this.sms.send(t.holder.phone!, placeText(t.ticketType.event.title, appUrl()), 'notify', cfg).catch(() => undefined);
+      await this.sms.send(t.holder.phone!, placeText(appUrl()), 'notify', cfg).catch(() => undefined);
     }
   }
 

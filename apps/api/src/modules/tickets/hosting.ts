@@ -55,6 +55,13 @@ export const LIVE_SQL = (t: Prisma.Sql) => Prisma.sql`${t}.status IN ('VALID', '
 export const COUNTED_FOR_SQL = (t: Prisma.Sql, userId: string) => Prisma.sql`(${COUNTED_OWNER_SQL(t)} = ${userId}::uuid AND ${LIVE_SQL(t)})`;
 
 /**
+ * SQL: the ticket's current holder got the place through a host: hosted now, or given away fully to them (a RELEASE
+ * row to the current holder). Their number is one a host typed, which the organizer never had. `t` is the tickets alias.
+ */
+export const CAME_THROUGH_HOST_SQL = (t: Prisma.Sql) =>
+  Prisma.sql`(${t}.host_user_id IS NOT NULL OR EXISTS (SELECT 1 FROM ticket_transfers x WHERE x.ticket_id = ${t}.id AND x.to_user_id = ${t}.holder_user_id AND x.kind = 'RELEASE'))`;
+
+/**
  * The state of a place as its host sees it. `GIVEN_AWAY` is not a ticket's own state (it comes from the history),
  * so it is never returned here; REFUNDED, VOID and TRANSFERRED places are left out (null).
  */

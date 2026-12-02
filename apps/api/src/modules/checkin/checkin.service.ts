@@ -10,6 +10,8 @@ import { effectiveGroups, toGroupDto, type GroupDto } from '../events/conference
 import { EventSeatsService } from '../seating/event-seats.service';
 import type { TableOutline } from '../seating/layout';
 import { tableKeyOf, tableKeyOfSeatKey } from '../seating/tables';
+import { normalizeMyanmarPhone, toLatinDigits } from '../auth/phone';
+import { CAME_THROUGH_HOST_SQL } from '../tickets/hosting';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 
 /** Roles that may scan tickets for their organization's events. */
@@ -407,6 +409,7 @@ export class CheckinService {
     const ordered = [...scans].sort((a, b) => String(a.scannedAt ?? '').localeCompare(String(b.scannedAt ?? '')));
     // Groups for every ticket in the batch at once: a constant number of queries however many scans
     const known = await this.batchGroups(eventId, ordered, guide);
+    const changed = await this.lastChangeOfHands(ordered.flatMap((s) => (!s.qr && s.ticketId ? [s.ticketId] : [])));
     const results = [];
     for (const s of ordered) {
       const input: ScanInput = { gate: s.gate, deviceId: s.deviceId, scannedAt: s.scannedAt, offline: true };
@@ -414,11 +417,38 @@ export class CheckinService {
       if (s.qr) r = await this.scan(actor, eventId, s.qr, input, guide, known, true);
       else if (s.ticketId) {
         const t = await this.loadTicket(s.ticketId);
-        r = !t || t.ticketType.eventId !== eventId ? { result: 'INVALID' as ScanResult, ticket: null } : await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' }, guide, known, undefined, true);
+        if (!t || t.ticketType.eventId !== eventId) r = { result: 'INVALID' as ScanResult, ticket: null };
+        else if (CheckinService.before(s.scannedAt, changed.get(t.id))) {
+          // Checked in by hand on the device before the place changed hands (taken back, sent on, given away): the
+          // person the door saw no longer holds it. A QR scan has its own check (the code's version).
+          r = { result: 'INVALID' as ScanResult, reason: 'changed_hands', ticket: await this.viewOf(t, guide, known, true) };
+        } else r = await this.checkIn(actor, t.id, { ...input, method: s.method ?? 'MANUAL' }, guide, known, undefined, true);
       } else r = { result: 'INVALID' as ScanResult, ticket: null };
       results.push({ clientId: s.clientId, ...r });
     }
     return { results: await this.withExtras(eventId, results) };
+  }
+
+  /**
+   * When each ticket last changed hands (its newest history row: TAKE_BACK, SHARE, RELEASE or TRANSFER), for the
+   * manual entries of a sync batch: one query on the indexed `ticket_id`, none when the batch has no such entry.
+   */
+  private async lastChangeOfHands(ticketIds: string[]): Promise<Map<string, Date>> {
+    const ids = [...new Set(ticketIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)))];
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.ticketTransfer.groupBy({
+      by: ['ticketId'],
+      where: { ticketId: { in: ids }, kind: { in: ['TAKE_BACK', 'SHARE', 'RELEASE', 'TRANSFER'] } },
+      _max: { createdAt: true },
+    });
+    return new Map(rows.flatMap((r) => (r._max.createdAt ? [[r.ticketId, r._max.createdAt] as const] : [])));
+  }
+
+  /** The entry was recorded (`scannedAt`, as the device sent it) before `changedAt`. No time or no change: false. */
+  private static before(scannedAt: string | undefined, changedAt: Date | undefined): boolean {
+    if (!changedAt || !scannedAt) return false;
+    const at = new Date(scannedAt).getTime();
+    return Number.isFinite(at) && at < changedAt.getTime();
   }
 
   /**
@@ -465,6 +495,13 @@ export class CheckinService {
     let digits = term.replace(/\D/g, '');
     if (digits.startsWith('0')) digits = digits.slice(1);
     const code = /^[0-9a-f-]{4,}$/i.test(term) ? term.toLowerCase() : null;
+    // A holder who got the place through a host (hosted now, or given away fully to them): the organizer and the
+    // door already see the first and the last four digits, so any other piece of digits would let staff rebuild the
+    // number a host typed. Such a number is matched only by the whole number (any accepted format) or by exactly
+    // its last four digits.
+    const full = normalizeMyanmarPhone(toLatinDigits(term));
+    const plain = toLatinDigits(term).replace(/\D/g, '');
+    const last4 = /^\d{4}$/.test(plain) ? plain : null;
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT t.id FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
@@ -473,7 +510,9 @@ export class CheckinService {
         u.display_name ILIKE ${'%' + term + '%'}
         OR t.guest_name ILIKE ${'%' + term + '%'}
         OR t.share_name ILIKE ${'%' + term + '%'}
-        OR (${digits.length >= 3} AND u.phone LIKE ${'%' + digits + '%'})
+        OR (${digits.length >= 3} AND u.phone LIKE ${'%' + digits + '%'} AND NOT ${CAME_THROUGH_HOST_SQL(Prisma.raw('t'))})
+        OR (${full !== null || last4 !== null} AND ${CAME_THROUGH_HOST_SQL(Prisma.raw('t'))}
+            AND (u.phone = ${full ?? ''} OR (${last4 !== null} AND RIGHT(u.phone, 4) = ${last4 ?? ''})))
         OR (${code !== null} AND t.id::text LIKE ${(code ?? '') + '%'})
       )
       ORDER BY t.created_at LIMIT 20`;

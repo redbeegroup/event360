@@ -23,9 +23,35 @@ export async function countToday(db: Db, key: string, by = 1): Promise<number> {
     INSERT INTO community_daily_counters (key, day, count) VALUES (${key}, ${day}::date, ${by}::int)
     ON CONFLICT (key, day) DO UPDATE SET count = community_daily_counters.count + ${by}::int
     RETURNING count`;
-  // Now and then, drop counts older than yesterday (they are never read again)
-  if (Math.random() < 0.01) await db.$executeRaw`DELETE FROM community_daily_counters WHERE day < ${day}::date - 1`;
+  // Now and then, drop counts older than yesterday (they are never read again): never inside the caller's
+  // transaction (the DELETE would hold its locks until the whole request commits), on the root client's own
+  // connection, not awaited, and a failure is ignored
+  if (Math.random() < 0.01) dropOldCounts(db, day);
   return r[0].count;
+}
+
+/** The application's root client (not a transaction), for the clean-up; `PrismaService` registers itself. */
+let rootClient: Db | null = null;
+
+/** Registers the root client used for the clean-up; returns the call that unregisters it. */
+export function useForCounterCleanup(db: Db): () => void {
+  rootClient = db;
+  return () => {
+    if (rootClient === db) rootClient = null;
+  };
+}
+
+/** A transaction client has no `$transaction` of its own; the root client has. */
+const isRootClient = (db: Db) => typeof (db as { $transaction?: unknown }).$transaction === 'function';
+
+function dropOldCounts(db: Db, day: string) {
+  const root = isRootClient(db) ? db : rootClient;
+  if (!root) return;
+  try {
+    void Promise.resolve(root.$executeRaw`DELETE FROM community_daily_counters WHERE day < ${day}::date - 1`).catch(() => undefined);
+  } catch {
+    // best effort
+  }
 }
 
 /** Today's count for `key` (0 when nothing was counted today), without counting. */

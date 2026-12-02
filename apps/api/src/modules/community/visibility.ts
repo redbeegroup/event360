@@ -12,7 +12,10 @@ export const READABLE_AFTER_END_MS = 7 * 86400e3;
  * A LISTED listing for the event, a name with at least one non-space character (the phone-like check is done in
  * application code with hasRealName on every row read), and a VALID or CHECKED_IN ticket
  * of the event that the person holds or hosts (sent to a guest: a host stays listed, with their posts, while they host
- * a place; being someone's guest never creates a listing, so it lists nobody by itself). Computed at read time from listing + ticket, never from a stored flag, so a refund, void, transfer,
+ * a place; being someone's guest never creates a listing, so it lists nobody by itself; a place held from a host
+ * counts only with a listing created or last set to LISTED after the place was sent, `shared_at`, so a leftover
+ * listing from an earlier ticket (refunded, passed on) does not bring a real name back because a host sent that number
+ * a place: the host could take it back and watch the name come and go). Computed at read time from listing + ticket, never from a stored flag, so a refund, void, transfer,
  * hide, removal or profile deletion hides the person (and their posts) in the same instant it commits. The event's
  * own conditions (community on, the time window) are checked by the caller (see communityWindow).
  */
@@ -26,9 +29,11 @@ export function visiblePeopleOn(event: Prisma.Sql): Prisma.Sql {
     u.display_name ~ '[^[:space:]]'
     AND u.display_name !~ ${OBVIOUS_PHONE_SQL}
     AND EXISTS (SELECT 1 FROM event_attendee_listings l
-                WHERE l.event_id = ${event} AND l.user_id = u.id AND l.state = 'LISTED')
-    AND EXISTS (SELECT 1 FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
-                WHERE (t.holder_user_id = u.id OR t.host_user_id = u.id) AND tt.event_id = ${event} AND t.status IN ('VALID', 'CHECKED_IN'))
+                WHERE l.event_id = ${event} AND l.user_id = u.id AND l.state = 'LISTED'
+                  AND EXISTS (SELECT 1 FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
+                              WHERE tt.event_id = ${event} AND t.status IN ('VALID', 'CHECKED_IN')
+                                AND (t.host_user_id = u.id
+                                     OR (t.holder_user_id = u.id AND (t.host_user_id IS NULL OR l.updated_at >= t.shared_at)))))
   )`;
 }
 

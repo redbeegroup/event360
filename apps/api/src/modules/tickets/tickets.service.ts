@@ -311,7 +311,7 @@ export class TicketsService {
     await this.prisma.$transaction(async (tx) => {
       // Conditional update: a concurrent check-in or second transfer can't slip through
       const n = await tx.ticket.updateMany({
-        where: { id: ticketId, holderUserId: userId, status: 'VALID', transferCount: { lt: TicketsService.MAX_TRANSFERS } },
+        where: { id: ticketId, holderUserId: userId, hostUserId: null, status: 'VALID', transferCount: { lt: TicketsService.MAX_TRANSFERS } },
         data: { holderUserId: to.id, qrVersion: { increment: 1 }, transferCount: { increment: 1 }, groupsOverridden: false },
       });
       if (n.count !== 1) throw new ConflictException('This ticket changed meanwhile; please refresh');

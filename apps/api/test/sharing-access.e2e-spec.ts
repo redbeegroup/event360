@@ -151,6 +151,47 @@ run('Sharing: hosts keep their access', () => {
     expect(await posts()).not.toContain(post.body.id);
   });
 
+  it('a leftover listing does not list someone a host sent a place to', async () => {
+    const paid = await ctx.paidEvent();
+    await ctx.prisma.event.update({ where: { id: paid.eventId }, data: { community: true, needsLeads: true } });
+    const [H, G, V] = [await ctx.login(), await ctx.login(), await ctx.login()];
+    await named(H, 'Host Person');
+    await named(G, 'Earlier Buyer');
+    await named(V, 'Viewer Person');
+    const base = `/v1/me/events/${paid.eventId}`;
+    await paid.buy(H, 2);
+    await paid.buy(V, 1);
+    // G once had a ticket here and joined the list; the ticket was refunded since (the listing row stays LISTED)
+    const gOrder = await paid.buy(G, 1);
+    await ctx.http.put(`${base}/listing`).set(G.h).send({ listed: true }).expect(200);
+    await ctx.http.put(`${base}/listing`).set(V.h).send({ listed: true }).expect(200);
+    await ctx.http.put(`${base}/listing`).set(H.h).send({ listed: true }).expect(200);
+    await ctx.http.post(`/v1/admin/finance/orders/${gOrder}/refund`).set(ctx.A).send({ reason: 'Asked for a refund' }).expect(200);
+    const people = async () => ((await ctx.http.get(`${base}/attendees`).set(V.h).expect(200)).body.items as { userId: string }[]).map((p) => p.userId);
+    expect(await people()).not.toContain(G.user.id);
+    expect((await ctx.prisma.eventAttendeeListing.findUniqueOrThrow({ where: { eventId_userId: { eventId: paid.eventId, userId: G.user.id } } })).state).toBe('LISTED');
+
+    // A host sends G's number a place: G's real name does not come back on the list
+    const mine = await held(paid.eventId, H.user.id);
+    await sendTo(H, paid.eventId, [{ ticketId: mine[0].id, phone: G.phone }]);
+    const now = await people();
+    expect(now).not.toContain(G.user.id);
+    // People with a ticket of their own, and hosts, are listed as before
+    expect(now).toEqual(expect.arrayContaining([H.user.id, V.user.id]));
+    // Taken back and sent again: still not listed
+    await ctx.http.post(`${places(paid.eventId)}/${mine[0].id}/take-back`).set(H.h).expect(200);
+    await sendTo(H, paid.eventId, [{ ticketId: mine[0].id, phone: G.phone }]);
+    expect(await people()).not.toContain(G.user.id);
+
+    // G joins the list after getting the place: listed
+    await ctx.http.put(`${base}/listing`).set(G.h).send({ listed: true }).expect(200);
+    expect(await people()).toContain(G.user.id);
+
+    // A person with a ticket of their own whose listing is older than a place sent to them: listed as before
+    await sendTo(H, paid.eventId, [{ ticketId: mine[1].id, phone: V.phone }]);
+    expect(await people()).toContain(V.user.id);
+  });
+
   it('notices reach hosts once', async () => {
     const ev = await ctx.freeEvent(4);
     const [Ha, Hb, G1, G2] = [await ctx.login(), await ctx.login(), await ctx.login(), await ctx.login()];
