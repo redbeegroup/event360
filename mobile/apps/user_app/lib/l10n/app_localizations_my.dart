@@ -613,6 +613,11 @@ class L10nMy extends L10n {
   }
 
   @override
+  String moreSeats(int n) {
+    return 'နောက်ထပ် $n ခု';
+  }
+
+  @override
   String get legendYours => 'သင်ရွေးထား';
 
   @override

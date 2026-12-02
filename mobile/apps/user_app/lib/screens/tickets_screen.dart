@@ -158,13 +158,58 @@ class _EventGroup extends ConsumerWidget {
             ]),
           ),
           ),
-        for (final x in tickets) ...[
+        for (final x in orderedTickets(tickets)) ...[
           const Divider(height: 1),
-          dimmed(_TicketRow(ticket: x)),
+          // A whole table: its line "Whole table · price" once, above its places
+          if (x.startsTable)
+            dimmed(Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Text(wholeTableText(t, x.ticket.wholeTable!, lang), key: Key('wholeTable-${x.ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
+            )),
+          dimmed(_TicketRow(ticket: x.ticket)),
         ],
       ]),
     );
   }
+}
+
+/// The tickets of one event in the order they are shown: the places of a whole table together, by table then place number (1, 2, 10,
+/// not 1, 10, 2), the block where the table's first ticket was; every other ticket keeps its place. [startsTable] marks the first
+/// place of a table, which carries the table's "Whole table · price" line.
+List<({MyTicket ticket, bool startsTable})> orderedTickets(List<MyTicket> tickets) {
+  final tables = tickets.where((x) => x.wholeTable != null).toList()
+    ..sort((a, b) {
+      final c = naturalCompare(a.wholeTable!.key, b.wholeTable!.key);
+      return c != 0 ? c : naturalCompare(a.seatKey ?? a.seatLabel ?? '', b.seatKey ?? b.seatLabel ?? '');
+    });
+  final out = <({MyTicket ticket, bool startsTable})>[];
+  var emitted = false;
+  for (final x in tickets) {
+    if (x.wholeTable == null) {
+      out.add((ticket: x, startsTable: false));
+    } else if (!emitted) {
+      emitted = true;
+      String? last;
+      for (final y in tables) {
+        out.add((ticket: y, startsTable: y.wholeTable!.key != last));
+        last = y.wholeTable!.key;
+      }
+    }
+  }
+  return out;
+}
+
+/// Compares text so that numbers inside it count by value: "Seat 2" before "Seat 10".
+int naturalCompare(String a, String b) {
+  final re = RegExp(r'\d+|\D+');
+  final pa = re.allMatches(a).map((m) => m[0]!).toList(), pb = re.allMatches(b).map((m) => m[0]!).toList();
+  for (var i = 0; i < pa.length && i < pb.length; i++) {
+    final x = pa[i], y = pb[i];
+    final nx = int.tryParse(x), ny = int.tryParse(y);
+    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  return pa.length.compareTo(pb.length);
 }
 
 class _TicketRow extends ConsumerWidget {
@@ -194,8 +239,6 @@ class _TicketRow extends ConsumerWidget {
               Text(pickLang(lang, ticket.ticketTypeName, ticket.ticketTypeNameMy), style: theme.textTheme.bodyMedium),
               if (ticket.seatText(lang) != null)
                 Text(ticket.seatText(lang)!, key: Key('seat-${ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
-              if (ticket.wholeTable != null)
-                Text(wholeTableText(t, ticket.wholeTable!, lang), key: Key('wholeTable-${ticket.id}'), style: theme.textTheme.bodySmall),
               if (ticket.groups.isNotEmpty)
                 Padding(padding: const EdgeInsets.only(top: 4), child: GroupChips(key: Key('ticketGroups-${ticket.id}'), groups: ticket.groups, lang: lang)),
               if (ticket.isComplimentary)

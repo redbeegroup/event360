@@ -177,6 +177,7 @@
   "seatsJustTaken": "ယခုပင် ယူသွားပြီ - {seats}။ သင့်ရွေးချယ်မှုမှ ဖယ်ထားပါသည်။ ဆက်သွားရန် အခြားခုံများ ရွေးပါ။",
   "seatNotAvailable": "ဤခုံ မရနိုင်ပါ",
   "seatsChosen": "ခုံ {n} ခု",
+  "moreSeats": "နောက်ထပ် {n} ခု",
   "legendYours": "သင်ရွေးထား",
   "legendTaken": "ယူပြီး",
   "legendWheelchair": "ဘီးတပ်ကုလားထိုင် နေရာ",

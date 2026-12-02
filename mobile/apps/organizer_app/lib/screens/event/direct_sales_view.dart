@@ -92,7 +92,7 @@ class _DirectSalesViewState extends ConsumerState<DirectSalesView> {
   }
 
   Widget _tile(BuildContext context, L10n t, ThemeData theme, String lang, DirectSale s) {
-    final seats = [for (final x in s.seats) pickLang(lang, x.label, x.labelMy)].join(' · ');
+    final seats = compactSeatLines(t, s, lang).join('; ');
     final outcome = s.cancelOutcome == 'ON_HOLD' ? t.directOutcomeOnHold : s.cancelOutcome == 'ON_SALE' ? t.directOutcomeOnSale : null;
     final small = theme.textTheme.bodySmall;
     final card = Container(
@@ -105,7 +105,12 @@ class _DirectSalesViewState extends ConsumerState<DirectSalesView> {
         if (s.buyerPhone.isNotEmpty) Text(s.buyerPhone, style: small),
         const SizedBox(height: 4),
         Text(t.tablesAndPlaces(s.tables, formatAmount(s.tables, lang), s.places, formatAmount(s.places, lang)), style: theme.textTheme.bodyMedium),
-        if (seats.isNotEmpty) Text(seats, style: small, maxLines: 3, overflow: TextOverflow.ellipsis),
+        if (seats.isNotEmpty)
+          InkWell(
+            key: Key('directSeats-${s.orderId}'),
+            onTap: () => showDialog<void>(context: context, builder: (_) => _SeatsDialog(sale: s)),
+            child: Text(seats, style: small, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ),
         const SizedBox(height: 4),
         Text('${t.directAmountLine(formatMmk(s.amountMmk, lang))} · ${methodText(t, s.method)}', key: Key('directAmount-${s.orderId}'), style: theme.textTheme.bodyMedium),
         if (s.feeBp > 0) Text(t.directFeeLine(formatMmk(s.feeMmk, lang), formatMmk(s.listedPriceMmk, lang)), key: Key('directFee-${s.orderId}'), style: small),
@@ -155,6 +160,10 @@ class _CancelDialogState extends State<_CancelDialog> {
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.plain ? t.directCancelAskPlain : t.directCancelAsk, key: const Key('directCancelAsk')),
+          if (widget.sale.seats.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _SeatLabels(sale: widget.sale),
+          ],
           if (!widget.plain) ...[
             const SizedBox(height: 8),
             choice('ON_SALE', t.directBackOnSale),
@@ -166,6 +175,57 @@ class _CancelDialogState extends State<_CancelDialog> {
         TextButton(key: const Key('directKeep'), onPressed: () => Navigator.of(context).pop(), child: Text(t.directKeepSale)),
         FilledButton(key: const Key('directCancelConfirm'), style: compactFilled, onPressed: _outcome == null ? null : () => Navigator.of(context).pop(_outcome), child: Text(t.directCancelSale)),
       ],
+    );
+  }
+}
+
+final _tableWord = RegExp(r'Table|စားပွဲ');
+
+/// The places of a sale in a short form: a whole table as "Ballroom · Table 12 (10 places)", loose seats of one row or table as
+/// "Stalls · Row A · Seats 3, 4". The server labels are "Section · Row or Table · Seat n"; the number of whole tables is
+/// [DirectSale.tables], taken from the biggest groups that are tables. The full labels are in [_SeatsDialog].
+List<String> compactSeatLines(L10n t, DirectSale s, String lang) {
+  final groups = <String, List<String>>{};
+  for (final x in s.seats) {
+    final parts = pickLang(lang, x.label, x.labelMy).split(' · ');
+    final name = parts.length > 1 ? parts.sublist(0, parts.length - 1).join(' · ') : '';
+    final last = parts.last;
+    final number = last.contains(' ') ? last.substring(last.lastIndexOf(' ') + 1) : last;
+    groups.putIfAbsent(name, () => []).add(number);
+  }
+  final tableNames = [for (final e in groups.entries) if (e.value.length > 1 && _tableWord.hasMatch(e.key)) e.key]
+    ..sort((a, b) => groups[b]!.length.compareTo(groups[a]!.length));
+  final whole = tableNames.take(s.tables).toSet();
+  return [
+    for (final e in groups.entries)
+      if (whole.contains(e.key))
+        t.directTableLine(e.key, e.value.length, formatAmount(e.value.length, lang))
+      else
+        t.directSeatsLine(e.key, e.value.length, e.value.join(', ')),
+  ];
+}
+
+class _SeatLabels extends StatelessWidget {
+  const _SeatLabels({required this.sale});
+  final DirectSale sale;
+  @override
+  Widget build(BuildContext context) {
+    final lang = Localizations.localeOf(context).languageCode;
+    return Text([for (final x in sale.seats) pickLang(lang, x.label, x.labelMy)].join('\n'), key: const Key('directSeatsFull'), style: Theme.of(context).textTheme.bodySmall);
+  }
+}
+
+class _SeatsDialog extends StatelessWidget {
+  const _SeatsDialog({required this.sale});
+  final DirectSale sale;
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    return AlertDialog(
+      key: const Key('directSeatsDialog'),
+      title: Text(t.directSeatsTitle),
+      content: SingleChildScrollView(child: _SeatLabels(sale: sale)),
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(t.done))],
     );
   }
 }

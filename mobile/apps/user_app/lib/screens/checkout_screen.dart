@@ -124,11 +124,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
     }
   }
 
-  String _left(DateTime until) {
-    final d = until.difference(DateTime.now().toUtc());
-    if (d.isNegative) return '0:00';
-    return '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
-  }
+  String _left(DateTime until, String lang) => formatClock(until.difference(DateTime.now().toUtc()).inSeconds, lang);
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +187,23 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
                     ]),
                   )
                 else
-                  Text(t.orderSummary('${i.quantity}', pickLang(lang, i.name, i.nameMy)), style: theme.textTheme.bodyLarge),
+                  Padding(
+                    key: Key('orderLine-${i.ticketTypeId}'),
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(t.orderSummary('${i.quantity}', pickLang(lang, i.name, i.nameMy)), style: theme.textTheme.bodyLarge),
+                      // Which places, for seats picked one by one (a few, then "+N more")
+                      if (i.seats.isNotEmpty)
+                        Text(
+                          key: Key('orderSeats-${i.ticketTypeId}'),
+                          [
+                            ...i.seats.take(4).map((x) => pickLang(lang, x.label, x.labelMy)),
+                            if (i.seats.length > 4) t.moreSeats(i.seats.length - 4),
+                          ].join(', '),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                    ]),
+                  ),
               if (o.discountMmk > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -213,7 +225,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
                   child: Row(children: [
                     Icon(Icons.timer_outlined, size: 18, color: theme.colorScheme.primary),
                     const SizedBox(width: 6),
-                    Flexible(child: Text(t.holdExpiresIn(_left(o.holdExpiresAt!)), key: const Key('countdown'), style: theme.textTheme.titleSmall)), // wraps on a narrow phone (Myanmar)
+                    Flexible(child: Text(t.holdExpiresIn(_left(o.holdExpiresAt!, lang)), key: const Key('countdown'), style: theme.textTheme.titleSmall)), // wraps on a narrow phone (Myanmar)
                   ]),
                 ),
             ]),

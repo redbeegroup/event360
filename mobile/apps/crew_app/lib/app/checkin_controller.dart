@@ -206,10 +206,11 @@ class CheckinController extends Notifier<CheckinState> {
     if (claims == null) return ScanOutcome(result: 'INVALID', offline: true);
     if (claims.eventId != _eventId) return ScanOutcome(result: 'WRONG_EVENT', offline: true);
     final t = m.tickets.where((x) => x.id == claims.ticketId).firstOrNull;
-    if (t != null && t.version != claims.version) return ScanOutcome(result: 'INVALID', reason: 'outdated_qr', offline: true);
+    // A ticket that is no longer valid says so, even when the QR shown is also an old one
     if (t != null && ['VOID', 'REFUNDED', 'TRANSFERRED'].contains(t.status)) {
       return ScanOutcome(result: t.status, ticket: _ticketFromManifest(t), offline: true);
     }
+    if (t != null && t.version != claims.version) return ScanOutcome(result: 'INVALID', reason: 'outdated_qr', offline: true);
     final already = state.localChecked[claims.ticketId] ?? (t?.status == 'CHECKED_IN' ? (t?.checkedInAt ?? at) : null);
     if (already != null) {
       return ScanOutcome(result: 'ALREADY_CHECKED_IN', ticket: t == null ? null : _ticketFromManifest(t, checkedAt: already), offline: true);

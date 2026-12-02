@@ -2105,6 +2105,24 @@ abstract class L10n {
     String placesText,
   );
 
+  /// No description provided for @directTableLine.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} ({places, plural, =1{1 place} other{{placesText} places}})'**
+  String directTableLine(String name, int places, String placesText);
+
+  /// No description provided for @directSeatsLine.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} · {count, plural, =1{Seat} other{Seats}} {numbers}'**
+  String directSeatsLine(String name, int count, String numbers);
+
+  /// No description provided for @directSeatsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Places in this sale'**
+  String get directSeatsTitle;
+
   /// No description provided for @revokeWholeTable.
   ///
   /// In en, this message translates to:

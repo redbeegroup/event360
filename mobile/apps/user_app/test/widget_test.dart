@@ -2029,7 +2029,7 @@ void main() {
       ];
     });
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('သင့်အတွက် လက်မှတ်များ စောင့်နေသည် — 10:00 ကျန်သည်'), findsOneWidget);
+    expect(find.text('သင့်အတွက် လက်မှတ်များ စောင့်နေသည် — ၁၀:၀၀ ကျန်သည်'), findsOneWidget);
     GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/tickets');
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));

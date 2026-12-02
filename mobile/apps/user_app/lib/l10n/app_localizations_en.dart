@@ -618,7 +618,18 @@ class L10nEn extends L10n {
 
   @override
   String seatsChosen(int n) {
-    return '$n seats';
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n seats',
+      one: '1 seat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String moreSeats(int n) {
+    return '+$n more';
   }
 
   @override

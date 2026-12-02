@@ -25,7 +25,7 @@ class PaymentAction {
 }
 
 class OrderLine {
-  OrderLine({required this.ticketTypeId, required this.name, this.nameMy, required this.quantity, required this.unitPriceMmk, this.unit = 'SEAT', this.tables = const []});
+  OrderLine({required this.ticketTypeId, required this.name, this.nameMy, required this.quantity, required this.unitPriceMmk, this.unit = 'SEAT', this.tables = const [], this.seats = const []});
   final String ticketTypeId;
   final String name;
   final String? nameMy;
@@ -43,6 +43,9 @@ class OrderLine {
   final List<TableRef> tables;
   bool get isTables => unit == 'TABLE';
 
+  /// The places of this line as the server names them (empty for a standing line, or from an API that does not send them).
+  final List<({String seatKey, String label, String? labelMy})> seats;
+
   /// Places across the tables of this line.
   int get tablePlaces => tables.fold(0, (s, t) => s + t.places);
   factory OrderLine.fromJson(Map<String, dynamic> j) => OrderLine(
@@ -53,6 +56,10 @@ class OrderLine {
         unitPriceMmk: (j['unitPriceMmk'] as num).toInt(),
         unit: j['unit'] as String? ?? 'SEAT',
         tables: ((j['tables'] as List?) ?? const []).map((x) => tableRefFromJson(x as Map<String, dynamic>)).toList(),
+        seats: [
+          for (final x in ((j['seats'] as List?) ?? const []).whereType<Map<String, dynamic>>())
+            (seatKey: x['seatKey'] as String, label: x['label'] as String? ?? x['seatKey'] as String, labelMy: x['labelMy'] as String?),
+        ],
       );
 }
 

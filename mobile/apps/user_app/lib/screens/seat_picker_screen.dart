@@ -644,8 +644,9 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
               onTableTap: _toggleTable,
               overlayBuilder: (context, scale) => scale >= kSeatTapScale
                   ? const SizedBox.shrink()
+                  // At the bottom edge: the section names are drawn along the top of the map, and the hint must not hide them
                   : Positioned(
-                      top: 8,
+                      bottom: 8,
                       left: 12,
                       right: 12,
                       child: IgnorePointer(
@@ -841,8 +842,10 @@ class _BottomBar extends StatelessWidget {
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t.tapSeatHint, style: theme.textTheme.bodyMedium))
           else
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 76),
+              // Room for three rows of chips at normal text; at large text the whole part above the buttons scrolls, so no cap
+              constraints: BoxConstraints(maxHeight: large ? double.infinity : 124),
               child: SingleChildScrollView(
+                key: const Key('selectionChips'),
                 child: Wrap(spacing: 6, runSpacing: 0, children: [
                   for (final c in chips)
                     InputChip(

@@ -38,4 +38,18 @@ void main() {
       expect(taps, 2);
     });
   }
+
+  testWidgets('a chip without a handler is disabled but still readable when selected', (tester) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(MaterialApp(
+      theme: Event360Theme.light(),
+      home: Scaffold(body: Builder(builder: (c) {
+        ctx = c;
+        return selectChip(c, key: const Key('d'), label: const Text('Cash'), selected: true, onSelected: null);
+      })),
+    ));
+    final chip = tester.widget<ChoiceChip>(find.byKey(const Key('d')));
+    expect(chip.onSelected, isNull);
+    expect(chip.labelStyle!.color, Theme.of(ctx).colorScheme.onPrimary);
+  });
 }

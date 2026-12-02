@@ -1198,6 +1198,31 @@ class L10nEn extends L10n {
   }
 
   @override
+  String directTableLine(String name, int places, String placesText) {
+    String _temp0 = intl.Intl.pluralLogic(
+      places,
+      locale: localeName,
+      other: '$placesText places',
+      one: '1 place',
+    );
+    return '$name ($_temp0)';
+  }
+
+  @override
+  String directSeatsLine(String name, int count, String numbers) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Seats',
+      one: 'Seat',
+    );
+    return '$name · $_temp0 $numbers';
+  }
+
+  @override
+  String get directSeatsTitle => 'Places in this sale';
+
+  @override
   String get revokeWholeTable => 'Revoke whole table';
 
   @override

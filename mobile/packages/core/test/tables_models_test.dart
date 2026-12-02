@@ -189,12 +189,30 @@ void main() {
       expect(l.isTables, isTrue);
     });
 
+    test('an order line carries the names of its places', () {
+      final o = Order.fromJson(order([
+        {
+          'ticketTypeId': 'a',
+          'name': 'Stalls',
+          'quantity': 2,
+          'unitPriceMmk': 5000,
+          'seats': [
+            {'seatKey': 'A:1:1', 'label': 'Stalls · Row A · Seat 1', 'labelMy': 'x'},
+            {'seatKey': 'A:1:2'},
+          ],
+        },
+      ]));
+      expect(o.items.single.seats.map((s) => s.label), ['Stalls · Row A · Seat 1', 'A:1:2']);
+      expect(o.items.single.seats.first.labelMy, 'x');
+    });
+
     test('a line without the keys is by the seat', () {
       final o = Order.fromJson(order([
         {'ticketTypeId': 'a', 'name': 'General', 'quantity': 2, 'unitPriceMmk': 5000},
       ]));
       expect(o.items.single.unit, 'SEAT');
       expect(o.items.single.tables, isEmpty);
+      expect(o.items.single.seats, isEmpty);
       expect(o.items.single.isTables, isFalse);
     });
   });

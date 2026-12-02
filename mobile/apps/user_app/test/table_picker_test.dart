@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:user_app/app/format.dart' show formatClock;
 import 'package:user_app/app/providers.dart';
 import 'package:user_app/main.dart';
 import 'package:user_app/app/push.dart';
@@ -14,6 +15,7 @@ import 'package:user_app/l10n/app_localizations_en.dart';
 import 'package:user_app/l10n/app_localizations_my.dart';
 import 'package:user_app/screens/checkout_screen.dart' show openPaymentUrlProvider;
 import 'package:user_app/screens/seat_picker_screen.dart';
+import 'package:user_app/screens/tickets_screen.dart' show orderedTickets;
 
 import 'widget_test.dart' show FakeApi, openedUrls, phoneScreen;
 
@@ -199,7 +201,7 @@ void main() {
     await tapPlace(tester, 'T:4:2');
     expect(find.byKey(const Key('chip-T:4:2')), findsOneWidget);
     expect(find.text('Ballroom · Table 4 · Seat 2'), findsOneWidget);
-    expect(find.text('1 seats · Total'), findsOneWidget);
+    expect(find.text('1 seat · Total'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('seatTotal'))).data, '20,000 MMK');
     await tapTable(tester, 4); // the body of a by-the-seat table does nothing
     expect(find.byKey(const Key('chip-T:4:2')), findsOneWidget);
@@ -316,7 +318,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  Map<String, dynamic> tableTicket({int n = 3, bool directSale = false, int? price = 500000, String id = 'ticket-table-0001'}) => {
+  Map<String, dynamic> tableTicket({int n = 3, bool directSale = false, int? price = 500000, String id = 'ticket-table-0001', int table = 12}) => {
         'id': id,
         'status': 'VALID',
         'ticketType': {'id': 'tt-table', 'name': 'Gold table', 'nameMy': 'ရွှေစားပွဲ', 'priceMmk': 0},
@@ -331,20 +333,20 @@ void main() {
           'organization': 'Yangon Live',
         },
         'qr': 'eyJ0aWQiOiJ0In0.c2ln',
-        'seatKey': 'T:12:$n',
-        'seatLabel': 'Ballroom · Table 12 · Seat $n',
-        'seatLabelMy': 'ခန်းမ · စားပွဲ 12 · ခုံ $n',
+        'seatKey': 'T:$table:$n',
+        'seatLabel': 'Ballroom · Table $table · Seat $n',
+        'seatLabelMy': 'ခန်းမ · စားပွဲ $table · ခုံ $n',
         'isComplimentary': false,
         'canCancel': false,
         'canTransfer': false,
-        'wholeTable': {'key': 'T:12', 'label': 'Ballroom · Table 12', 'labelMy': 'ခန်းမ · စားပွဲ 12', 'places': 10, 'priceMmk': price},
+        'wholeTable': {'key': 'T:$table', 'label': 'Ballroom · Table $table', 'labelMy': 'ခန်းမ · စားပွဲ $table', 'places': 10, 'priceMmk': price},
         if (directSale) 'directSale': true,
       };
 
   testWidgets('ticket shows table and seat, whole table price; direct sale no price', (tester) async {
     await pumpTables(tester, route: '/tickets', setup: (a) => a.extraTickets = [
           tableTicket(),
-          tableTicket(n: 4, directSale: true, price: null, id: 'ticket-table-0002'),
+          tableTicket(n: 4, directSale: true, price: null, id: 'ticket-table-0002', table: 13),
         ]);
     // the list
     expect(find.text('Ballroom · Table 12 · Seat 3'), findsOneWidget);
@@ -360,7 +362,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ticketRow-ticket-table-0002')));
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.byKey(const Key('ticketSeat'))).data, 'Ballroom · Table 12 · Seat 4');
+    expect(tester.widget<Text>(find.byKey(const Key('ticketSeat'))).data, 'Ballroom · Table 13 · Seat 4');
     expect(tester.widget<Text>(find.byKey(const Key('ticketWholeTable'))).data, 'Whole table');
     expect(find.textContaining('MMK'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -610,4 +612,125 @@ void main() {
       });
     }
   }
+
+  test('the picker summary counts in proper English', () {
+    final t = L10nEn();
+    expect(t.seatsChosen(1), '1 seat');
+    expect(t.seatsChosen(2), '2 seats');
+    expect(t.tablesChosen(1), '1 table');
+    expect(t.tablesChosen(2), '2 tables');
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('three chips are not cut off by Add promo code at text scale $scale', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpTables(tester);
+      tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+      await tester.pumpAndSettle();
+      await zoomIn(tester);
+      await tapTable(tester, 1);
+      await tapTable(tester, 2);
+      await tapPlace(tester, 'T:4:1');
+      await tester.pumpAndSettle();
+      final tray = tester.getRect(find.byKey(const Key('selectionChips')));
+      final promo = find.byKey(const Key('addPromo'));
+      if (scale == 1.0) {
+        expect(tester.getRect(promo).top, greaterThanOrEqualTo(tray.bottom), reason: 'the promo button is below the chips');
+        for (final k in ['chip-T:1', 'chip-T:2', 'chip-T:4:1']) {
+          final r = tester.getRect(find.byKey(Key(k)));
+          expect(r.bottom, lessThanOrEqualTo(tray.bottom + 0.5), reason: '$k is whole inside the chip area');
+          expect(r.top, greaterThanOrEqualTo(tray.top - 0.5));
+        }
+      } else {
+        // Large text: the part above the buttons scrolls, the chips are never under the promo button
+        await tester.ensureVisible(find.byKey(const Key('chip-T:4:1')));
+        await tester.pumpAndSettle();
+        final r = tester.getRect(find.byKey(const Key('chip-T:4:1')));
+        expect(r.overlaps(tester.getRect(promo)), isFalse);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('the zoom hint sits at the bottom of the map, clear of the section names, and goes once zoomed in', (tester) async {
+    await pumpTables(tester);
+    final map = tester.getRect(find.byKey(const Key('seatMap')));
+    final mapBox = tester.getRect(find.byType(SeatMapView));
+    final hint = tester.getRect(find.byKey(const Key('zoomHint')));
+    expect(hint.top, greaterThan(mapBox.center.dy), reason: 'in the lower half, not over the section names along the top');
+    expect(hint.bottom, lessThanOrEqualTo(mapBox.bottom));
+    expect(map.isEmpty, isFalse);
+    await zoomIn(tester);
+    expect(find.byKey(const Key('zoomHint')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('checkout names the places of by-the-seat lines, a few then +N more', (tester) async {
+    await pumpTables(tester, route: '/checkout/ord-1', setup: (a) {
+      final o = tableOrder();
+      (o['items'] as List<Map<String, dynamic>>)[1]['seats'] = [
+        for (var n = 1; n <= 6; n++) {'seatKey': 'T:4:$n', 'label': 'Ballroom · Table 4 · Seat $n', 'labelMy': 'ခန်းမ · စားပွဲ 4 · ခုံ $n'},
+      ];
+      (o['items'] as List<Map<String, dynamic>>)[1]['quantity'] = 6;
+      a.orders['ord-1'] = o;
+    });
+    expect(find.byKey(const Key('orderSeats-tt-garden')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('orderSeats-tt-garden'))).data,
+        'Ballroom · Table 4 · Seat 1, Ballroom · Table 4 · Seat 2, Ballroom · Table 4 · Seat 3, Ballroom · Table 4 · Seat 4, +2 more');
+    expect(find.byKey(const Key('orderSeats-tt-table')), findsNothing, reason: 'whole tables are named as tables');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('checkout names the one place of a single seat', (tester) async {
+    await pumpTables(tester, route: '/checkout/ord-1', setup: (a) {
+      final o = tableOrder();
+      (o['items'] as List<Map<String, dynamic>>)[1]['seats'] = [
+        {'seatKey': 'T:4:2', 'label': 'Ballroom · Table 4 · Seat 2'},
+      ];
+      a.orders['ord-1'] = o;
+    });
+    expect(tester.widget<Text>(find.byKey(const Key('orderSeats-tt-garden'))).data, 'Ballroom · Table 4 · Seat 2');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('orderedTickets: a table by table then place number, other tickets keep their place', () {
+    MyTicket tk(int n, {int table = 12}) => MyTicket.fromApi(tableTicket(n: n, id: 'k$table-$n', table: table));
+    final plain = MyTicket.fromApi({...tableTicket(id: 'plain')..remove('wholeTable'), 'seatKey': null, 'seatLabel': null});
+    final out = orderedTickets([plain, tk(10), tk(2, table: 13), tk(1), tk(3, table: 2), tk(2)]);
+    expect(out.map((x) => x.ticket.id), ['plain', 'k2-3', 'k12-1', 'k12-2', 'k12-10', 'k13-2']);
+    expect(out.map((x) => x.startsTable), [false, true, true, false, false, true]);
+    // The saved copy is the same tickets written and read back: same order
+    final saved = [for (final x in [tk(10), tk(2), tk(1)]) MyTicket.fromJson(x.toJson())];
+    expect(orderedTickets(saved).map((x) => x.ticket.id), ['k12-1', 'k12-2', 'k12-10']);
+  });
+
+  testWidgets('tickets list: places of a table in natural order, its Whole table line once above them', (tester) async {
+    await pumpTables(tester, route: '/tickets', setup: (a) => a.extraTickets = [for (var n = 10; n >= 1; n--) tableTicket(n: n, id: 'tk-$n')]);
+    expect(find.textContaining('Whole table'), findsOneWidget);
+    expect(find.byKey(const Key('wholeTable-tk-1')), findsOneWidget, reason: 'above the first place');
+    final header = tester.getTopLeft(find.byKey(const Key('wholeTable-tk-1'))).dy;
+    final ys = [for (var n = 1; n <= 10; n++) tester.getTopLeft(find.byKey(Key('ticketRow-tk-$n'))).dy];
+    expect(ys.first, greaterThan(header));
+    for (var i = 1; i < ys.length; i++) {
+      expect(ys[i], greaterThan(ys[i - 1]), reason: 'place ${i + 1} comes after place $i');
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('clock text follows the language digits', () {
+    expect(formatClock(596, 'en'), '9:56');
+    expect(formatClock(596, 'my'), '၉:၅၆');
+    expect(formatClock(596, 'en', padMinutes: true), '09:56');
+    expect(formatClock(596, 'my', padMinutes: true), '၀၉:၅၆');
+    expect(formatClock(-5, 'en'), '0:00');
+  });
+
+  testWidgets('the checkout hold timer is in Myanmar digits in Myanmar', (tester) async {
+    await pumpTables(tester, lang: 'my', route: '/checkout/ord-1', setup: (a) => a.orders['ord-1'] = tableOrder());
+    final text = tester.widget<Text>(find.byKey(const Key('countdown'))).data!;
+    expect(RegExp('[0-9]').hasMatch(text), isFalse, reason: text);
+    expect(RegExp('[၀-၉]').hasMatch(text), isTrue, reason: text);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

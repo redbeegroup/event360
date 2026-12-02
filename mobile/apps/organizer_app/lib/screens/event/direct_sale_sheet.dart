@@ -3,6 +3,7 @@ import 'package:event360_ui/event360_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../app/errors.dart';
 import '../../app/format.dart';
@@ -38,12 +39,8 @@ String methodText(L10n t, String m) => switch (m) {
       _ => t.dsMethodOTHER,
     };
 
-/// "3" or "2.5": a rate in basis points as a percentage.
-String rateText(int bp) {
-  if (bp % 100 == 0) return '${bp ~/ 100}';
-  final s = (bp / 100).toStringAsFixed(2);
-  return s.endsWith('0') ? s.substring(0, s.length - 1) : s;
-}
+/// "3" or "2.5": a rate in basis points as a percentage, in the language's own digits (Myanmar digits in Burmese, as prices are).
+String rateText(int bp, [String lang = 'en']) => NumberFormat('#0.##', lang == 'my' ? 'my' : 'en').format(bp / 100);
 
 /// The amount typed as whole kyats (commas and spaces allowed), or null.
 int? parseKyats(String input) {
@@ -231,11 +228,12 @@ class _DirectSaleSheetState extends ConsumerState<DirectSaleSheet> {
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 4, children: [
           for (final m in _methods)
-            ChoiceChip(
+            selectChip(
+              context,
               key: Key('dsMethod-$m'),
               label: Text(methodText(t, m)),
               selected: _method == m,
-              onSelected: _busy ? null : (_) => setState(() => _method = m),
+              onSelected: _busy ? null : () => setState(() => _method = m),
             ),
         ]),
         const SizedBox(height: 12),
@@ -269,7 +267,7 @@ class _DirectSaleSheetState extends ConsumerState<DirectSaleSheet> {
         const Divider(height: 20),
         _row(context, 'dsListed', t.directListed, formatMmk(p.listedPriceMmk, lang)),
         if (p.feeBp > 0) ...[
-          _row(context, 'dsRate', t.directRate, t.directRateValue(rateText(p.feeBp))),
+          _row(context, 'dsRate', t.directRate, t.directRateValue(rateText(p.feeBp, lang))),
           _row(context, 'dsFee', t.directFee, formatMmk(p.feeMmk, lang), bold: true),
         ] else
           _row(context, 'dsFee', t.directFee, t.directNoFee, bold: true),

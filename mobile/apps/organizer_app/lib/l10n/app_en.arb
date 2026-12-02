@@ -709,6 +709,23 @@
       }
     }
   },
+  "directTableLine": "{name} ({places, plural, =1{1 place} other{{placesText} places}})",
+  "@directTableLine": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "places": {"type": "int"},
+      "placesText": {"type": "String"}
+    }
+  },
+  "directSeatsLine": "{name} · {count, plural, =1{Seat} other{Seats}} {numbers}",
+  "@directSeatsLine": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "count": {"type": "int"},
+      "numbers": {"type": "String"}
+    }
+  },
+  "directSeatsTitle": "Places in this sale",
   "revokeWholeTable": "Revoke whole table",
   "revokeWholeConfirm": "Revoke all {count} guest tickets of {table}?",
   "@revokeWholeConfirm": {

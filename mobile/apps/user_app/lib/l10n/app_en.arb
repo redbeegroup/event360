@@ -344,8 +344,16 @@
     }
   },
   "seatNotAvailable": "That seat isn't available",
-  "seatsChosen": "{n} seats",
+  "seatsChosen": "{n, plural, =1{1 seat} other{{n} seats}}",
   "@seatsChosen": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "moreSeats": "+{n} more",
+  "@moreSeats": {
     "placeholders": {
       "n": {
         "type": "int"

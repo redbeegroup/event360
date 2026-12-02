@@ -1154,6 +1154,19 @@ class L10nMy extends L10n {
   }
 
   @override
+  String directTableLine(String name, int places, String placesText) {
+    return '$name (ခုံ $placesText ခု)';
+  }
+
+  @override
+  String directSeatsLine(String name, int count, String numbers) {
+    return '$name · ခုံ $numbers';
+  }
+
+  @override
+  String get directSeatsTitle => 'ဤရောင်းချမှုပါ ခုံများ';
+
+  @override
   String get revokeWholeTable => 'စားပွဲတစ်လုံးလုံး ပယ်ဖျက်မည်';
 
   @override

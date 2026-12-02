@@ -1174,8 +1174,14 @@ abstract class L10n {
   /// No description provided for @seatsChosen.
   ///
   /// In en, this message translates to:
-  /// **'{n} seats'**
+  /// **'{n, plural, =1{1 seat} other{{n} seats}}'**
   String seatsChosen(int n);
+
+  /// No description provided for @moreSeats.
+  ///
+  /// In en, this message translates to:
+  /// **'+{n} more'**
+  String moreSeats(int n);
 
   /// No description provided for @legendYours.
   ///

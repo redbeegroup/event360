@@ -11,6 +11,8 @@ import 'package:organizer_app/app/push.dart';
 import 'package:organizer_app/app/retry.dart';
 import 'package:organizer_app/l10n/app_localizations.dart';
 import 'package:organizer_app/main.dart';
+import 'package:organizer_app/screens/event/direct_sale_sheet.dart' show rateText;
+import 'package:organizer_app/screens/event/direct_sales_view.dart' show compactSeatLines;
 import 'package:organizer_app/screens/event/seats_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -758,4 +760,84 @@ void main() {
       });
     }
   }
+
+  testWidgets('the chosen payment method chip has readable white text on the fill', (tester) async {
+    await openSeats(tester);
+    await tapPlace(tester, 'B:T1:1');
+    await tester.tap(key('seatsDirectSale'));
+    await tester.pumpAndSettle();
+    await tapVisible(tester, 'dsMethod-BANK_TRANSFER');
+    final on = tester.widget<ChoiceChip>(key('dsMethod-BANK_TRANSFER'));
+    expect(on.selected, isTrue);
+    expect(on.labelStyle?.color, Colors.white);
+    expect(tester.widget<ChoiceChip>(key('dsMethod-CASH')).labelStyle, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  group('the list shows places compactly', () {
+    DirectSale sale(List<(String, String)> seats, int tables) => DirectSale.fromJson({
+          ...saleJson('x'),
+          'tables': tables,
+          'seats': [for (final (k, l) in seats) {'seatKey': k, 'label': l}],
+        });
+    final en = lookupL10n(const Locale('en'));
+
+    test('a whole table is one short line, loose seats list their numbers', () {
+      final s = sale([
+        for (var n = 1; n <= 10; n++) ('B:12:$n', 'Ballroom · Table 12 · Seat $n'),
+        ('S:A:3', 'Stalls · Row A · Seat 3'),
+        ('S:A:4', 'Stalls · Row A · Seat 4'),
+        ('S:B:9', 'Stalls · Row B · Seat 9'),
+      ], 1);
+      expect(compactSeatLines(en, s, 'en'), ['Ballroom · Table 12 (10 places)', 'Stalls · Row A · Seats 3, 4', 'Stalls · Row B · Seat 9']);
+    });
+
+    test('by-the-seat places of a table are not shown as a whole table', () {
+      final s = sale([('B:12:1', 'Ballroom · Table 12 · Seat 1'), ('B:12:2', 'Ballroom · Table 12 · Seat 2')], 0);
+      expect(compactSeatLines(en, s, 'en'), ['Ballroom · Table 12 · Seats 1, 2']);
+    });
+
+    testWidgets('a row is at most two lines; the full labels are in its detail', (tester) async {
+      await openSeats(tester, setup: (a) {
+        a.directRows = [
+          {
+            ...saleJson('big'),
+            'tables': 3,
+            'seats': [
+              for (final t in [10, 11, 12]) for (var n = 1; n <= 10; n++) {'seatKey': 'B:$t:$n', 'label': 'Ballroom · Table $t · Seat $n'},
+            ],
+          }
+        ];
+      });
+      await openDirectView(tester);
+      final text = tester.widget<Text>(find.descendant(of: key('directSeats-big'), matching: find.byType(Text)));
+      expect(text.maxLines, 2);
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.data, startsWith('Ballroom · Table 10 (10 places); '));
+      expect(find.text('Ballroom · Table 10 · Seat 1'), findsNothing);
+      await tester.tap(key('directSeats-big'));
+      await tester.pumpAndSettle();
+      expect(key('directSeatsDialog'), findsOneWidget);
+      expect(find.textContaining('Ballroom · Table 10 · Seat 1\n'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  test('the fee rate is in the language digits', () {
+    expect(rateText(250, 'en'), '2.5');
+    expect(rateText(300, 'en'), '3');
+    expect(rateText(250, 'my'), '၂.၅');
+    expect(rateText(300, 'my'), '၃');
+  });
+
+  testWidgets('the fee check shows the rate in Myanmar digits', (tester) async {
+    await openSeats(tester, lang: 'my', setup: (a) {});
+    await tapPlace(tester, 'B:T1:1');
+    await tester.tap(key('seatsDirectSale'));
+    await tester.pumpAndSettle();
+    await fillSale(tester);
+    await tapVisible(tester, 'dsCheck');
+    expect(tester.widget<Text>(key('dsRate')).data, 'သတ်မှတ်ဈေး၏ ၃%');
+    await tester.pumpWidget(const SizedBox());
+  });
 }

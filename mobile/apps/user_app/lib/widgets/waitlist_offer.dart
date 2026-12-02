@@ -19,11 +19,7 @@ import 'listed_notice.dart';
 const Duration kWaitlistPoll = Duration(seconds: 30);
 
 /// "23:41" for the time left until [end] (never negative).
-String countdownText(DateTime end, DateTime now) {
-  final left = end.difference(now);
-  final s = left.isNegative ? 0 : left.inSeconds;
-  return '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
-}
+String countdownText(DateTime end, DateTime now, [String lang = 'en']) => formatClock(end.difference(now).inSeconds, lang, padMinutes: true);
 
 /// Keeps `/me/waitlist` fresh for the whole app shell: when the app comes back to the foreground, and every 30 s while
 /// the buyer is in a line or holds an offer (so a new offer shows up without leaving the screen).
@@ -134,7 +130,7 @@ class _OfferBannerState extends ConsumerState<OfferBanner> with _Ticking<OfferBa
       }
       return const SizedBox.shrink();
     }
-    final label = t.offerBanner(countdownText(offer.offerExpiresAt!, offer.serverNow));
+    final label = t.offerBanner(countdownText(offer.offerExpiresAt!, offer.serverNow, ref.watch(langProvider)));
     return Padding(
       padding: widget.padding,
       child: Material(
@@ -280,7 +276,7 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
         const SizedBox(height: 4),
         Text('${pickLang(lang, e.eventTitle, e.eventTitleMy)} · ${pickLang(lang, e.ticketTypeName, e.ticketTypeNameMy)}', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
-        Text(live ? t.offerSheetHint(e.offeredQty, countdownText(e.offerExpiresAt!, e.serverNow)) : t.offerEnded, key: const Key('offerSheetHint')),
+        Text(live ? t.offerSheetHint(e.offeredQty, countdownText(e.offerExpiresAt!, e.serverNow, lang)) : t.offerEnded, key: const Key('offerSheetHint')),
         const SizedBox(height: 12),
         Row(children: [
           Expanded(child: Text(t.quantity)),
@@ -345,7 +341,7 @@ class _OfferCountdownState extends State<OfferCountdown> with _Ticking<OfferCoun
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            over ? t.offerEnded : t.reservedForYouLeft(countdownText(widget.entry.offerExpiresAt!, widget.entry.serverNow)),
+            over ? t.offerEnded : t.reservedForYouLeft(countdownText(widget.entry.offerExpiresAt!, widget.entry.serverNow, Localizations.localeOf(context).languageCode)),
             key: const Key('offerCountdown'),
             style: TextStyle(fontWeight: FontWeight.w700, color: theme.colorScheme.onPrimaryContainer),
           ),

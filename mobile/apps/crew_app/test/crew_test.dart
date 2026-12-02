@@ -48,6 +48,10 @@ class FakeCrewApi extends Event360Api {
   final MemoryTokenStore store;
   bool offline = false;
 
+  /// The version and status of the manifest's one ticket.
+  int manifestVersion = 1;
+  String manifestStatus = 'VALID';
+
   /// The event's conference guide is on: scan, search and the manifest carry groups.
   bool withGroups = false;
 
@@ -88,7 +92,7 @@ class FakeCrewApi extends Event360Api {
       ],
       if (withGroups) 'groups': crewGroupsJson,
       'tickets': [
-        {'id': 'aaaaaaaa-0000-0000-0000-000000000001', 'code': 'AAAAAAAA', 'tt': ttId, 'v': 1, 'status': 'VALID', 'holderName': 'Su Su', 'phoneLast4': '5678', 'checkedInAt': null, 'seat': 'Balcony · Row C · Seat 12', 'seatMy': 'ဝရန်တာ · အတန်း C · ခုံ 12', if (withGroups) 'groupIds': ['g-press', 'g-speakers']},
+        {'id': 'aaaaaaaa-0000-0000-0000-000000000001', 'code': 'AAAAAAAA', 'tt': ttId, 'v': manifestVersion, 'status': manifestStatus, 'holderName': 'Su Su', 'phoneLast4': '5678', 'checkedInAt': null, 'seat': 'Balcony · Row C · Seat 12', 'seatMy': 'ဝရန်တာ · အတန်း C · ခုံ 12', if (withGroups) 'groupIds': ['g-press', 'g-speakers']},
       ],
     });
   }
@@ -106,6 +110,8 @@ class FakeCrewApi extends Event360Api {
     if (qr == 'bad.qr') return ScanOutcome.fromJson({'result': 'INVALID', 'reason': 'signature', 'ticket': null});
     if (qr == 'wrong.qr') return ScanOutcome.fromJson({'result': 'WRONG_EVENT', 'ticket': null, 'otherEvent': {'title': 'Yangon International New Year Countdown Gala Night'}});
     if (qr == 'void.qr') return ScanOutcome.fromJson({'result': 'VOID', 'ticket': ticketJson('ffffffff-0000-0000-0000-000000000006', status: 'VOID')});
+    // The server answers with the ticket's real state when a ticket is no longer valid, even if the QR is also outdated
+    if (qr == 'cancelled-outdated.qr') return ScanOutcome.fromJson({'result': 'VOID', 'ticket': ticketJson('ffffffff-0000-0000-0000-000000000008', status: 'VOID')});
     if (qr == 'refunded.qr') return ScanOutcome.fromJson({'result': 'REFUNDED', 'ticket': ticketJson('ffffffff-0000-0000-0000-000000000007', status: 'REFUNDED')});
     return ScanOutcome.fromJson({
       'result': 'ACCEPTED',
@@ -314,6 +320,44 @@ void main() {
     expect(container.read(checkinProvider).pending, isEmpty);
     expect(find.byKey(const Key('attendance')), findsOneWidget);
     expect(find.text('12 / 40 checked in'), findsOneWidget);
+  });
+
+  testWidgets('a ticket of a cancelled sale reads as cancelled, not as an out-of-date QR (online)', (tester) async {
+    await pumpCrew(tester, prefs: readySession());
+    await typeScan(tester, 'cancelled-outdated.qr');
+    final t = await L10n.delegate.load(const Locale('en'));
+    expect(find.text(t.resultVoid), findsOneWidget);
+    expect(find.text(t.outdatedQr), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('offline: a ticket that is void in the manifest reads as void even when the QR is out of date; a valid ticket with an old QR still reads as out of date', (tester) async {
+    final (qr, key) = await tester.runAsync(() => signedQr('aaaaaaaa-0000-0000-0000-000000000001')) as (String, String);
+    final api = await pumpCrew(tester, prefs: readySession());
+    api.publicKey = key;
+    api.manifestVersion = 2; // the QR carries version 1
+    api.manifestStatus = 'VOID';
+    final container = ProviderScope.containerOf(tester.element(find.byType(CrewApp)));
+    await tester.runAsync(() => container.read(checkinProvider.notifier).refreshManifest());
+    await tester.pumpAndSettle();
+    api.offline = true;
+    final t = await L10n.delegate.load(const Locale('en'));
+    final out = (await tester.runAsync(() => container.read(checkinProvider.notifier).scan(qr)))!;
+    await tester.pumpAndSettle();
+    expect(out.result, 'VOID');
+    expect(find.text(t.resultVoid), findsOneWidget);
+    expect(find.text(t.outdatedQr), findsNothing);
+    // Valid ticket, old QR: unchanged
+    api.offline = false;
+    api.manifestStatus = 'VALID';
+    await tester.runAsync(() => container.read(checkinProvider.notifier).refreshManifest());
+    api.offline = true;
+    final out2 = (await tester.runAsync(() => container.read(checkinProvider.notifier).scan(qr)))!;
+    await tester.pumpAndSettle();
+    expect(out2.result, 'INVALID');
+    expect(out2.reason, 'outdated_qr');
+    expect(find.text(t.outdatedQr), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('scan result shows seat (online, and offline from the manifest)', (tester) async {
