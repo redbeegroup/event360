@@ -1,6 +1,42 @@
 # Table seating — design (project 1 of 3)
 
-Date: 2026-12-02. Status: approved by the owner; build in progress.
+Date: 2026-12-02. Status: approved and built.
+
+Changes during the build:
+- **Cancelling a direct sale.** An organizer can cancel one only before the event starts, or when the event itself
+  was cancelled before its start (the design allowed it until someone was checked in). Otherwise guests could
+  enter unscanned and the fee be taken back afterwards. The platform admin can cancel any direct sale at any time
+  (the design said owners and managers only); it is the way out for a mistake found after the event, and the log
+  says an admin did it. Events cancelled before this release have no recorded cancel time, so only the admin can
+  cancel their direct sales after the start date.
+- **Recording a direct sale** is refused once the event's end time has passed.
+- **Fee avoidance stays possible and is made visible.** The fee is on the listed price, as decided; an organizer
+  can lower the listed price first (a free type, a temporary price on an unpublished event). The admin sees each
+  direct sale typed above its listed price marked, and a count per organizer.
+- **Whole or by the seat is the ticket type's unit**, as designed; the "price per table" tick shows only when the
+  event's map has tables, and the number of tables of a table type comes from the tables assigned to it.
+- **The public website** was missing from the design: it now draws tables and says "per table".
+- **Older installed apps** show the name of a tables area over empty space and list a table ticket type on the
+  event page without "per table"; they cannot buy tables. No wrong seat is possible (row seats keep their place
+  in the seat list). A table ticket type not yet placed on any table reads as sold out everywhere.
+- **Limits:** up to 48 places per order when whole tables are in it, 20 otherwise; "pick for me" never offers
+  more tables than one order can hold.
+- **Door staff:** scanning the old QR of a cancelled ticket now says the ticket is cancelled instead of "out of
+  date" (also for removed guest tickets). A QR that is old because the ticket was passed on still says out of date.
+- **Guest tickets on a whole table** show as one row with one "Revoke whole table".
+- **Notices about the event** (cancelled, changed) text every ticket holder as before, direct-sale buyers
+  included; the direct sale itself sends no text.
+- **Tables are moved in the editor by typing their position**, not by dragging.
+- A second database change records when an event was cancelled and adds an index for the whole-table check.
+- Run-through on a local copy only; screenshots in `docs/design/table-seating/`.
+
+Known and left for later: once a table or direct sale exists, the server cannot be rolled back to the version
+before this one (fix forward); the organizer's payout history shows payments made to Event 360 as one total, not
+one line each; whole-table selection logic exists three times (portal, buyer app, organizer app); guest-ticket
+orders for table types count places where bought orders count tables; drag-to-move tables in the editor; a
+waiting list for whole tables; the Myanmar wording written during the build awaits review (wording sheet); not
+walked by hand: finance-only views, large-text screens, "pick for me" with tables, refunds and promo codes with
+tables, the older organizer app, scanning with a real camera.
 
 The owner's events are not only rows of seats. Galas, dinners and some concerts seat people at round or
 rectangular tables of 4, 10 or any other size. Organizers mostly sell a whole table, often directly to a company
