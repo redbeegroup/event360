@@ -2638,7 +2638,7 @@ abstract class L10n {
   /// No description provided for @shAlsoText.
   ///
   /// In en, this message translates to:
-  /// **'Also text guests who don\'t have the app ({n} left)'**
+  /// **'Also text guests who don\'t have the app ({n} left today)'**
   String shAlsoText(String n);
 
   /// No description provided for @shSentTitle.

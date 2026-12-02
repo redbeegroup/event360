@@ -29,7 +29,15 @@
  "resultVoid": "Ticket cancelled",
  "resultRefunded": "Ticket refunded",
  "resultTransferred": "Ticket was transferred — ask for the new QR",
- "outdatedQr": "This QR is out of date — ask the guest to reopen their ticket",
+ "outdatedQr": "This code is no longer valid. Ask to see the ticket in the Event 360 app — if it isn't there, the place was given to someone else.",
+ "nowHeldBy": "Now held by {name}",
+ "@nowHeldBy": {
+  "placeholders": {
+   "name": {
+    "type": "String"
+   }
+  }
+ },
  "otherEvent": "For: {title}",
  "@otherEvent": {
   "placeholders": {

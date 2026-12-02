@@ -8,6 +8,7 @@ import '../app/format.dart';
 import '../app/community_providers.dart';
 import '../app/guide_providers.dart';
 import '../app/places_providers.dart';
+import '../app/places_text.dart';
 import '../app/providers.dart';
 import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
@@ -86,7 +87,8 @@ class TicketsScreen extends ConsumerWidget {
               const OfferBanner(),
               if (placesFailed) placesRetry(),
               if (placesOffline) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: placesNeedConnection()),
-              Expanded(child: MessageView(icon: Icons.confirmation_number_outlined, message: t.noTickets, actionLabel: t.explore, onAction: () => context.go('/explore'))),
+              // Never "no tickets" while the places could not be checked: the retry (or the offline line) is all there is to say.
+              if (placesFailed || placesOffline) const Spacer() else Expanded(child: MessageView(icon: Icons.confirmation_number_outlined, message: t.noTickets, actionLabel: t.explore, onAction: () => context.go('/explore'))),
             ]);
           }
           final now = ref.watch(nowProvider)();
@@ -175,7 +177,7 @@ class _EventGroup extends ConsumerWidget {
   final DateTime now;
   final bool dim;
 
-  /// The host's places at this event, when they have some: a card "Your places · 6 of 10 sent" closes the group.
+  /// The host's places at this event, when they have some: a card "Your places · 6 of 10 sent" opens the group, above the tickets.
   final PlacesEvent? places;
 
   @override
@@ -227,17 +229,18 @@ class _EventGroup extends ConsumerWidget {
             ]),
           ),
           ),
+        // The places card comes first: under ten tickets of a whole table it would be out of sight.
+        if (places != null) ...[const Divider(height: 1), dimmed(_PlacesCard(event: places!))],
         for (final x in orderedTickets(tickets)) ...[
           const Divider(height: 1),
           // A whole table: its line "Whole table · price" once, above its places
-          if (x.startsTable)
+          if (x.startsTable && showsWholeTable(x.ticket))
             dimmed(Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Text(wholeTableText(t, x.ticket.wholeTable!, lang), key: Key('wholeTable-${x.ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
             )),
           dimmed(_TicketRow(ticket: x.ticket)),
         ],
-        if (places != null) ...[const Divider(height: 1), dimmed(_PlacesCard(event: places!))],
       ]),
     );
   }
@@ -374,6 +377,8 @@ class _TicketRow extends ConsumerWidget {
               Text(pickLang(lang, ticket.ticketTypeName, ticket.ticketTypeNameMy), style: theme.textTheme.bodyMedium),
               if (ticket.seatText(lang) != null)
                 Text(ticket.seatText(lang)!, key: Key('seat-${ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+              if (ticket.isHosted)
+                Text(hostNameIsMasked(ticket.hostName!) ? t.shFromYourHost : t.shFromHost(ticket.hostName!), key: Key('ticketHost-${ticket.id}'), style: theme.textTheme.bodySmall),
               if (ticket.groups.isNotEmpty)
                 Padding(padding: const EdgeInsets.only(top: 4), child: GroupChips(key: Key('ticketGroups-${ticket.id}'), groups: ticket.groups, lang: lang)),
               if (ticket.isComplimentary)

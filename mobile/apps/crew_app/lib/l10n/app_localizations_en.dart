@@ -99,7 +99,12 @@ class L10nEn extends L10n {
 
   @override
   String get outdatedQr =>
-      'This QR is out of date — ask the guest to reopen their ticket';
+      'This code is no longer valid. Ask to see the ticket in the Event 360 app — if it isn\'t there, the place was given to someone else.';
+
+  @override
+  String nowHeldBy(String name) {
+    return 'Now held by $name';
+  }
 
   @override
   String otherEvent(String title) {

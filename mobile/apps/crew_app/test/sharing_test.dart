@@ -3,9 +3,13 @@ import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
 import 'package:crew_app/app/providers.dart';
+import 'package:crew_app/l10n/app_localizations.dart';
 import 'package:crew_app/main.dart';
+import 'package:crew_app/widgets/result_card.dart';
 import 'package:event360_core/event360_core.dart';
+import 'package:event360_ui/event360_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -467,4 +471,44 @@ void main() {
       });
     }
   }
+  group('an out-of-date code (D6)', () {
+    Future<void> pumpCard(WidgetTester tester, String lang) async {
+      final o = ScanOutcome.fromJson({
+        'result': 'INVALID',
+        'reason': 'outdated_qr',
+        'ticket': {...ticketJson('cccccccc-0000-0000-0000-000000000009', status: 'VALID'), 'holderName': 'Ko Thant'},
+      });
+      final locale = Locale(lang);
+      await tester.pumpWidget(MaterialApp(
+        theme: Event360Theme.light(locale: locale),
+        locale: locale,
+        supportedLocales: L10n.supportedLocales,
+        localizationsDelegates: const [L10n.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
+        home: Scaffold(body: SingleChildScrollView(child: ResultCard(outcome: o, lang: lang))),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the words are true whether or not the person still has a ticket', (tester) async {
+      await pumpCard(tester, 'en');
+      expect(
+          find.text("This code is no longer valid. Ask to see the ticket in the Event 360 app — if it isn't there, the place was given to someone else."), findsOneWidget);
+      expect(find.textContaining('reopen'), findsNothing);
+    });
+
+    testWidgets("the card says who holds the place now, never the name as if it were the person at the door", (tester) async {
+      await pumpCard(tester, 'en');
+      expect(find.text('Now held by Ko Thant'), findsOneWidget);
+      expect(find.text('Ko Thant'), findsNothing);
+    });
+
+    testWidgets('the same in Myanmar', (tester) async {
+      await pumpCard(tester, 'my');
+      final t = await L10n.delegate.load(const Locale('my'));
+      expect(find.text(t.outdatedQr), findsOneWidget);
+      expect(t.outdatedQr, isNot(contains('ပြန်ဖွင့်')));
+      expect(find.text(t.nowHeldBy('Ko Thant')), findsOneWidget);
+      expect(find.text('Ko Thant'), findsNothing);
+    });
+  });
 }

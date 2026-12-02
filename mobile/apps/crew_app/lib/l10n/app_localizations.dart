@@ -274,8 +274,14 @@ abstract class L10n {
   /// No description provided for @outdatedQr.
   ///
   /// In en, this message translates to:
-  /// **'This QR is out of date — ask the guest to reopen their ticket'**
+  /// **'This code is no longer valid. Ask to see the ticket in the Event 360 app — if it isn\'t there, the place was given to someone else.'**
   String get outdatedQr;
+
+  /// No description provided for @nowHeldBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Now held by {name}'**
+  String nowHeldBy(String name);
 
   /// No description provided for @otherEvent.
   ///

@@ -99,7 +99,13 @@ class L10nMy extends L10n {
       'လွှဲပြောင်းထားသော လက်မှတ် — QR အသစ် တောင်းပါ';
 
   @override
-  String get outdatedQr => 'QR သက်တမ်းမမှန် — လက်မှတ်ကို ပြန်ဖွင့်ခိုင်းပါ';
+  String get outdatedQr =>
+      'ဤကုဒ် မအသုံးပြုနိုင်တော့ပါ။ Event 360 အက်ပ်တွင် လက်မှတ်ကို ပြခိုင်းပါ — မတွေ့ပါက ထိုနေရာကို အခြားသူထံ လွှဲပေးပြီးဖြစ်သည်။';
+
+  @override
+  String nowHeldBy(String name) {
+    return 'ယခု $name ထံတွင် ရှိသည်';
+  }
 
   @override
   String otherEvent(String title) {

@@ -6,6 +6,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:user_app/app/places_providers.dart';
 import 'package:user_app/app/places_text.dart';
 import 'package:user_app/app/providers.dart';
+import 'package:user_app/l10n/app_localizations.dart';
 
 import 'event_guide_test.dart' hide main;
 import 'places_test.dart' hide main;
@@ -627,6 +628,96 @@ void main() {
       expect(find.text("Couldn't load. Check your connection."), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       await h.finish();
+    });
+  });
+  group('last small fixes (10)', () {
+    test('D2: a number first and a name after it fills both', () {
+      expect(parsePastedGuests('09790001302, Ma Hla').single, (phone: '09790001302', name: 'Ma Hla'));
+      expect(parsePastedGuests('09790001302 Ma Hla').single, (phone: '09790001302', name: 'Ma Hla'));
+      expect(parsePastedGuests('Ma Hla 09790001302').single, (phone: '09790001302', name: 'Ma Hla'));
+      expect(parsePastedGuests('09790001302,Ma Hla;09790001303, Ko Aung\n09790001304').map((g) => (g.phone, g.name)).toList(),
+          [('09790001302', 'Ma Hla'), ('09790001303', 'Ko Aung'), ('09790001304', null)]);
+      expect(parsePastedGuests('09790001302, 09790001303').map((g) => g.name), [null, null], reason: 'numbers only stay nameless');
+    });
+
+    testWidgets('D3: places that cannot be checked never say "no tickets"', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) {
+        a.tickets = [];
+        a.myPlacesError = ApiException(500, 'down');
+      });
+      expect(find.byKey(k('placesLoadFailed')), findsOneWidget);
+      expect(find.text('No tickets yet. Find an event to join!'), findsNothing);
+      await h.finish();
+    });
+
+    testWidgets('D3: someone with no tickets and no places still sees the empty state', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) => a.tickets = []);
+      expect(find.text('No tickets yet. Find an event to join!'), findsOneWidget);
+      await h.finish();
+    });
+
+    Map<String, dynamic> guestTicket(String id, {Map<String, dynamic>? host, int? price, bool direct = false, int table = 12}) => ticketJson(id, 'e1', extra: {
+          'seatKey': 'T:$table:3',
+          'seatLabel': 'Ballroom · Table $table · Seat 3',
+          'wholeTable': {'key': 'T:$table', 'label': 'Ballroom · Table 12', 'labelMy': null, 'places': 10, 'priceMmk': price},
+          if (host != null) 'host': host,
+          if (direct) 'directSale': true,
+        });
+
+    testWidgets('D5: a place held from a host shows the place and the host, not the whole table', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) => a.tickets = [guestTicket('tk-guest-a', host: {'name': 'Daw Mya'})]);
+      expect(find.textContaining('Whole table'), findsNothing);
+      expect(find.text('Ballroom · Table 12 · Seat 3'), findsOneWidget);
+      expect(find.text("From Daw Mya's places"), findsOneWidget);
+      await h.go('/ticket/tk-guest-a');
+      expect(find.byKey(k('ticketWholeTable')), findsNothing);
+      expect(find.text('Ballroom · Table 12 · Seat 3', skipOffstage: false), findsWidgets);
+      expect(find.text("From Daw Mya's places"), findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('D5: no price and not a direct sale (not the buyer) shows just the place; the buyer keeps the header', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) => a.tickets = [guestTicket('tk-noprice'), guestTicket('tk-buyer-1', price: 500000, table: 13)]);
+      expect(find.byKey(k('wholeTable-tk-noprice')), findsNothing);
+      expect(find.byKey(k('wholeTable-tk-buyer-1')), findsOneWidget);
+      await h.go('/ticket/tk-noprice');
+      expect(find.byKey(k('ticketWholeTable')), findsNothing);
+      await h.finish();
+    });
+
+    test('D9: the Myanmar give-away warning says the place cannot be sent to someone else', () {
+      final my = lookupL10n(const Locale('my'));
+      expect(my.shGiveAwayBody, contains('အခြားသူထံ'));
+      expect(my.shGiveAwayBody, contains('ပြန်မယူနိုင်'));
+    });
+
+    test('D10: the five state colours and the "not yours" colour are all different, and show on the page', () {
+      for (final dark in [false, true]) {
+        final scheme = dark ? const ColorScheme.dark() : const ColorScheme.light();
+        final colours = [for (final s in PlaceState.values) placeStateColor(s, scheme), placeNotYoursColor(scheme)];
+        expect(colours.toSet().length, colours.length, reason: 'dark=$dark');
+        final bg = scheme.surface;
+        for (final s in PlaceState.values) {
+          final c = placeStateColor(s, scheme);
+          final hi = c.computeLuminance() > bg.computeLuminance() ? c : bg, lo = hi == c ? bg : c;
+          expect((hi.computeLuminance() + 0.05) / (lo.computeLuminance() + 0.05), greaterThanOrEqualTo(3), reason: '$s on the page, dark=$dark');
+        }
+      }
+    });
+
+    testWidgets('D11: the places card is at the top of the event group, above the tickets', (tester) async {
+      final h = await open(tester, route: '/tickets', more: (a) {
+        a.tickets = [for (var n = 1; n <= 10; n++) ticketJson('t$n', 'e1')];
+        a.myPlacesData = [placesEventJson('e1')];
+      });
+      final card = tester.getTopLeft(find.byKey(k('placesCard-e1'))).dy;
+      expect(card, lessThan(tester.getTopLeft(find.byKey(k('ticketRow-t1'))).dy));
+      await h.finish();
+    });
+
+    test('D12: the daily text count says today', () {
+      expect(lookupL10n(const Locale('en')).shAlsoText('30'), contains('30 left today'));
+      expect(lookupL10n(const Locale('my')).shAlsoText('30'), contains('ယနေ့'));
     });
   });
 }

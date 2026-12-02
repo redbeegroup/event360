@@ -745,7 +745,7 @@
   "shPasteApply": "Fill the rows",
   "shChoosePlaces": "Choose the places to send",
   "shGuestsHeading": "Who gets each place",
-  "shAlsoText": "Also text guests who don't have the app ({n} left)",
+  "shAlsoText": "Also text guests who don't have the app ({n} left today)",
   "@shAlsoText": {"placeholders": {"n": {"type": "String"}}},
   "shSentTitle": "Places sent",
   "shSentBody": "Share a message so your guests know where to find their places.",

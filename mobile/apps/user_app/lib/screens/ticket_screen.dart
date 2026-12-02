@@ -306,7 +306,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                             const Expanded(child: SizedBox.shrink()),
                         ],
                       ),
-                      if (x.wholeTable != null) ...[
+                      if (showsWholeTable(x)) ...[
                         const SizedBox(height: 14),
                         Text(
                           wholeTableText(t, x.wholeTable!, lang),

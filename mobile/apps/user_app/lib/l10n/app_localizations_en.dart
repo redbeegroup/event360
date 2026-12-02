@@ -1503,7 +1503,7 @@ class L10nEn extends L10n {
 
   @override
   String shAlsoText(String n) {
-    return 'Also text guests who don\'t have the app ($n left)';
+    return 'Also text guests who don\'t have the app ($n left today)';
   }
 
   @override

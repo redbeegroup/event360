@@ -104,7 +104,7 @@ class _ResultCardState extends State<ResultCard> {
                     if (tk != null) ...[
                       const SizedBox(height: 10),
                       if (!large && seat != null) seat,
-                      Text(tk.holderName, key: const Key('resultHolder'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
+                      Text(outcome.reason == 'outdated_qr' ? t.nowHeldBy(tk.holderName) : tk.holderName, key: const Key('resultHolder'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
                     ],
                   ]),
                 ),

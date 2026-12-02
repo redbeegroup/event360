@@ -56,11 +56,27 @@ typedef PastedGuest = ({String phone, String? name});
 /// dropped from the number; pieces without a digit are left out.
 List<PastedGuest> parsePastedGuests(String pasted) {
   final out = <PastedGuest>[];
-  for (final chunk in pasted.split(RegExp(r'[\n\r,;၊။]+|\.(?=\s|$)'))) {
+  for (final line in pasted.split(RegExp(r'[\n\r]+'))) {
+    _parseLine(line, out);
+  }
+  return out;
+}
+
+void _parseLine(String line, List<PastedGuest> out) {
+  // A name on its own after a comma ("09790001302, Ma Hla") belongs to the number before it on the same line.
+  var nameable = -1;
+  for (final chunk in line.split(RegExp(r'[,;၊။]+|\.(?=\s|$)'))) {
     final text = latinDigits(chunk).trim();
     if (text.isEmpty) continue;
+    if (nameable >= 0 && !RegExp(r'\d').hasMatch(text) && RegExp(r'[^\s\-()+.]').hasMatch(text)) {
+      out[nameable] = (phone: out[nameable].phone, name: text.replaceAll(RegExp(r'\s+'), ' '));
+      nameable = -1;
+      continue;
+    }
+    nameable = -1;
     final hasLetters = RegExp(r'[^\d\s\-()+.]').hasMatch(text);
     if (!hasLetters) {
+      final before = out.length;
       final words = text.split(RegExp(r'\s+'));
       if (words.length > 1 && words.every(isValidMyanmarPhone)) {
         out.addAll(words.map((w) => (phone: compactPhone(w), name: null)));
@@ -68,6 +84,7 @@ List<PastedGuest> parsePastedGuests(String pasted) {
         final one = compactPhone(text);
         if (RegExp(r'\d').hasMatch(one)) out.add((phone: one, name: null));
       }
+      nameable = out.length > before ? out.length - 1 : -1;
       continue;
     }
     final run = RegExp(r'\+?\d[\d\s\-()]*\d').firstMatch(text);
@@ -75,7 +92,6 @@ List<PastedGuest> parsePastedGuests(String pasted) {
     final name = text.replaceRange(run.start, run.end, ' ').replaceAll(RegExp(r'^[\s:\-]+|[\s:\-]+$'), '').replaceAll(RegExp(r'\s+'), ' ');
     out.add((phone: compactPhone(run[0]!), name: name.isEmpty ? null : name));
   }
-  return out;
 }
 
 /// The ready-made message a host shares through their own apps: the event and where to get the app. One text that is true for every
@@ -90,14 +106,18 @@ String placeStateText(L10n t, PlaceState s) => switch (s) {
       PlaceState.givenAway => t.shStateGivenAway,
     };
 
-/// One colour per state, used for the table picture, the legend and the chips.
-Color placeStateColor(PlaceState s, ColorScheme c) => switch (s) {
-      PlaceState.notSent => c.outline,
-      PlaceState.sent => E360Colors.gold,
-      PlaceState.opened => c.primary,
-      PlaceState.arrived => E360Colors.success,
-      PlaceState.givenAway => c.onSurfaceVariant.withValues(alpha: 0.4),
-    };
+/// One colour per state, used for the table picture, the legend and the chips. Five clearly different hues from the app's palette, each at
+/// least 3:1 against the page (checked in a test): slate, amber, green, navy and red.
+Color placeStateColor(PlaceState s, ColorScheme c) {
+  final dark = c.brightness == Brightness.dark;
+  return switch (s) {
+    PlaceState.notSent => dark ? E360DarkColors.muted : E360Colors.muted,
+    PlaceState.sent => dark ? E360DarkColors.amberInk : E360Colors.amberInk,
+    PlaceState.opened => dark ? E360DarkColors.success : E360Colors.success,
+    PlaceState.arrived => dark ? E360DarkColors.navy : E360Colors.night,
+    PlaceState.givenAway => dark ? E360DarkColors.danger : E360Colors.danger,
+  };
+}
 
 /// A place at a table that is not the host's (the table is sold by the seat): neutral, and not one of the states in the legend.
 Color placeNotYoursColor(ColorScheme c) => c.surfaceContainerHighest.withValues(alpha: 0.6);
