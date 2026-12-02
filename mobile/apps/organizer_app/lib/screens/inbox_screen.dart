@@ -16,6 +16,7 @@ IconData _icon(String kind) => switch (kind) {
       'org_half_sold' => Icons.trending_up,
       'org_sold_out' => Icons.local_fire_department_outlined,
       'org_daily' => Icons.insights_outlined,
+      'org_post_reported' => Icons.flag_outlined,
       _ => Icons.notifications_none,
     };
 

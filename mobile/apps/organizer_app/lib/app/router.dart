@@ -25,7 +25,15 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
       GoRoute(path: '/', builder: (_, __) => const EventsScreen()),
-      GoRoute(path: '/event/:id', builder: (_, s) => EventScreen(eventId: s.pathParameters['id']!)),
+      GoRoute(
+        path: '/event/:id',
+        builder: (_, s) {
+          // A notice opens `/event/<id>?org=<orgId>&tab=community&view=posts`: the event screen checks them (a member's organization is
+          // selected first, the tab only exists for owners and managers of an event with the community on).
+          final q = s.uri.queryParameters;
+          return EventScreen(eventId: s.pathParameters['id']!, orgId: q['org'], initialTab: q['tab'], communityView: q['view']);
+        },
+      ),
       GoRoute(path: '/payouts', builder: (_, __) => const PayoutsScreen()),
       GoRoute(path: '/notifications', builder: (_, __) => const InboxScreen()),
     ],

@@ -867,4 +867,140 @@ class L10nMy extends L10n {
   @override
   String get guestsDetailFailed =>
       'အုပ်စုများကို မရယူနိုင်ပါ။ ပြန်လည်ရယူသည်အထိ အုပ်စုအမည်များနှင့် စစ်ထုတ်မှုကို ဖျောက်ထားပါသည်။';
+
+  @override
+  String get communityTab => 'အသိုင်းအဝိုင်း';
+
+  @override
+  String get communitySettingsTitle => 'အသိုင်းအဝိုင်း ဆက်တင်များ';
+
+  @override
+  String get communityModeOptIn => 'တက်ရောက်သူစာရင်း — ဝင်ရောက်လိုသူများသာ';
+
+  @override
+  String get communityModeDefault =>
+      'တက်ရောက်သူစာရင်း — မူလအတိုင်း စာရင်းသွင်းမည်';
+
+  @override
+  String get communityNeedsOn =>
+      'လိုအပ်ချက်နှင့် အခွင့်အလမ်း ပို့စ်များ — ဖွင့်ထား';
+
+  @override
+  String get communityNeedsOff =>
+      'လိုအပ်ချက်နှင့် အခွင့်အလမ်း ပို့စ်များ — ပိတ်ထား';
+
+  @override
+  String get communityCompaniesPublic => 'ကုမ္ပဏီများ — လူတိုင်း မြင်နိုင်သည်';
+
+  @override
+  String get communityCompaniesTicketHolders =>
+      'ကုမ္ပဏီများ — လက်မှတ်ရှိသူများသာ';
+
+  @override
+  String get communityPortalNote => 'ဤဆက်တင်များကို Portal တွင် ပြောင်းပါသည်။';
+
+  @override
+  String get communityPeople => 'တက်ရောက်သူများ';
+
+  @override
+  String get communityPosts => 'ပို့စ်များ';
+
+  @override
+  String get communitySearchHint => 'အမည် သို့မဟုတ် ကုမ္ပဏီ';
+
+  @override
+  String get communityNoPeople => 'ကိုက်ညီသူ မရှိပါ။';
+
+  @override
+  String get communityEmptyPage =>
+      'ဤစာမျက်နှာတွင် ဘာမျှ မရှိသေးပါ။ ဆက်ရှာရန် “ထပ်ပြရန်” ကို နှိပ်ပါ။';
+
+  @override
+  String get communityLoadMore => 'ထပ်ပြရန်';
+
+  @override
+  String get communityDefaultMark => 'မူလအတိုင်း စာရင်းသွင်းထား';
+
+  @override
+  String get communityNoName => 'အမည် မပြထားပါ';
+
+  @override
+  String get communityRemovedTag => 'ဖယ်ရှားထား';
+
+  @override
+  String get communityNotListed => 'စာရင်းတွင် မပါ';
+
+  @override
+  String get communityRestore => 'ပြန်ထည့်ခွင့်ပြုမည်';
+
+  @override
+  String get communityRemove => 'ဖယ်ရှားမည်';
+
+  @override
+  String get communityClose => 'ပိတ်ရန်';
+
+  @override
+  String get personRemove => 'စာရင်းမှ ဖယ်ရှားမည်';
+
+  @override
+  String get personRemoveConfirm => 'ဤသူကို စာရင်းမှ ဖယ်ရှားမလား။';
+
+  @override
+  String get personRemoveHint =>
+      '၎င်းနှင့် ၎င်း၏ ပို့စ်များသည် လက်မှတ်ရှိသူများထံမှ ချက်ချင်းပျောက်သွားပြီး ပြန်မထည့်မချင်း ထပ်မံဝင်၍ မရပါ။';
+
+  @override
+  String get personRestoreHint =>
+      'စာရင်းသို့ အလိုအလျောက် ပြန်မထည့်ပါ။ အလိုရှိလျှင် ကိုယ်တိုင် ပြန်ဝင်နိုင်ပါသည်။';
+
+  @override
+  String get personContacts => 'ပြရန်ရွေးထားသော ဆက်သွယ်ရန် အချက်အလက်များ';
+
+  @override
+  String get personNoContacts => 'ပြထားခြင်း မရှိပါ။';
+
+  @override
+  String get communityPostNeed => 'ရှာနေသည်';
+
+  @override
+  String get communityPostOffer => 'ပေးနိုင်သည်';
+
+  @override
+  String communityReportsN(int count) {
+    return 'အစီရင်ခံချက် $count ခု';
+  }
+
+  @override
+  String get communityPostByAuthor => 'ရေးသူက ဖျက်ထားသည်';
+
+  @override
+  String get communityRemovePost => 'ပို့စ် ဖယ်ရှားမည်';
+
+  @override
+  String get communityRemovePostConfirm =>
+      'ဤပို့စ်ကို ဖယ်ရှားမလား။ လက်မှတ်ရှိသူများ မမြင်ရတော့ပါ။ ဤနေရာတွင် ပြန်ထည့်၍ မရပါ။';
+
+  @override
+  String get communityNoPosts => 'ပို့စ် မရှိပါ။';
+
+  @override
+  String get communityGone =>
+      'ထိုအချက်အလက် မရှိတော့ပါ။ စာရင်းကို ပြန်လည်ရယူပြီးပါပြီ။';
+
+  @override
+  String get reasonViewLimit =>
+      'ယနေ့ ပရိုဖိုင်များ အများအပြား ဖွင့်ကြည့်ပြီးပါပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get tooManyRequests =>
+      'တောင်းဆိုမှု များလွန်းပါသည်။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။';
+
+  @override
+  String get reasonCommunityOff => 'ဤပွဲအတွက် အသိုင်းအဝိုင်းကို ပိတ်ထားပါသည်။';
+
+  @override
+  String get reasonCommunityClosed => 'ဤပွဲ၏ အသိုင်းအဝိုင်း ပိတ်သွားပါပြီ။';
+
+  @override
+  String get communityUnavailable => 'ဤပွဲအတွက် အသိုင်းအဝိုင်းကို မရနိုင်ပါ။';
 }

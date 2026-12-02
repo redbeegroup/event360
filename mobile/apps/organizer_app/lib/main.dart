@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app/community_providers.dart';
 import 'app/providers.dart';
 import 'app/retry.dart';
 import 'app/router.dart';
@@ -70,6 +71,8 @@ class _OrganizerAppState extends ConsumerState<OrganizerApp> {
   Widget build(BuildContext context) {
     // The theme follows the language: Myanmar gets its own font, weights and line heights
     final locale = ref.watch(localeProvider);
+    // Drops what was fetched about other people (the community) when the session ends or the organization changes
+    ref.watch(communityGuardProvider);
     return MaterialApp.router(
         title: 'Event 360 Organizer',
         debugShowCheckedModeBanner: false,

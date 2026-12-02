@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert' show base64Decode;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:event360_core/event360_core.dart';
 import 'package:event360_ui/event360_ui.dart';
@@ -9,6 +11,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:organizer_app/app/providers.dart';
 import 'package:organizer_app/app/push.dart';
 import 'package:organizer_app/app/retry.dart';
+import 'package:organizer_app/app/router.dart';
 import 'package:organizer_app/main.dart';
 import 'package:organizer_app/screens/event_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,6 +79,9 @@ class FakeApi extends Event360Api {
 
   /// Organizations where the user is only a manager (the first one gets [role]).
   Set<String> managerOrgs = {};
+
+  /// Organizations where the user is only finance (only o2 can be set this way).
+  Set<String> financeOrgs = {};
   final calls = <String>[];
   final devices = <String>[];
   final codes = <Map<String, dynamic>>[];
@@ -197,7 +203,7 @@ class FakeApi extends Event360Api {
   @override
   Future<List<OrgMembership>> myOrganizations() async => [
         OrgMembership.fromJson({'id': 'o1', 'name': 'Yangon Live', 'slug': 'yl', 'role': role, 'kycStatus': 'APPROVED'}),
-        OrgMembership.fromJson({'id': 'o2', 'name': 'Mandalay Arts', 'slug': 'ma', 'role': managerOrgs.contains('o2') ? 'ORG_MANAGER' : 'ORG_OWNER', 'kycStatus': 'APPROVED'}),
+        OrgMembership.fromJson({'id': 'o2', 'name': 'Mandalay Arts', 'slug': 'ma', 'role': financeOrgs.contains('o2') ? 'ORG_FINANCE' : managerOrgs.contains('o2') ? 'ORG_MANAGER' : 'ORG_OWNER', 'kycStatus': 'APPROVED'}),
       ];
 
   @override
@@ -351,8 +357,159 @@ class FakeApi extends Event360Api {
   Future<OrgEventDetail> orgEventDetail(String orgId, String eventId) async {
     detailCalls++;
     if (detailError != null) throw detailError!;
-    return OrgEventDetail.fromJson({'conferenceGuide': guide, if (guide) 'groups': eventGroups});
+    return OrgEventDetail.fromJson({
+      'conferenceGuide': guide,
+      if (guide) 'groups': eventGroups,
+      'community': communityOn,
+      'attendeeListMode': listMode,
+      'needsLeads': needsLeadsOn,
+      'companiesPublic': companiesPublicOn,
+    });
   }
+
+  // ───── Community moderation (the organizer's staff routes) ─────
+
+  /// The event's community settings, as the organizer endpoint tells them.
+  bool communityOn = false, needsLeadsOn = false, companiesPublicOn = false;
+  String listMode = 'OPT_IN';
+
+  static const _photoPathU1 = '/v1/organizations/o1/events/e1/community/attendees/u1/photo?v=v1';
+
+  /// The attendee view in server order. u3 is removed (bare). Hidden people are never in it. u1 has a photo and contacts.
+  late final List<Map<String, dynamic>> people = [
+    {'userId': 'u1', 'name': 'Aye Aye Khin', 'company': 'Acme Labs', 'jobTitle': 'CTO', 'headline': 'Builds things', 'photoUrl': _photoPathU1, 'listedByDefault': false, 'state': 'LISTED', 'source': 'JOINED', 'visible': true, 'removedAt': null},
+    {'userId': 'u2', 'name': 'Bo Bo', 'company': null, 'jobTitle': null, 'headline': null, 'photoUrl': null, 'listedByDefault': true, 'state': 'LISTED', 'source': 'DEFAULT', 'visible': true, 'removedAt': null},
+    {'userId': 'u3', 'name': 'Cherry', 'company': null, 'jobTitle': null, 'headline': null, 'photoUrl': null, 'listedByDefault': false, 'state': 'REMOVED', 'source': 'JOINED', 'visible': false, 'removedAt': '2026-12-01T04:00:00.000Z'},
+    {'userId': 'u4', 'name': 'Daw Mya', 'company': 'Mya Trading', 'jobTitle': 'Owner', 'headline': null, 'photoUrl': null, 'listedByDefault': false, 'state': 'LISTED', 'source': 'JOINED', 'visible': true, 'removedAt': null},
+  ];
+
+  /// What the one-person call adds: the contacts the person shows (and an account phone the server never sends).
+  final contactsOf = <String, List<Map<String, dynamic>>>{
+    'u1': [
+      {'kind': 'EMAIL', 'value': 'aye@acme.test', 'label': 'Work'},
+      {'kind': 'LINK', 'value': 'https://acme.test/aye', 'label': null},
+    ],
+  };
+
+  /// A page of the attendee view (and of the posts) holds this many; [leadingEmptyPages] come first, empty, each with a cursor.
+  int peoplePageSize = 2, postsPageSize = 2, leadingEmptyPages = 0;
+
+  /// The staff calls fail with these while they are set; the list and person calls wait for their gate.
+  Object? peopleError, postsError, personError, photoError, staffActionError;
+  Completer<void>? peopleGate, postsGate, personGate, photoGate, staffActionGate;
+
+  /// The posts in server order (reported first): p1 reported twice, p2 removed, p3 by a hidden author, p4 deleted by its author.
+  late final List<Map<String, dynamic>> staffPostRows = [
+    _post('p1', 'NEED', 'Looking for a sound engineer', {'userId': 'u1', 'name': 'Aye Aye Khin', 'company': 'Acme Labs', 'state': 'LISTED'}, reports: 2),
+    _post('p2', 'OFFER', 'Free parking for speakers', {'userId': 'u2', 'name': 'Bo Bo', 'state': 'LISTED'}, removedAt: '2026-12-01T05:00:00.000Z'),
+    _post('p3', 'NEED', 'Anyone selling a ticket?', {'userId': 'u5', 'name': 'Eh Eh', 'company': 'Leak Ltd', 'jobTitle': 'Spy', 'state': 'HIDDEN'}),
+    _post('p4', 'OFFER', 'A spare desk', {'userId': 'u3', 'name': 'Cherry', 'state': 'REMOVED'}, byAuthor: true),
+  ];
+
+  static Map<String, dynamic> _post(String id, String kind, String body, Map<String, dynamic> author, {int reports = 0, String? removedAt, bool byAuthor = false}) => {
+        'id': id,
+        'kind': kind,
+        'body': body,
+        'createdAt': '2026-12-01T04:00:00.000Z',
+        'author': {'userId': 'x', 'name': '', 'company': null, 'jobTitle': null, 'headline': null, 'photoUrl': null, 'listedByDefault': false, ...author},
+        'removedAt': removedAt,
+        'deletedByAuthor': byAuthor,
+        'reports': {'count': reports, 'reasons': [for (var i = 0; i < reports; i++) 'a reason nobody should read']},
+      };
+
+  /// A real 1x1 picture.
+  static final photoBytes = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='));
+
+  Never _noRow() => throw ApiException(404, 'Person not found');
+
+  @override
+  Future<CommunityPage<StaffPerson>> staffPeople(String orgId, String eventId, {String? q, String? cursor}) async {
+    calls.add('people:q=${q ?? ''}:cursor=${cursor ?? ''}:org=$orgId');
+    await peopleGate?.future;
+    if (peopleError != null) throw peopleError!;
+    final needle = q?.toLowerCase();
+    final all = [
+      for (final r in people)
+        if (needle == null || needle.isEmpty || '${r['name']}'.toLowerCase().contains(needle) || (r['state'] == 'LISTED' && '${r['company']}'.toLowerCase().contains(needle))) r,
+    ];
+    int empties = 0, from = 0;
+    if (cursor != null && cursor.startsWith('e')) empties = int.parse(cursor.substring(1));
+    if (cursor != null && cursor.startsWith('o')) {
+      empties = leadingEmptyPages;
+      from = int.parse(cursor.substring(1));
+    }
+    if (cursor == null && leadingEmptyPages > 0) return CommunityPage(items: const [], nextCursor: 'e1');
+    if (cursor != null && cursor.startsWith('e') && empties < leadingEmptyPages) return CommunityPage(items: const [], nextCursor: 'e${empties + 1}');
+    final page = all.skip(from).take(peoplePageSize).toList();
+    return CommunityPage(items: page.map(StaffPerson.fromJson).toList(), nextCursor: from + peoplePageSize < all.length ? 'o${from + peoplePageSize}' : null);
+  }
+
+  @override
+  Future<StaffPerson> staffPerson(String orgId, String eventId, String userId) async {
+    calls.add('person:$userId');
+    await personGate?.future;
+    if (personError != null) throw personError!;
+    final i = people.indexWhere((r) => r['userId'] == userId);
+    if (i < 0) _noRow();
+    final r = people[i];
+    return StaffPerson.fromJson({...r, if (r['state'] == 'LISTED') 'contacts': contactsOf[userId] ?? const []});
+  }
+
+  @override
+  Future<Uint8List> staffPhoto(String path) async {
+    calls.add('photo:$path');
+    await photoGate?.future;
+    if (photoError != null) throw photoError!;
+    return photoBytes;
+  }
+
+  @override
+  Future<StaffListing> staffRemovePerson(String orgId, String eventId, String userId) async {
+    calls.add('remove:$userId');
+    await staffActionGate?.future;
+    if (staffActionError != null) throw staffActionError!;
+    final i = people.indexWhere((r) => r['userId'] == userId);
+    if (i < 0) _noRow();
+    people[i] = {'userId': userId, 'name': people[i]['name'], 'company': null, 'jobTitle': null, 'headline': null, 'photoUrl': null, 'listedByDefault': false, 'state': 'REMOVED', 'source': people[i]['source'], 'visible': false, 'removedAt': '2026-12-02T04:00:00.000Z'};
+    return StaffListing(userId: userId, state: 'REMOVED', source: people[i]['source'] as String);
+  }
+
+  @override
+  Future<StaffListing> staffRestorePerson(String orgId, String eventId, String userId) async {
+    calls.add('restore:$userId');
+    await staffActionGate?.future;
+    if (staffActionError != null) throw staffActionError!;
+    final i = people.indexWhere((r) => r['userId'] == userId && r['state'] == 'REMOVED');
+    if (i < 0) _noRow();
+    final source = people[i]['source'] as String;
+    people.removeAt(i); // restored people are hidden, so they are not in the attendee view
+    return StaffListing(userId: userId, state: 'HIDDEN', source: source);
+  }
+
+  @override
+  Future<CommunityPage<StaffPost>> staffPosts(String orgId, String eventId, {String? cursor}) async {
+    calls.add('posts:cursor=${cursor ?? ''}');
+    await postsGate?.future;
+    if (postsError != null) throw postsError!;
+    final from = cursor == null ? 0 : int.parse(cursor.substring(1));
+    final page = staffPostRows.skip(from).take(postsPageSize).toList();
+    return CommunityPage(items: page.map(StaffPost.fromJson).toList(), nextCursor: from + postsPageSize < staffPostRows.length ? 'o${from + postsPageSize}' : null);
+  }
+
+  @override
+  Future<StaffPost> staffRemovePost(String orgId, String eventId, String postId) async {
+    calls.add('removePost:$postId');
+    await staffActionGate?.future;
+    if (staffActionError != null) throw staffActionError!;
+    final i = staffPostRows.indexWhere((r) => r['id'] == postId);
+    if (i < 0) throw ApiException(404, 'Post not found');
+    staffPostRows[i] = {...staffPostRows[i], 'removedAt': '2026-12-02T04:00:00.000Z'};
+    return StaffPost.fromJson(staffPostRows[i]);
+  }
+
+  /// Adds the inbox notice "a post was reported" of the organization o2 (its link opens the Community tab on Posts).
+  bool reportNotice = false;
+  String reportLink = '/event/e1?org=o2&tab=community&view=posts';
 
   @override
   Future<List<Attendee>> attendeesInGroup(String orgId, String eventId, String groupId) async {
@@ -688,6 +845,8 @@ class FakeApi extends Event360Api {
   @override
   Future<Inbox> organizerNotifications() async => Inbox.fromJson({
         'items': [
+          if (reportNotice)
+            {'id': 'n3', 'kind': 'org_post_reported', 'title': 'A post was reported', 'titleMy': null, 'body': 'Someone reported a post in your event.', 'bodyMy': null, 'link': reportLink, 'eventId': 'e1', 'readAt': null, 'createdAt': '2026-11-20T05:00:00.000Z'},
           {'id': 'n1', 'kind': 'org_sold_out', 'title': 'Sold out 🎉', 'titleMy': null, 'body': 'All 20 VIP tickets are gone.', 'bodyMy': null, 'link': '/event/e1', 'eventId': 'e1', 'readAt': unread > 0 ? null : '2026-11-20T04:00:00.000Z', 'createdAt': '2026-11-20T04:00:00.000Z'},
           {'id': 'n2', 'kind': 'org_daily', 'title': 'Today’s sales', 'titleMy': null, 'body': '9 orders · 13 tickets', 'bodyMy': null, 'link': '/', 'eventId': null, 'readAt': unread > 1 ? null : '2026-11-20T04:00:00.000Z', 'createdAt': '2026-11-20T03:00:00.000Z'},
         ],
@@ -1071,6 +1230,30 @@ void main() {
     await openTab(t, 'tabGuests');
   }
 
+  /// The Community tab of an event with the community on (listed by default, needs and leads on).
+  Future<void> openCommunity(WidgetTester t, [void Function(FakeApi)? setup]) async {
+    final api = ProviderScope.containerOf(t.element(find.byType(OrganizerApp))).read(apiProvider) as FakeApi
+      ..communityOn = true
+      ..needsLeadsOn = true
+      ..listMode = 'DEFAULT_LISTED';
+    setup?.call(api);
+    await openTab(t, 'tabCommunity');
+  }
+
+  /// Scrolls the Community list to [key] and taps it.
+  Future<void> tapCommunity(WidgetTester t, String key) async {
+    await t.scrollUntilVisible(find.byKey(Key(key)), 150, scrollable: find.descendant(of: find.byKey(const Key('communityList')), matching: find.byType(Scrollable)).first);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(Key(key)));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> openPersonSheet(WidgetTester t, [void Function(FakeApi)? setup]) async {
+    await openCommunity(t, setup);
+    await tapCommunity(t, 'communityRow-u1');
+    expect(find.byKey(const Key('personSheet')), findsOneWidget);
+  }
+
   Future<void> openOrders(WidgetTester t) async {
     await openTab(t, 'tabSales');
     await t.tap(find.byKey(const Key('salesViewOrders')));
@@ -1213,6 +1396,65 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('groupsSave')));
       await t.pumpAndSettle();
+    }),
+    'community tab, people': (signedIn: true, role: 'ORG_OWNER', then: (t) => openCommunity(t)),
+    'community tab, people, removed row with Restore': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openCommunity(t);
+      await tapCommunity(t, 'communityLoadMore');
+      expect(find.byKey(const Key('communityRestore-u3')), findsOneWidget);
+    }),
+    'community tab, people, search with no match': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openCommunity(t);
+      await t.enterText(find.byKey(const Key('communitySearch')), 'zzzz');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+    }),
+    'community tab, people, load failed': (signedIn: true, role: 'ORG_OWNER', then: (t) => openCommunity(t, (a) => a.peopleError = ApiException(429, 'x'))),
+    'community tab, posts': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openCommunity(t);
+      await tapCommunity(t, 'communityViewPosts');
+      expect(find.byKey(const Key('communityPost-p1')), findsOneWidget);
+    }),
+    'community tab, posts, removed and not listed': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openCommunity(t);
+      await tapCommunity(t, 'communityViewPosts');
+      await tapCommunity(t, 'communityPostsLoadMore');
+      expect(find.byKey(const Key('communityPost-p3')), findsOneWidget);
+    }),
+    'community tab, post remove confirm dialog': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openCommunity(t);
+      await tapCommunity(t, 'communityViewPosts');
+      await tapCommunity(t, 'communityPostRemove-p1');
+      expect(find.byKey(const Key('communityPostRemoveConfirm')), findsOneWidget);
+    }),
+    'community tab, person sheet with contacts and Remove': (signedIn: true, role: 'ORG_OWNER', then: (t) => openPersonSheet(t)),
+    'community tab, person sheet, remove confirm dialog': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openPersonSheet(t);
+      await t.ensureVisible(find.byKey(const Key('personRemove'))); // at twice the text size the sheet scrolls
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('personRemove')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('personRemoveConfirm')), findsOneWidget);
+    }),
+    'community tab, person sheet, daily limit (no Retry)': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openPersonSheet(t, (a) => a.personError = ApiException(429, 'x', reasonCode: 'VIEW_LIMIT'));
+      expect(find.byKey(const Key('personError')), findsOneWidget);
+    }),
+    'community tab, person sheet, remove refused': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      await openPersonSheet(t, (a) => a.staffActionError = ApiException(404, 'x'));
+      await t.ensureVisible(find.byKey(const Key('personRemove')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('personRemove')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('personRemoveConfirm')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('personActionError')), findsOneWidget);
+    }),
+    'event with a link to Community that is switched off': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      final c = ProviderScope.containerOf(t.element(find.byType(OrganizerApp)));
+      unawaited(c.read(routerProvider).push('/event/e1?org=o1&tab=community&view=posts'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('tabCommunity')), findsNothing);
     }),
     'seats tab, map': (signedIn: true, role: 'ORG_OWNER', then: (t) => openTab(t, 'tabSeats')),
     'seats tab, view only': (signedIn: true, role: 'ORG_FINANCE', then: (t) => openTab(t, 'tabSeats')),

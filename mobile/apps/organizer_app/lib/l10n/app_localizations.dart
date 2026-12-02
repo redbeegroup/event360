@@ -1608,6 +1608,252 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Couldn\'t load the groups. Labels and the filter are hidden until it refreshes.'**
   String get guestsDetailFailed;
+
+  /// No description provided for @communityTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Community'**
+  String get communityTab;
+
+  /// No description provided for @communitySettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Community settings'**
+  String get communitySettingsTitle;
+
+  /// No description provided for @communityModeOptIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Attendee list: only people who join'**
+  String get communityModeOptIn;
+
+  /// No description provided for @communityModeDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Attendee list: listed by default'**
+  String get communityModeDefault;
+
+  /// No description provided for @communityNeedsOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs and leads posts: on'**
+  String get communityNeedsOn;
+
+  /// No description provided for @communityNeedsOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs and leads posts: off'**
+  String get communityNeedsOff;
+
+  /// No description provided for @communityCompaniesPublic.
+  ///
+  /// In en, this message translates to:
+  /// **'Companies: visible to everyone'**
+  String get communityCompaniesPublic;
+
+  /// No description provided for @communityCompaniesTicketHolders.
+  ///
+  /// In en, this message translates to:
+  /// **'Companies: ticket holders only'**
+  String get communityCompaniesTicketHolders;
+
+  /// No description provided for @communityPortalNote.
+  ///
+  /// In en, this message translates to:
+  /// **'These settings are changed in the portal.'**
+  String get communityPortalNote;
+
+  /// No description provided for @communityPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get communityPeople;
+
+  /// No description provided for @communityPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Posts'**
+  String get communityPosts;
+
+  /// No description provided for @communitySearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Name or company'**
+  String get communitySearchHint;
+
+  /// No description provided for @communityNoPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'Nobody matches.'**
+  String get communityNoPeople;
+
+  /// No description provided for @communityEmptyPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing on this page yet. Load more to keep looking.'**
+  String get communityEmptyPage;
+
+  /// No description provided for @communityLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
+  String get communityLoadMore;
+
+  /// No description provided for @communityDefaultMark.
+  ///
+  /// In en, this message translates to:
+  /// **'Listed by default'**
+  String get communityDefaultMark;
+
+  /// No description provided for @communityNoName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name not shown'**
+  String get communityNoName;
+
+  /// No description provided for @communityRemovedTag.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed'**
+  String get communityRemovedTag;
+
+  /// No description provided for @communityNotListed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not listed'**
+  String get communityNotListed;
+
+  /// No description provided for @communityRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get communityRestore;
+
+  /// No description provided for @communityRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get communityRemove;
+
+  /// No description provided for @communityClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get communityClose;
+
+  /// No description provided for @personRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from list'**
+  String get personRemove;
+
+  /// No description provided for @personRemoveConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this person from the list?'**
+  String get personRemoveConfirm;
+
+  /// No description provided for @personRemoveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'They and their posts disappear for ticket holders at once, and they cannot join again unless you restore them.'**
+  String get personRemoveHint;
+
+  /// No description provided for @personRestoreHint.
+  ///
+  /// In en, this message translates to:
+  /// **'They are not listed again. They can join the list themselves if they wish.'**
+  String get personRestoreHint;
+
+  /// No description provided for @personContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Contact details they chose to show'**
+  String get personContacts;
+
+  /// No description provided for @personNoContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'None shown.'**
+  String get personNoContacts;
+
+  /// No description provided for @communityPostNeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for'**
+  String get communityPostNeed;
+
+  /// No description provided for @communityPostOffer.
+  ///
+  /// In en, this message translates to:
+  /// **'Offering'**
+  String get communityPostOffer;
+
+  /// No description provided for @communityReportsN.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 report} other{{count} reports}}'**
+  String communityReportsN(int count);
+
+  /// No description provided for @communityPostByAuthor.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted by the author'**
+  String get communityPostByAuthor;
+
+  /// No description provided for @communityRemovePost.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove post'**
+  String get communityRemovePost;
+
+  /// No description provided for @communityRemovePostConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this post? Ticket holders will no longer see it. It cannot be undone here.'**
+  String get communityRemovePostConfirm;
+
+  /// No description provided for @communityNoPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'No posts.'**
+  String get communityNoPosts;
+
+  /// No description provided for @communityGone.
+  ///
+  /// In en, this message translates to:
+  /// **'That is no longer there. The list was refreshed.'**
+  String get communityGone;
+
+  /// No description provided for @reasonViewLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You have opened a lot of profiles today. Try again tomorrow.'**
+  String get reasonViewLimit;
+
+  /// No description provided for @tooManyRequests.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Try again in a moment.'**
+  String get tooManyRequests;
+
+  /// No description provided for @reasonCommunityOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Community is switched off for this event.'**
+  String get reasonCommunityOff;
+
+  /// No description provided for @reasonCommunityClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'The community for this event has closed.'**
+  String get reasonCommunityClosed;
+
+  /// No description provided for @communityUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Community isn\'t available for this event.'**
+  String get communityUnavailable;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

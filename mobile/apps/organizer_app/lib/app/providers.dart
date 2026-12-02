@@ -67,6 +67,7 @@ class SessionNotifier extends AsyncNotifier<List<OrgMembership>?> {
     try {
       ref.read(sessionEndedProvider.notifier).set(true);
       state = const AsyncData(null);
+      ref.read(sessionEpochProvider.notifier).bump();
     } catch (_) {
       return; // the notifier was disposed meanwhile
     }
@@ -89,6 +90,7 @@ class SessionNotifier extends AsyncNotifier<List<OrgMembership>?> {
   /// so the next person to sign in on this device never sees it, even for a moment.
   void _dropCachedData() {
     try {
+      ref.read(sessionEpochProvider.notifier).bump();
       ref.invalidate(apiProvider);
     } catch (_) {}
   }
@@ -104,6 +106,7 @@ class SessionNotifier extends AsyncNotifier<List<OrgMembership>?> {
   Future<void> signOut() async {
     // Signed out first: a 401 from the calls below (a session that was already over) must not read as "session ended".
     state = const AsyncData(null);
+    ref.read(sessionEpochProvider.notifier).bump();
     final token = ref.read(prefsProvider).getString(pushTokenKey);
     if (token != null) {
       await ref.read(apiProvider).removeDevice(token).catchError((_) {});
@@ -116,6 +119,16 @@ class SessionNotifier extends AsyncNotifier<List<OrgMembership>?> {
 }
 
 final sessionProvider = AsyncNotifierProvider<SessionNotifier, List<OrgMembership>?>(SessionNotifier.new);
+
+/// Counts the ends of sessions (sign-out, expiry, a new sign-in). Everything held about other people (the community) is keyed on it,
+/// so what was fetched in one session can never be read in the next.
+class SessionEpochNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final sessionEpochProvider = NotifierProvider<SessionEpochNotifier, int>(SessionEpochNotifier.new);
 
 /// Chosen organization (remembered); defaults to the first one.
 class OrgNotifier extends Notifier<String?> {

@@ -550,5 +550,53 @@
       }
     }
   },
-  "guestsDetailFailed": "Couldn't load the groups. Labels and the filter are hidden until it refreshes."
+  "guestsDetailFailed": "Couldn't load the groups. Labels and the filter are hidden until it refreshes.",
+  "communityTab": "Community",
+  "communitySettingsTitle": "Community settings",
+  "communityModeOptIn": "Attendee list: only people who join",
+  "communityModeDefault": "Attendee list: listed by default",
+  "communityNeedsOn": "Needs and leads posts: on",
+  "communityNeedsOff": "Needs and leads posts: off",
+  "communityCompaniesPublic": "Companies: visible to everyone",
+  "communityCompaniesTicketHolders": "Companies: ticket holders only",
+  "communityPortalNote": "These settings are changed in the portal.",
+  "communityPeople": "People",
+  "communityPosts": "Posts",
+  "communitySearchHint": "Name or company",
+  "communityNoPeople": "Nobody matches.",
+  "communityEmptyPage": "Nothing on this page yet. Load more to keep looking.",
+  "communityLoadMore": "Load more",
+  "communityDefaultMark": "Listed by default",
+  "communityNoName": "Name not shown",
+  "communityRemovedTag": "Removed",
+  "communityNotListed": "Not listed",
+  "communityRestore": "Restore",
+  "communityRemove": "Remove",
+  "communityClose": "Close",
+  "personRemove": "Remove from list",
+  "personRemoveConfirm": "Remove this person from the list?",
+  "personRemoveHint": "They and their posts disappear for ticket holders at once, and they cannot join again unless you restore them.",
+  "personRestoreHint": "They are not listed again. They can join the list themselves if they wish.",
+  "personContacts": "Contact details they chose to show",
+  "personNoContacts": "None shown.",
+  "communityPostNeed": "Looking for",
+  "communityPostOffer": "Offering",
+  "communityReportsN": "{count, plural, =1{1 report} other{{count} reports}}",
+  "@communityReportsN": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "communityPostByAuthor": "Deleted by the author",
+  "communityRemovePost": "Remove post",
+  "communityRemovePostConfirm": "Remove this post? Ticket holders will no longer see it. It cannot be undone here.",
+  "communityNoPosts": "No posts.",
+  "communityGone": "That is no longer there. The list was refreshed.",
+  "reasonViewLimit": "You have opened a lot of profiles today. Try again tomorrow.",
+  "tooManyRequests": "Too many requests. Try again in a moment.",
+  "reasonCommunityOff": "Community is switched off for this event.",
+  "reasonCommunityClosed": "The community for this event has closed.",
+  "communityUnavailable": "Community isn't available for this event."
 }

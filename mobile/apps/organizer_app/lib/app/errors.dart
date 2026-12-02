@@ -47,3 +47,25 @@ String? reasonCodeText(L10n t, String? code) => switch (code) {
 
 /// A load error that retrying cannot fix: no access, or the thing is gone.
 bool isFinalError(Object? error) => error is ApiException && (error.status == 403 || error.status == 404);
+
+/// Plain text for a failed community call. A 404 means the person or post is gone (the caller refreshes its list); `VIEW_LIMIT` is
+/// today's cap on opening people; a 429 without a code is the per-minute limit; community off or closed have their own sentences.
+/// Anything else reads as in [errorText]. Never the server's English text.
+String communityErrorText(L10n t, Object error) {
+  if (error is ApiException) {
+    final code = error.reasonCode;
+    if (code == 'COMMUNITY_OFF') return t.reasonCommunityOff;
+    if (code == 'COMMUNITY_CLOSED') return t.reasonCommunityClosed;
+    if (error.status == 429) return code == 'VIEW_LIMIT' ? t.reasonViewLimit : t.tooManyRequests;
+    if (error.status == 404) return t.communityGone;
+  }
+  return errorText(t, error);
+}
+
+/// The person or post is gone (404): the list it came from is fetched again.
+bool isCommunityGone(Object? error) => error is ApiException && error.status == 404 && error.reasonCode != 'COMMUNITY_OFF';
+
+/// Whether asking again can help: no answer, a server fault, or the per-minute limit. Not for today's view limit, a closed or switched-off
+/// community, or anything that is gone or not allowed.
+bool communityRetryable(Object? error) =>
+    error is ApiException && (error.isNetwork || (error.status ?? 0) >= 500 || (error.status == 429 && error.reasonCode != 'VIEW_LIMIT'));

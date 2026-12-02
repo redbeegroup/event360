@@ -1,4 +1,5 @@
 import 'package:event360_core/event360_core.dart';
+import 'package:event360_ui/event360_ui.dart' show MessageView;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
 import 'event/announce_tab.dart';
+import 'event/common.dart' show say;
+import 'event/community_tab.dart';
 import 'event/door_tab.dart';
 import 'event/guests_tab.dart';
 import 'event/overview_tab.dart';
@@ -17,8 +20,17 @@ export 'event/overview_tab.dart' show StatTile, orderStatusLabel;
 
 /// One event: live overview, guests, seats (only with a seat map), sales, door codes, announcements and promo codes.
 class EventScreen extends ConsumerStatefulWidget {
-  const EventScreen({super.key, required this.eventId});
+  const EventScreen({super.key, required this.eventId, this.orgId, this.initialTab, this.communityView});
   final String eventId;
+
+  /// From a link (a notice): the organization the event belongs to. When the organizer is a member of it, it is selected first.
+  final String? orgId;
+
+  /// From a link: the tab to open (only `community` is known). It opens only if the tab exists for this event and this member.
+  final String? initialTab;
+
+  /// From a link: `posts` opens the Posts view of the Community tab, anything else People.
+  final String? communityView;
 
   @override
   ConsumerState<EventScreen> createState() => _EventScreenState();
@@ -38,6 +50,10 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
   final _salesKey = GlobalKey();
   // Likewise the Seats tab (its selection, zoom and view), which itself appears only once the seating data is in.
   final _seatsKey = GlobalKey();
+  // The tab a link asked for, until it exists (the event's settings are still loading) or is known not to.
+  late String? _pendingTab = widget.initialTab;
+  // The organization a link asked for is the selected one (or the screen says it is not available).
+  bool _orgReady = false, _switching = false;
 
   @override
   void dispose() {
@@ -58,7 +74,11 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     final old = _tabs;
     if (old != null && listEquals(_ids, ids)) return old;
     final current = old == null ? null : _ids[old.index];
-    final index = current == null ? 0 : ids.indexOf(current).clamp(0, ids.length - 1);
+    var index = current == null ? 0 : ids.indexOf(current).clamp(0, ids.length - 1);
+    if (_pendingTab != null && ids.contains(_pendingTab)) {
+      index = ids.indexOf(_pendingTab!);
+      _pendingTab = null;
+    }
     final next = TabController(length: ids.length, vsync: this, initialIndex: index);
     old?.removeListener(_onTab);
     _tabs = next;
@@ -77,6 +97,7 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
   void _onTab() {
     final c = _tabs;
     if (c == null) return;
+    _pendingTab = null; // the organizer chose a tab: the link no longer decides
     if (c.index != _lastIndex && c.index == _ids.indexOf('sales')) _salesShown.value++;
     _lastIndex = c.index;
   }
@@ -97,18 +118,47 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     final eventId = widget.eventId;
     final event = ref.watch(orgEventsProvider).value?.where((e) => e.id == eventId).firstOrNull;
     if (org == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final wanted = widget.orgId;
+    if (wanted != null && !_orgReady) {
+      if (org.id == wanted) {
+        _orgReady = true;
+      } else if ((ref.watch(sessionProvider).value ?? const <OrgMembership>[]).any((o) => o.id == wanted)) {
+        // A notice of another organization of this organizer: that one is selected first.
+        if (!_switching) {
+          _switching = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) ref.read(selectedOrgIdProvider.notifier).select(wanted);
+          });
+        }
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      } else {
+        // Not a member of that organization: nothing is shown, and nothing is fetched, for it.
+        return Scaffold(appBar: AppBar(), body: MessageView(icon: Icons.info_outline, message: t.notAvailable));
+      }
+    }
     final k = (orgId: org.id, eventId: eventId);
     // A failed fetch keeps the tab (with a retry) rather than hiding it on an event that has a map.
     final seating = ref.watch(orgSeatingProvider(k));
     final hasSeats = seating.hasValue ? seating.value!.hasMap : seating.hasError;
-    final ids = ['overview', 'guests', if (hasSeats) 'seats', 'sales', 'door', 'announce', 'promos'];
+    // The Community tab is for owners and managers (the staff routes refuse finance) and only while the event's community is on. While
+    // the event's settings load, or when they fail, it reads as off.
+    final detail = ref.watch(orgEventDetailProvider(k));
+    final communityOn = org.canEdit && detail.value?.community == true;
+    final ids = ['overview', 'guests', if (communityOn) 'community', if (hasSeats) 'seats', 'sales', 'door', 'announce', 'promos'];
     final controller = _controllerFor(ids);
+    if (_pendingTab == 'community' && !communityOn && (!org.canEdit || detail.hasValue || detail.hasError)) {
+      _pendingTab = null; // a link to the Community tab of an event that has none (any more) for this member: said once
+      final messenger = ScaffoldMessenger.of(context);
+      final text = t.communityUnavailable;
+      WidgetsBinding.instance.addPostFrameCallback((_) => say(messenger, text));
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(event == null ? '' : pickLang(lang, event.title, event.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis),
         bottom: TabBar(controller: controller, isScrollable: true, tabAlignment: TabAlignment.start, tabs: [
           Tab(key: const Key('tabOverview'), text: t.tabOverview),
           Tab(key: const Key('tabGuests'), text: t.tabGuests),
+          if (communityOn) Tab(key: const Key('tabCommunity'), text: t.communityTab),
           if (hasSeats) Tab(key: const Key('tabSeats'), text: t.tabSeats),
           Tab(key: const Key('tabSales'), text: t.tabSales),
           Tab(key: const Key('tabDoor'), text: t.tabDoor),
@@ -119,6 +169,7 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
       body: TabBarView(controller: controller, children: [
         OverviewTab(k: k, onAllOrders: _openSales),
         GuestsTab(k: k, canEdit: org.canEdit, event: event),
+        if (communityOn) CommunityTab(k: k, detail: detail.value!, initialView: widget.communityView == 'posts' ? CommunityView.posts : CommunityView.people),
         if (hasSeats) SeatsTab(key: _seatsKey, k: k, canEdit: org.canEdit),
         SalesTab(key: _salesKey, k: k, openOrders: _openOrders, shown: _salesShown),
         DoorTab(k: k, canEdit: org.canEdit),

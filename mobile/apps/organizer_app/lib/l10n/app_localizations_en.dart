@@ -884,4 +884,144 @@ class L10nEn extends L10n {
   @override
   String get guestsDetailFailed =>
       'Couldn\'t load the groups. Labels and the filter are hidden until it refreshes.';
+
+  @override
+  String get communityTab => 'Community';
+
+  @override
+  String get communitySettingsTitle => 'Community settings';
+
+  @override
+  String get communityModeOptIn => 'Attendee list: only people who join';
+
+  @override
+  String get communityModeDefault => 'Attendee list: listed by default';
+
+  @override
+  String get communityNeedsOn => 'Needs and leads posts: on';
+
+  @override
+  String get communityNeedsOff => 'Needs and leads posts: off';
+
+  @override
+  String get communityCompaniesPublic => 'Companies: visible to everyone';
+
+  @override
+  String get communityCompaniesTicketHolders =>
+      'Companies: ticket holders only';
+
+  @override
+  String get communityPortalNote => 'These settings are changed in the portal.';
+
+  @override
+  String get communityPeople => 'People';
+
+  @override
+  String get communityPosts => 'Posts';
+
+  @override
+  String get communitySearchHint => 'Name or company';
+
+  @override
+  String get communityNoPeople => 'Nobody matches.';
+
+  @override
+  String get communityEmptyPage =>
+      'Nothing on this page yet. Load more to keep looking.';
+
+  @override
+  String get communityLoadMore => 'Load more';
+
+  @override
+  String get communityDefaultMark => 'Listed by default';
+
+  @override
+  String get communityNoName => 'Name not shown';
+
+  @override
+  String get communityRemovedTag => 'Removed';
+
+  @override
+  String get communityNotListed => 'Not listed';
+
+  @override
+  String get communityRestore => 'Restore';
+
+  @override
+  String get communityRemove => 'Remove';
+
+  @override
+  String get communityClose => 'Close';
+
+  @override
+  String get personRemove => 'Remove from list';
+
+  @override
+  String get personRemoveConfirm => 'Remove this person from the list?';
+
+  @override
+  String get personRemoveHint =>
+      'They and their posts disappear for ticket holders at once, and they cannot join again unless you restore them.';
+
+  @override
+  String get personRestoreHint =>
+      'They are not listed again. They can join the list themselves if they wish.';
+
+  @override
+  String get personContacts => 'Contact details they chose to show';
+
+  @override
+  String get personNoContacts => 'None shown.';
+
+  @override
+  String get communityPostNeed => 'Looking for';
+
+  @override
+  String get communityPostOffer => 'Offering';
+
+  @override
+  String communityReportsN(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reports',
+      one: '1 report',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get communityPostByAuthor => 'Deleted by the author';
+
+  @override
+  String get communityRemovePost => 'Remove post';
+
+  @override
+  String get communityRemovePostConfirm =>
+      'Remove this post? Ticket holders will no longer see it. It cannot be undone here.';
+
+  @override
+  String get communityNoPosts => 'No posts.';
+
+  @override
+  String get communityGone =>
+      'That is no longer there. The list was refreshed.';
+
+  @override
+  String get reasonViewLimit =>
+      'You have opened a lot of profiles today. Try again tomorrow.';
+
+  @override
+  String get tooManyRequests => 'Too many requests. Try again in a moment.';
+
+  @override
+  String get reasonCommunityOff => 'Community is switched off for this event.';
+
+  @override
+  String get reasonCommunityClosed =>
+      'The community for this event has closed.';
+
+  @override
+  String get communityUnavailable =>
+      'Community isn\'t available for this event.';
 }
