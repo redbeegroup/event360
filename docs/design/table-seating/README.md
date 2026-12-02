@@ -1,0 +1,54 @@
+# Table seating run-through
+
+Local copy (local database, test wallet, dev code echo). Phone screens are 390 x 844 at 2x; portal screens are 1280 wide. `-en` English, `-my` Myanmar. Full findings: `.superpowers/sdd/2026-12-02-table-seating/task-14-report.md`.
+
+- `01-editor-add-tables-form-en`: Admin venue editor: the 'Add tables' form filled in (4 round tables of 10, numbered from 10).
+- `02-editor-tables-added-en`: Editor after adding round tables and a VIP zone of 2 rectangular tables of 6; 68 places in the preview, 'Unsaved changes'.
+- `03-editor-published-en / -my`: Map saved and published (v1, 68 seats).
+- `04-admin-direct-sale-fee-rate-en / -my`: Admin organizer page: direct-sale fee rate set to 2.5 %, 'Saved'.
+- `10-organizer-ticket-types-en / -my`: Organizer ticket types: VIP table (price per table), Standard table seat, Stalls row seat, Bar standing.
+- `11-organizer-new-type-per-table-en`: New ticket type form with 'This is a price per table' ticked.
+- `12-assign-table-selected-en`: Seats page: table 13 selected, 'Sold as: Whole table' shown for the zone type; four ticket types to choose.
+- `13-seats-page-assigned-en / -my`: Seats page after assigning, with held table, guest list and direct sales list; 'VIP table · Whole table' in the counts.
+- `14-hold-whole-table-en`: Table 12 held for a sponsor (striped on the map).
+- `15-guest-tickets-whole-table-en`: Guest tickets issued for the whole of table 11; one Revoke per place.
+- `16-direct-sale-form-en / -my`: Record a direct sale of table 12: phone, buyer, amount, method, note.
+- `17-direct-sale-fee-check-en / -my`: 'Before you save': listed price, rate 2.5 %, fee 10,000 MMK.
+- `18-direct-sale-saved-en`: Direct sale saved and listed with 'typed by the organizer' and the fee line.
+- `19-payouts-owes-event360-en / -my`: Organizer payouts page with 'Owes Event 360' and the 'Paid outside Event 360' block.
+- `20-dashboard-paid-outside-en / -my`: Event dashboard with the 'Paid outside Event 360' line apart from online sales.
+- `30-buyer-event-price-per-table-en / -my`: Buyer app event page with the ticket list (VIP table price shown per table; see report).
+- `31-buyer-picker-whole-map-en / -my`: Seat picker at fit zoom: tables drawn round and rectangular, section names, legend.
+- `32-buyer-whole-table-selected-en / -my`: One tap on a whole-only table selects all 10 places; chip 'Table 10 · 10 places · price'.
+- `33-buyer-whole-table-unselected-my`: Second tap unselects the table.
+- `34-buyer-table-and-place-selected-en`: Whole table plus one by-the-seat place at table 13.
+- `35-buyer-three-kinds-selected-en`: Whole table, by-the-seat place and a row seat together (475,000 MMK).
+- `36-buyer-order-summary-en / -my`: Checkout: whole table as one line, other seats per type, hold timer, Mock pay.
+- `37-buyer-mock-wallet-en`: Mock provider page (local wallet).
+- `38-buyer-payment-successful-en`: Mock payment result.
+- `39-buyer-tickets-list-en / -my`: Tickets list: every place of the table is its own ticket, 'Whole table · 400,000 MMK'.
+- `40-buyer-ticket-whole-table-en / -my`: Ticket for Table 10 · Seat 3 with 'Whole table'.
+- `41-buyer-ticket-by-the-seat-en / -my`: Ticket for a place at a by-the-seat table (no 'Whole table').
+- `42-buyer-ticket-row-seat-en / -my`: Ticket for a row seat.
+- `50-direct-buyer-sign-in-code-en / -my`: Direct-sale buyer signs in with the phone; test-environment code shown on screen.
+- `51-direct-buyer-tickets-en / -my`: The direct-sale buyer's tickets for table 12, no price.
+- `52-direct-buyer-ticket-no-price-en / -my`: Ticket of a direct sale: 'Whole table', no price.
+- `60-organizer-app-seats-map-en / -my`: Organizer app Seats tab, map with tables, Guest tickets and Direct sales switch.
+- `61-organizer-app-table-selected-en / -my`: Table selected: Issue guest tickets, Release, Record a direct sale.
+- `62-organizer-app-direct-sale-sheet-en / -my`: Direct-sale sheet.
+- `63-organizer-app-fee-check-en / -my`: Fee check before saving.
+- `64-organizer-app-direct-sales-list-en / -my`: Direct sales list.
+- `65-organizer-app-cancel-ask-en / -my`: Cancel sale: back on sale or keep on hold.
+- `66-organizer-app-after-cancel-en`: Cancelled sale, 'Seats on hold'.
+- `67-organizer-app-direct-sale-saved-en`: After saving a direct sale in the app.
+- `70-door-scan-table-ticket-en / -my`: Door app: accepted, 'Ballroom · Table 12 · Seat 3'.
+- `71-door-scan-cancelled-direct-sale-en / -my`: Door app: ticket of a cancelled direct sale is refused.
+- `72-door-lookup-table-ticket-en / -my`: Door app lookup of the table ticket.
+- `80-admin-org-owes-and-sales-en / -my`: Admin organizer page: fee rate, balance, per-sale list with 'Amount above listed price' rows and cancelled rows.
+- `81-admin-payment-received-form-en / -my`: Admin page with the balance owed and the payment-received form.
+- `82-admin-after-payment-received-en`: After a payment received is recorded.
+- `83-admin-finance-line-en / -my`: Admin finance page line: 'Owes Event 360: 1,500 MMK'.
+- `90-old-app-event-with-tables-en`: Pre-change buyer app (5670449), event with rows and tables: no crash; table type shown as ordinary ticket.
+- `91-old-app-picker-with-tables-en`: Old app picker: rows and standing as before; table section names drawn, no tables.
+- `92-old-app-event-tables-only-en`: Old app, tables-only event page.
+- `93-old-app-picker-tables-only-en`: Old app, tables-only event: empty map, no error.
