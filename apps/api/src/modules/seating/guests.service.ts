@@ -4,6 +4,7 @@ import { maskPhone } from '../../common/util';
 import { normalizeMyanmarPhone, upsertUserByPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { endPlaybackForPlaces } from '../streaming/entitlement';
 import { TicketTokenService } from '../tickets/ticket-token.service';
 import { EventSeatsService } from './event-seats.service';
 import { CURRENT_RULE_TYPE, returnSeatsToSale } from './seat-claims';
@@ -244,6 +245,7 @@ export class GuestsService {
     });
     // Its holder and, for a place its guest sent on, the host: inbox and push, never SMS
     this.notify.placesStopped(revoked, [], 'removed');
+    await endPlaybackForPlaces(this.prisma, revoked);
     return { ok: true };
   }
 

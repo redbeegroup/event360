@@ -208,6 +208,89 @@ run('Sharing: hosts keep their access', () => {
     expect(textsTo(transferPhone)).toHaveLength(1);
   });
 
+  it('a place sent and then given away fully to a typed-in number gets no event text; a transfer receiver still does', async () => {
+    const ev = await ctx.freeEvent(4);
+    const H = await ctx.login();
+    const releasedPhone = uniquePhone(); // typed in by H, never signed in; the place later given away fully
+    const transferPhone = uniquePhone(); // an ordinary transfer to someone never signed in
+    await register(ev.eventId, ev.ttId, H, 2).expect(201);
+    const mine = await held(ev.eventId, H.user.id);
+    await sendTo(H, ev.eventId, [{ ticketId: mine[0].id, phone: releasedPhone }]);
+    await ctx.http.post(`${places(ev.eventId)}/${mine[0].id}/release`).set(H.h).expect(200);
+    await ctx.http.post(`/v1/me/tickets/${mine[1].id}/transfer`).set(H.h).send({ phone: transferPhone }).expect(200);
+    const released = await ctx.prisma.user.findFirstOrThrow({ where: { phone: normalizeMyanmarPhone(releasedPhone)! } });
+    const moved = await ctx.prisma.user.findFirstOrThrow({ where: { phone: normalizeMyanmarPhone(transferPhone)! } });
+    expect(await ctx.prisma.ticket.findUniqueOrThrow({ where: { id: mine[0].id } })).toMatchObject({ holderUserId: released.id, hostUserId: null });
+
+    const audience = await ctx.notify.holderAudience(ev.eventId);
+    expect([...audience.ids].sort()).toEqual([released.id, moved.id].sort());
+    expect(audience.textIds).toEqual([moved.id]);
+    expect(await ctx.notify.holders(ev.eventId)).toEqual(audience.ids);
+
+    const e = await ctx.prisma.event.findUniqueOrThrow({ where: { id: ev.eventId } });
+    await ctx.notify.eventCancelled({ id: e.id, title: e.title, titleMy: e.titleMy, startsAt: e.startsAt });
+    await ctx.notify.idle();
+    for (const id of [released.id, moved.id]) expect(await rows(id, ev.eventId, 'event_cancelled')).toHaveLength(1);
+    expect(textsTo(releasedPhone)).toHaveLength(0);
+    expect(textsTo(transferPhone)).toHaveLength(1);
+  });
+
+  it('a guest whose place is taken back stops watching; a guest with another place and the host keep watching', async () => {
+    const ev = await everyPlaceSent(); // H sent both places to G
+    const [A, B] = [await ctx.login(), await ctx.login()];
+    try {
+      await register(ev.eventId, ev.ttId, ev.H, 2).expect(201);
+      const more = await held(ev.eventId, ev.H.user.id);
+      await sendTo(ev.H, ev.eventId, [
+        { ticketId: more[0].id, phone: A.phone },
+        { ticketId: more[1].id, phone: B.phone },
+      ]);
+      await register(ev.eventId, ev.ttId, B, 1).expect(201); // B also holds a place of their own
+      const watch = async (h: H) => (await ctx.http.post(`/v1/watch/live/${ev.channelId}/token`).set(h.h).expect(201)).body as { url: string; sessionId: string };
+      const beat = (h: H, sessionId: string) => ctx.http.post(`/v1/watch/sessions/${sessionId}/heartbeat`).set(h.h);
+      const [a, b, host] = [await watch(A), await watch(B), await watch(ev.H)];
+      await beat(A, a.sessionId).expect(200);
+
+      await ctx.http.post(`${places(ev.eventId)}/${more[0].id}/take-back`).set(ev.H.h).expect(200);
+      await ctx.http.post(`${places(ev.eventId)}/${more[1].id}/send-to`).set(ev.H.h).send({ phone: uniquePhone() }).expect(200);
+
+      // A: no place left — the session ends now, as for anyone without a ticket
+      expect((await ctx.prisma.playbackSession.findUniqueOrThrow({ where: { id: a.sessionId } })).revokedAt).not.toBeNull();
+      await beat(A, a.sessionId).expect(403);
+      await ctx.http.get(new URL(a.url).pathname).expect(403);
+      await ctx.http.post(`/v1/watch/live/${ev.channelId}/token`).set(A.h).expect(403);
+      // B still holds a place of their own; the host still hosts places
+      await beat(B, b.sessionId).expect(200);
+      await beat(ev.H, host.sessionId).expect(200);
+      expect((await ctx.prisma.playbackSession.findUniqueOrThrow({ where: { id: host.sessionId } })).revokedAt).toBeNull();
+      // another device taking over still answers 409, not 403
+      await watch(B);
+      await beat(B, b.sessionId).expect(409);
+    } finally {
+      await ctx.prisma.liveChannel.update({ where: { id: ev.channelId }, data: { status: 'ENDED' } });
+    }
+  });
+
+  it('a refund ends the watch sessions of everyone left without a place', async () => {
+    const paid = await ctx.paidEvent();
+    const e = await ctx.prisma.event.findUniqueOrThrow({ where: { id: paid.eventId } });
+    const session = await ctx.prisma.eventSession.create({ data: { eventId: paid.eventId, title: 'Main', startsAt: e.startsAt, endsAt: e.endsAt } });
+    const ch = await ctx.prisma.liveChannel.create({ data: { sessionId: session.id, eventId: paid.eventId, ingestKey: `sh-${ctx.tag}-${uniquePhone()}`, streamKeyHash: 'x', status: 'LIVE' } });
+    try {
+      const [H, G] = [await ctx.login(), await ctx.login()];
+      const orderId = await paid.buy(H, 2);
+      const mine = await held(paid.eventId, H.user.id);
+      await sendTo(H, paid.eventId, [{ ticketId: mine[0].id, phone: G.phone }]);
+      const watch = async (h: H) => (await ctx.http.post(`/v1/watch/live/${ch.id}/token`).set(h.h).expect(201)).body.sessionId as string;
+      const [g, h] = [await watch(G), await watch(H)];
+      await ctx.http.post(`/v1/admin/finance/orders/${orderId}/refund`).set(ctx.A).send({ reason: 'Asked for a refund' }).expect(200);
+      await ctx.http.post(`/v1/watch/sessions/${g}/heartbeat`).set(G.h).expect(403);
+      await ctx.http.post(`/v1/watch/sessions/${h}/heartbeat`).set(H.h).expect(403);
+    } finally {
+      await ctx.prisma.liveChannel.update({ where: { id: ch.id }, data: { status: 'ENDED' } });
+    }
+  });
+
   it('a refund tells every holder and host', async () => {
     const paid = await ctx.paidEvent();
     const [H, G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login(), await ctx.login()];

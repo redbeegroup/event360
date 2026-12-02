@@ -110,19 +110,29 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
    * (VALID or CHECKED_IN), each once.
    */
   async holders(eventId: string): Promise<string[]> {
-    return (await this.holderAudience(eventId)).ids;
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT DISTINCT p.id::text AS id
+      FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
+      CROSS JOIN LATERAL (VALUES (t.holder_user_id), (t.host_user_id)) AS p(id)
+      WHERE tt.event_id = ${eventId}::uuid AND ${LIVE_SQL(Prisma.raw('t'))} AND p.id IS NOT NULL
+      ORDER BY 1`;
+    return rows.map((r) => r.id);
   }
 
   /**
-   * `holders`, and which of them may get an event text (decision 13): not someone whose every live ticket of the
-   * event is held from a host and who never signed in (no refresh token: an account that exists only because a host
-   * typed the number). Holders outright (also after an ordinary transfer) and hosts are texted as before.
+   * `holders`, and which of them may get an event text (decision 13). Not texted: someone who never signed in (no
+   * refresh token) and whose every live ticket of the event reached them from a host — held from a host now, or a
+   * place a host sent and then gave away fully (a RELEASE row to them): an account that exists only because a host
+   * typed the number. Holders outright (also after an ordinary transfer, signed in or not) and hosts are texted as
+   * before. Only for notices with a text; `holders` skips this part.
    */
   async holderAudience(eventId: string): Promise<{ ids: string[]; textIds: string[] }> {
     const rows = await this.prisma.$queryRaw<{ id: string; text: boolean }[]>`
       SELECT p.id::text AS id, (bool_or(p.own) OR EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = p.id)) AS text
       FROM (
-        SELECT t.holder_user_id AS id, t.host_user_id IS NULL AS own
+        SELECT t.holder_user_id AS id,
+               (t.host_user_id IS NULL AND NOT EXISTS (SELECT 1 FROM ticket_transfers x
+                                                       WHERE x.ticket_id = t.id AND x.to_user_id = t.holder_user_id AND x.kind = 'RELEASE')) AS own
           FROM tickets t JOIN ticket_types tt ON tt.id = t.ticket_type_id
           WHERE tt.event_id = ${eventId}::uuid AND ${LIVE_SQL(Prisma.raw('t'))}
         UNION ALL
@@ -139,8 +149,9 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return this.background(this.deliver([...new Set(userIds)], n));
   }
 
-  /** Every holder and host once; a notice with a text goes by SMS only to `holderAudience`'s `textIds`. */
+  /** Every holder and host once; a notice with a text goes by SMS only to `holderAudience`'s `textIds` (no text: `holders`, no refresh-token lookup). */
   toEventHolders(eventId: string, n: NoticeText) {
+    if (!n.sms) return this.background(this.holders(eventId).then((ids) => this.deliver(ids, n)));
     return this.background(this.holderAudience(eventId).then((a) => this.deliver(a.ids, n, { smsUserIds: a.textIds })));
   }
 

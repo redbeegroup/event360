@@ -19,6 +19,7 @@ import { normalizeMyanmarPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { PaymentSettingsService } from '../notifications/settings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { endPlaybackForPlaces } from '../streaming/entitlement';
 import { listByDefaultIfDue } from '../community/listing';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { claimSeats, SEATED_TX, shareLockEvent, refundSeats, releaseSeats, sellSeats, unclaimSeats } from '../seating/seat-claims';
@@ -1068,6 +1069,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     void this.notify.orderRefunded(orderId);
     // Everyone else holding or hosting one of its places (a guest, a transfer's receiver) is told the place stopped
     this.notify.placesStopped(stopped, [buyerId], 'refund');
+    await endPlaybackForPlaces(this.prisma, stopped);
     return this.adminOrder(orderId);
   }
 

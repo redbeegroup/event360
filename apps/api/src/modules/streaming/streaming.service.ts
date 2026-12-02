@@ -21,7 +21,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { LiveChannel, VodAsset } from '@prisma/client';
+import { Prisma, type LiveChannel, type VodAsset } from '@prisma/client';
+import { ENTITLED_SQL } from './entitlement';
 import { heldOrHosted } from '../tickets/hosting';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { Readable } from 'stream';
@@ -559,7 +560,7 @@ export class StreamingService implements OnModuleInit, OnModuleDestroy {
   async heartbeat(u: AuthUser, sessionId: string) {
     const s = await this.prisma.playbackSession.findUnique({ where: { id: sessionId } });
     if (!s || s.userId !== u.sub) throw new NotFoundException('Playback session not found');
-    if (s.revokedAt) throw new ConflictException('Playing on another device');
+    if (s.revokedAt) throw await this.whyEnded(s.userId, s.targetId);
     await this.prisma.playbackSession.update({ where: { id: s.id }, data: { lastSeenAt: new Date() } });
     if (s.targetType === 'LIVE') {
       const n = await this.viewers(s.targetId);
@@ -567,6 +568,20 @@ export class StreamingService implements OnModuleInit, OnModuleDestroy {
       return { ok: true, viewers: n };
     }
     return { ok: true };
+  }
+
+  /**
+   * Why a playback session no longer plays: the person may not watch this event any more (their place was taken
+   * back, refunded, cancelled or removed: endPlaybackWithoutTicket) → 403 as for anyone without a ticket; otherwise
+   * another device took over → 409.
+   */
+  private async whyEnded(userId: string, targetId: string) {
+    const [r] = await this.prisma.$queryRaw<{ ok: boolean }[]>`
+      SELECT ${ENTITLED_SQL(Prisma.sql`${userId}::uuid`, Prisma.sql`x.event_id`)} AS ok
+      FROM (SELECT event_id FROM live_channels WHERE id = ${targetId}::uuid
+            UNION ALL SELECT event_id FROM vod_assets WHERE id = ${targetId}::uuid) x
+      LIMIT 1`;
+    return r && !r.ok ? new ForbiddenException('You need a ticket for this event to watch') : new ConflictException('Playing on another device');
   }
 
   private async sessionValid(c: PlayClaims) {
@@ -601,7 +616,7 @@ export class StreamingService implements OnModuleInit, OnModuleDestroy {
     const c = this.verifyToken(token);
     if (c.k !== kind || c.id !== id) throw new ForbiddenException('Token is for another stream');
     if (!PLAY_PATH_RE.test(path)) throw new NotFoundException();
-    if (!(await this.sessionValid(c))) throw new ConflictException('Playing on another device');
+    if (!(await this.sessionValid(c))) throw await this.whyEnded(c.u, c.id);
     const isPlaylist = path.endsWith('.m3u8');
     const contentType = isPlaylist ? 'application/vnd.apple.mpegurl' : 'video/mp2t';
     let key: string;

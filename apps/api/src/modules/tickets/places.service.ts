@@ -12,6 +12,7 @@ import { EventSeatsService } from '../seating/event-seats.service';
 import type { TableOutline } from '../seating/layout';
 import { tableKeyOfSeatKey } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
+import { endPlaybackWithoutTicket } from '../streaming/entitlement';
 import { SEATED_TX, shareLockEvent } from '../seating/seat-claims';
 import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, placeChanged, PlaceRead, placeState, PlaceState } from './hosting';
 import { SendPlacesDto, SendPlaceToDto } from './places.dto';
@@ -279,6 +280,8 @@ export class PlacesService {
       await PlacesService.countChanges(tx, userId);
       await PlacesService.takeBackOne(tx, readOf(t));
     }, SEATED_TX);
+    // The old guest stops watching the event's streams unless they still have a place there
+    await endPlaybackWithoutTicket(this.prisma, eventId, [t.holderUserId]);
     void this.notify.placeTakenBack([t.holderUserId], userId, eventId);
     return { ok: true };
   }
@@ -303,7 +306,10 @@ export class PlacesService {
       await PlacesService.sendOne(tx, userId, back, guestId, PlacesService.typedName(dto.name), new Date());
       return { newGuest: guestId, texts: await this.askTexts(tx, userId, [ticketId], !!dto.alsoText) };
     }, SEATED_TX);
-    if (newGuest !== t.holderUserId) void this.notify.placeTakenBack([t.holderUserId], userId, eventId);
+    if (newGuest !== t.holderUserId) {
+      await endPlaybackWithoutTicket(this.prisma, eventId, [t.holderUserId]);
+      void this.notify.placeTakenBack([t.holderUserId], userId, eventId);
+    }
     void this.notify.placeReceived([newGuest], userId, eventId);
     if (texts.length) void this.notify.placeTexts(texts);
     return { ok: true };

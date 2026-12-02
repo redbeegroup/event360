@@ -9,6 +9,7 @@ import { directSaleFee } from '../payments/fee';
 import { ACC, journal } from '../payments/ledger';
 import { currentPrice } from '../payments/pricing';
 import { PrismaService } from '../prisma/prisma.service';
+import { endPlaybackWithoutTicket } from '../streaming/entitlement';
 import { EventSeatsService } from './event-seats.service';
 import { CURRENT_RULE_TYPE, returnSeatsToSale, SEATED_TX, sellSeats } from './seat-claims';
 import { assertWholeTables } from './table-rule';
@@ -300,6 +301,7 @@ export class DirectSalesService {
     }, SEATED_TX);
     // Everyone holding or hosting one of its tickets now (after transfers and sends too) is told, once
     void this.notify.directSaleCancelled(orderId, holders);
+    await endPlaybackWithoutTicket(this.prisma, eventId, holders);
     void this.notify.checkSales(eventId, false);
     return this.view(orderId);
   }
