@@ -26,7 +26,8 @@ Project 3 (food and drinks) is not in this design.
 
 ## Must not happen
 
-- Two working QR codes for one place at a door that is online.
+- A guest who lost a place (taken back, or given to someone else) still getting in with it at a door that is
+  online; a place being used twice.
 - A host losing control of a place without choosing "give away fully", or regaining a place they gave away.
 - A guest passing on or cancelling a place they hold from a host.
 - A place taken back after its guest was checked in.
@@ -52,7 +53,8 @@ Calls made by the designer, for the owner to correct:
 - Host-controlled sending is not limited by the organizer's passing-on switch, cut-off or the three-pass limit;
   it is allowed until the event ends. Giving away fully follows those rules exactly, and is never offered for
   guest (complimentary) tickets.
-- The text limit is one platform setting: texts per place (0–3, default 1; 0 hides the option). A guest with the
+- The text limit is one platform setting: texts per place (0–3, default 2; 0 hides the option), and at most 30
+  texts a day per host. A guest with the
   app's push gets no text.
 - Sent places count toward the host's ticket limit, not the guest's. Given-away places count for the new owner,
   as passed-on tickets do today.
@@ -80,7 +82,7 @@ Calls made by the designer, for the owner to correct:
   `sharedAt`, `openedAt`, `shareSmsCount` (texts sent for this place). Index on `hostUserId`.
 - `TicketTransfer` gains `kind`: `TRANSFER` (default, today's rows), `SHARE`, `TAKE_BACK`, `RELEASE` — the history
   the host's view and support read.
-- SMS setting: `sharePlaceTexts` (0–3, default 1) in the stored `sms` settings.
+- SMS setting: `sharePlaceTexts` (0–3, default 2) in the stored `sms` settings.
 
 ### Rules (API)
 
@@ -88,14 +90,16 @@ Calls made by the designer, for the owner to correct:
   places and be a guest at the same event.
 - **Send** `POST /v1/me/events/:eventId/places/send` `{ places: [{ ticketId, phone, name? }], alsoText? }`, up to
   24 at once: each ticket must be VALID, held by the caller with no host, of an event not cancelled, completed or
-  past its end; not the caller's own number; no two places to… (the same number may receive several places). Per
-  ticket, in one transaction: holder becomes the guest (account found or created by phone, inside the
-  transaction, as direct sales do), `hostUserId` = caller, `shareName`, `sharedAt`, QR version +1 (the host's
-  code stops working), `openedAt` cleared, a `SHARE` row. `transferCount` is not touched. All or nothing per
+  past its end; not the caller's own number (one number may receive several places). The whole request is one
+  transaction, each ticket changed by a conditional update (still VALID, still held by the caller, no host, same
+  QR version), so a refund, a removal or a door scan landing at the same moment makes the request fail cleanly: holder becomes the guest (account found or created by phone, inside the
+  transaction, as direct sales do), `hostUserId` = caller, `shareName`, `sharedAt`, `openedAt` cleared, a `SHARE` row; per-ticket group
+  overrides set by the organizer are reset, as passing-on does. Whether the QR version changes here is the open
+  question below. `transferCount` is not touched. All or nothing per
   request. The answer is the same whether or not a number is registered.
 - **Take back** `POST …/places/:ticketId/take-back`: caller is the ticket's host; ticket VALID (a checked-in
-  place is refused, also when a gate scan wins the race); holder becomes the host, host cleared, share fields
-  cleared, QR version +1, `TAKE_BACK` row. **Send to someone else** is take-back plus send in one request.
+  place is refused, also when a gate scan wins the race); holder becomes the host, host cleared, name and opened
+  time cleared, QR version +1, `TAKE_BACK` row. **Send to someone else** is take-back plus send in one request.
 - **Give away fully** `POST …/places/:ticketId/release`: caller is the host of a sent place — the place becomes
   the guest's outright (host cleared, `transferCount` +1, `RELEASE` row, QR unchanged); refused when today's
   passing-on would be refused (switch off, cut-off passed, three passes used, complimentary ticket, event state).
@@ -103,12 +107,15 @@ Calls made by the designer, for the owner to correct:
 - **Guest of a host**: `canTransfer` and `canCancel` are false; transfer and cancel routes refuse (`HOSTED_PLACE`).
 - **My places** `GET /v1/me/events/:eventId/places`: every place the caller hosts or owns outright, plus places
   they gave away (from the history): ticket id, seat label, table key, state `NOT_SENT | SENT | OPENED | ARRIVED |
-  GIVEN_AWAY`, guest name and masked phone (the number as typed is shown only until the request returns),
+  GIVEN_AWAY`, the name the host typed (never the guest's profile name, so a number cannot be used to look a person up) and
+  the masked phone,
   whether it can be taken back / given away and why not, texts left; plus the table outlines needed to draw "my
-  table", and `textsPerPlace`. `myTickets` keeps listing only what the caller holds; each hosted-in ticket carries
-  `host { name }`, and the list carries a small `hosting` summary per event (places, sent) so the app can link to
-  the places screen. New keys appear only when sharing is involved.
-- **Opened.** The first time a guest's app fetches a sent ticket, `openedAt` is set (one conditional update).
+  table", and `textsPerPlace`. `myTickets` keeps its shape (a plain list of what the caller holds, so older apps and the saved copy are
+  untouched); a hosted-in ticket carries `host { name }` and no table price. `GET /v1/me/places` lists the events
+  where the caller hosts or owns several places (event, places, sent), which is also what gives a host with every
+  place sent their way into the event's guide in the app. New keys appear only when sharing is involved.
+- **Opened.** The guest's app tells the server when it shows the ticket screen for a sent place
+  (`POST /v1/me/tickets/:id/opened`); nothing is written while reading lists. A guest on an older app stays "sent".
 - **Limits and access.** Holder-based ticket limits count a hosted place for its host, not its holder. "Has a
   ticket for this event" checks (guide info, announcements, community access, live stream) accept holder or
   host. Notices to "ticket holders" (event cancelled or changed, reminders, live now) and the cancel notices of
@@ -116,11 +123,14 @@ Calls made by the designer, for the owner to correct:
 - **Notices.** New kinds `place_received` (to the guest: inbox + push, link to tickets) and `place_taken_back`
   (inbox + push). Giving away tells the guest the place is now theirs. No notice kind sends a text by itself.
 - **Texts.** Only when `alsoText` is true, the setting is above 0 and SMS is enabled: for each place whose guest
-  has no push device and whose `shareSmsCount` is below the limit, one short English text (one SMS part: host's
-  first name, event title shortened, the app link), logged like other notice texts (number masked, no body);
-  `shareSmsCount` +1. Never on take-back or release. The response says how many texts were sent, not to whom.
-- **Abuse limits.** Per-person throttle on send (the existing per-user guard); a daily cap of distinct new
-  numbers per host (60, the existing daily counters); 24 places per request; phone validation with Myanmar digits
+  has no push device and whose `shareSmsCount` is below the limit, one short English text of one SMS part (the app link; the event title and host's first name only when they are
+  plain Latin letters and fit), logged like other notice texts (number masked, no body). `shareSmsCount` goes up
+  for every place the host asked a text for, whether or not one was needed, and survives a take-back, so the
+  app can show "texts left" without revealing who has the app; the response never says how many were sent. A
+  host can ask for at most 30 texts a day. Never on take-back or release. Push counts as available only when the
+  platform's push is switched on.
+- **Abuse limits.** Per-person throttle on send (the existing per-user guard); a daily cap of 100 places sent per host
+  (the existing daily counters); 24 places per request; phone validation with Myanmar digits
   accepted. Refusals are in plain reason codes.
 - **Audit.** Share, take-back and release are in the ticket's history rows (who, when, kind); no phone numbers
   in logs beyond the masked form.
@@ -131,10 +141,10 @@ Calls made by the designer, for the owner to correct:
   line uses the profile name, else the host's typed name, else the masked number; and `hostName` when hosted.
   The saved (offline) list carries each ticket's table key so an offline scan can show the table and a count
   from what the device knows.
-- **Offline doors.** A device with an older saved list would reject a just-sent place's new code as "out of
-  date". The door app now accepts a correctly signed code that is **newer** than its saved list (it can only
-  have come from the server) and still rejects older ones. An old code scanned at an offline door inside the
-  refresh window can still get in; the sync flags it afterwards, as today.
+- **Offline doors** keep their strict check (the code must match the saved list). With the proposal in the open
+  question, sending a place does not change its code, so offline doors are unaffected by sending; a place taken
+  back and re-sent can be refused offline until the device refreshes its list. The door app refreshes its list
+  every minute instead of every two.
 
 ### Buyer app (`mobile/apps/user_app`, `core`)
 
@@ -163,7 +173,41 @@ Calls made by the designer, for the owner to correct:
 
 A guest on an older app sees a hosted place as an ordinary ticket that cannot be passed on or cancelled (the
 server says so). A host on an older app cannot send places and sees sent places leave their list; nothing breaks.
-Older door apps keep rejecting a code newer than their saved list until updated.
+Door apps need no update for sending to work.
+
+## Settled after the builder check
+
+- **Door check-in is tied to the code that was scanned.** A scan only checks a ticket in if the ticket still has
+  the QR version that was read, so a place changing hands at the same instant cannot be checked in on the wrong
+  person's code. Send, take-back and release are conditional updates for the same reason.
+- **Host or holder, everywhere.** Also covered: the host's place on the attendee list and their posts (kept while
+  they host a place), "where I am listed", the waiting-list limit, door search (matches the typed name), the
+  door's name line and the organizer's guest lists and guest-ticket printouts for sent guest tickets (the typed
+  name, not the original guest name), and the buyer app's guide access for a host with every place sent.
+- **Cancel notices.** When a refund or a guest-ticket removal makes places stop working, every other holder and
+  host of those places gets an inbox and push notice (today only the buyer is told about a refund, and nobody
+  about a removed guest ticket).
+- **Event texts and typed numbers.** The existing "event cancelled / changed" texts go to a hosted guest only if
+  that person has ever signed in; an account that exists only because a host typed a number gets no text. The
+  host is told as a ticket holder.
+- **A mistyped number** gives a stranger a working place, as passing-on does today; the host sees it stay
+  "sent, not opened" and can take it back.
+- **Guests do not see the table's price.**
+- **Phone entry** accepts Myanmar digits (converted before checking).
+- **Organizer guest list:** a hosted row masks the guest's number; a person's own bought tickets show as today.
+- **Lock order** follows direct sales and guest tickets (person, then event); guest accounts are created inside
+  the transaction the way direct sales do it.
+
+## Open question for the owner: does the host's own code stop when a place is sent?
+
+Each place has one QR code with a version; a ticket can be checked in once whatever happens. Changing the
+version on every send would make the host's saved code stop at once, but a door device that is offline or has not
+refreshed its list (every two minutes) would turn the guest away as "out of date", and guest tickets already
+printed by the organizer would stop working. Proposed: **the code does not change when a place is sent** (the
+host's copy and the guest's are the same code; whoever is scanned first uses the place, and the host is the one in
+charge of the table anyway); **it changes when a place is taken back or given to someone else**, so a guest who
+lost a place cannot use a saved code. An offline door can then wrongly refuse only a place that was just taken
+back and re-sent.
 
 ## Testing
 
@@ -175,7 +219,7 @@ Older door apps keep rejecting a code newer than their saved list until updated.
   asked and within the limit, none on take-back; daily cap and throttle; table arrived counts on scan and
   lookup; ordinary transfer tests unchanged; every existing suite unchanged.
 - Apps: widget tests with the fake API for the places screen, send flow, each action and refusal, the guest's
-  ticket; saved-copy tests unchanged; door app accepts a newer code offline and rejects an older one; large-text
+  ticket; saved-copy tests unchanged; door app shows the table count and typed name; offline check unchanged; large-text
   sweep in both languages.
 - Portal: typecheck, build, guest list and the setting walked in a browser.
 - Run-through on a local copy with screenshots in English and Myanmar. Local database only; no real texts.
