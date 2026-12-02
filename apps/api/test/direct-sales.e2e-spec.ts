@@ -325,7 +325,7 @@ run('Direct sales', () => {
       }
     });
 
-    it('a repeated record charges nothing; cancel writes the reverse entry once', async () => {
+    it('cancel writes the reverse entry once; a repeated record charges nothing', async () => {
       const org = await makeOrg();
       await setRate(org, 500);
       const ev = await ballroomEvent(org, 'Twice');
@@ -442,8 +442,14 @@ run('Direct sales', () => {
       const places = (await http.get('/v1/me/tickets').set(T).expect(200)).body.filter((t: any) => t.event.id === ev.id);
       expect(places).toHaveLength(4);
       expect(places[0]).toMatchObject({ directSale: true, wholeTable: { key: 'T:11', places: 4, priceMmk: null }, ticketType: { priceMmk: 0 } });
-      // bought online tickets carry no directSale key
-      expect(r.body.orderId).toBeTruthy();
+      // bought online: no directSale key, the place keeps its price
+      const P = await login();
+      const bought = await buy(ev.id, P, { seats: ['S:2:1'] }).expect(201);
+      await pay(P, bought.body.id);
+      const own = (await http.get('/v1/me/tickets').set(P).expect(200)).body.find((t: any) => t.event.id === ev.id);
+      expect('directSale' in own).toBe(false);
+      expect(own.ticketType.priceMmk).toBe(10_000);
+      expect(r.body.places).toBe(2);
     });
 
     it('a place of a direct sale is never cancelled by its holder', async () => {
