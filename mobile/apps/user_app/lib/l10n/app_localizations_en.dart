@@ -1313,4 +1313,65 @@ class L10nEn extends L10n {
   @override
   String get contactLinkBad =>
       'Enter a web address, for example https://example.com';
+
+  @override
+  String tableName(String label) {
+    return 'Table $label';
+  }
+
+  @override
+  String tableLine(String label, int places, String price) {
+    return 'Table $label · $places places · $price';
+  }
+
+  @override
+  String tablesChosen(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n tables',
+      one: '1 table',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String tableLimit(int n) {
+    return 'You can choose up to $n tables';
+  }
+
+  @override
+  String tablesAndPlaces(int tables, int places) {
+    String _temp0 = intl.Intl.pluralLogic(
+      tables,
+      locale: localeName,
+      other: '$tables tables',
+      one: '1 table',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      places,
+      locale: localeName,
+      other: '$places places',
+      one: '1 place',
+    );
+    return '$_temp0 · $_temp1';
+  }
+
+  @override
+  String get wholeTableOnly =>
+      'A table is sold whole. Pick the whole table to continue.';
+
+  @override
+  String get wholeTableTicket => 'Whole table';
+
+  @override
+  String wholeTablePrice(String price) {
+    return 'Whole table · $price';
+  }
+
+  @override
+  String get perTable => 'per table';
+
+  @override
+  String get tablesQuantityLabel => 'Tables';
 }

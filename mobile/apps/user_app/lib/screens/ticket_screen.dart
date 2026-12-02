@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app/format.dart';
 import '../app/providers.dart';
+import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/group_chips.dart';
 
@@ -274,6 +275,14 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                             const Expanded(child: SizedBox.shrink()),
                         ],
                       ),
+                      if (x.wholeTable != null) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          wholeTableText(t, x.wholeTable!, lang),
+                          key: const Key('ticketWholeTable'),
+                          style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+                        ),
+                      ],
                     ],
                   ),
                 ),

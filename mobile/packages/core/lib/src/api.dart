@@ -70,6 +70,8 @@ class Event360Api {
       onRequest: (options, handler) async {
         final access = await tokens.accessToken();
         if (access != null && options.extra['auth'] != false) options.headers['Authorization'] = 'Bearer $access';
+        // Tells the server this app draws and buys tables (read by nothing yet)
+        options.headers['X-E360-Caps'] = 'tables';
         handler.next(options);
       },
       onError: (e, handler) async {

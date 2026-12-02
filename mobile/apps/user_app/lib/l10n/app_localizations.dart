@@ -2382,6 +2382,66 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Enter a web address, for example https://example.com'**
   String get contactLinkBad;
+
+  /// No description provided for @tableName.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label}'**
+  String tableName(String label);
+
+  /// No description provided for @tableLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label} · {places} places · {price}'**
+  String tableLine(String label, int places, String price);
+
+  /// No description provided for @tablesChosen.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 table} other{{n} tables}}'**
+  String tablesChosen(int n);
+
+  /// No description provided for @tableLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You can choose up to {n} tables'**
+  String tableLimit(int n);
+
+  /// No description provided for @tablesAndPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'{tables, plural, =1{1 table} other{{tables} tables}} · {places, plural, =1{1 place} other{{places} places}}'**
+  String tablesAndPlaces(int tables, int places);
+
+  /// No description provided for @wholeTableOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'A table is sold whole. Pick the whole table to continue.'**
+  String get wholeTableOnly;
+
+  /// No description provided for @wholeTableTicket.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole table'**
+  String get wholeTableTicket;
+
+  /// No description provided for @wholeTablePrice.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole table · {price}'**
+  String wholeTablePrice(String price);
+
+  /// No description provided for @perTable.
+  ///
+  /// In en, this message translates to:
+  /// **'per table'**
+  String get perTable;
+
+  /// No description provided for @tablesQuantityLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Tables'**
+  String get tablesQuantityLabel;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

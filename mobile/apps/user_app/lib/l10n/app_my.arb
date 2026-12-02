@@ -387,5 +387,15 @@
   "communityPostsHidden": "ကိုယ့်ကိုယ်ကို ဖျောက်လျှင် သင့်ပို့စ်များကိုလည်း ဖျောက်ပါမည်။",
   "profileShownEverywhere": "သင့်အမည် ပါရှိသည့် ပွဲအားလုံးတွင် ပြပါမည်။",
   "profilePhotoVisibleNow": "ဓာတ်ပုံအသစ်ကို တင်ပြီးသည်နှင့် အခြားသူများ မြင်ရပါမည်။",
-  "contactLinkBad": "ဝက်ဘ်လိပ်စာ ထည့်ပါ။ ဥပမာ https://example.com"
+  "contactLinkBad": "ဝက်ဘ်လိပ်စာ ထည့်ပါ။ ဥပမာ https://example.com",
+  "tableName": "စားပွဲ {label}",
+  "tableLine": "စားပွဲ {label} · ခုံ {places} ခု · {price}",
+  "tablesChosen": "စားပွဲ {n} လုံး",
+  "tableLimit": "စားပွဲ {n} လုံးအထိ ရွေးနိုင်ပါသည်",
+  "tablesAndPlaces": "စားပွဲ {tables} လုံး · ခုံ {places} ခု",
+  "wholeTableOnly": "စားပွဲကို တစ်လုံးလုံး ရောင်းပါသည်။ ဆက်သွားရန် စားပွဲတစ်လုံးလုံးကို ရွေးပါ။",
+  "wholeTableTicket": "စားပွဲတစ်လုံးလုံး",
+  "wholeTablePrice": "စားပွဲတစ်လုံးလုံး · {price}",
+  "perTable": "စားပွဲတစ်လုံးလျှင်",
+  "tablesQuantityLabel": "စားပွဲများ"
 }

@@ -610,5 +610,117 @@
   "communityPostsHidden": "Hiding yourself also hides your posts.",
   "profileShownEverywhere": "Shown at every event where you are listed.",
   "profilePhotoVisibleNow": "A new photo is visible to others as soon as it uploads.",
-  "contactLinkBad": "Enter a web address, for example https://example.com"
+  "contactLinkBad": "Enter a web address, for example https://example.com",
+  "tableName": "Table {label}",
+  "@tableName": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "@tableName": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "tableLine": "Table {label} · {places} places · {price}",
+  "@tableLine": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "places": {
+        "type": "int"
+      },
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "@tableLine": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "places": {
+        "type": "int"
+      },
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "tablesChosen": "{n, plural, =1{1 table} other{{n} tables}}",
+  "@tablesChosen": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@tablesChosen": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "tableLimit": "You can choose up to {n} tables",
+  "@tableLimit": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@tableLimit": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "tablesAndPlaces": "{tables, plural, =1{1 table} other{{tables} tables}} · {places, plural, =1{1 place} other{{places} places}}",
+  "@tablesAndPlaces": {
+    "placeholders": {
+      "tables": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      }
+    }
+  },
+  "@tablesAndPlaces": {
+    "placeholders": {
+      "tables": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      }
+    }
+  },
+  "wholeTableOnly": "A table is sold whole. Pick the whole table to continue.",
+  "wholeTableTicket": "Whole table",
+  "wholeTablePrice": "Whole table · {price}",
+  "@wholeTablePrice": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "@wholeTablePrice": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "perTable": "per table",
+  "tablesQuantityLabel": "Tables"
 }

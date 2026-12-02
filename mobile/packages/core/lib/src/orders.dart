@@ -1,6 +1,8 @@
 /// Paid checkout: orders hold seats for 10 minutes while the buyer pays with a wallet.
 library;
 
+import 'models.dart';
+
 DateTime? _dtn(Object? v) => v == null ? null : DateTime.parse(v as String).toUtc();
 
 class PaymentMethod {
@@ -23,18 +25,34 @@ class PaymentAction {
 }
 
 class OrderLine {
-  OrderLine({required this.ticketTypeId, required this.name, this.nameMy, required this.quantity, required this.unitPriceMmk});
+  OrderLine({required this.ticketTypeId, required this.name, this.nameMy, required this.quantity, required this.unitPriceMmk, this.unit = 'SEAT', this.tables = const []});
   final String ticketTypeId;
   final String name;
   final String? nameMy;
+
+  /// Tickets, or tables on a TABLE line.
   final int quantity;
+
+  /// Per ticket, or per table on a TABLE line.
   final int unitPriceMmk;
+
+  /// SEAT (default) or TABLE.
+  final String unit;
+
+  /// The tables of a TABLE line, with their places (empty otherwise).
+  final List<TableRef> tables;
+  bool get isTables => unit == 'TABLE';
+
+  /// Places across the tables of this line.
+  int get tablePlaces => tables.fold(0, (s, t) => s + t.places);
   factory OrderLine.fromJson(Map<String, dynamic> j) => OrderLine(
         ticketTypeId: j['ticketTypeId'] as String,
         name: j['name'] as String,
         nameMy: j['nameMy'] as String?,
         quantity: (j['quantity'] as num).toInt(),
         unitPriceMmk: (j['unitPriceMmk'] as num).toInt(),
+        unit: j['unit'] as String? ?? 'SEAT',
+        tables: ((j['tables'] as List?) ?? const []).map((x) => tableRefFromJson(x as Map<String, dynamic>)).toList(),
       );
 }
 

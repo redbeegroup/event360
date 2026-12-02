@@ -1292,4 +1292,47 @@ class L10nMy extends L10n {
 
   @override
   String get contactLinkBad => 'ဝက်ဘ်လိပ်စာ ထည့်ပါ။ ဥပမာ https://example.com';
+
+  @override
+  String tableName(String label) {
+    return 'စားပွဲ $label';
+  }
+
+  @override
+  String tableLine(String label, int places, String price) {
+    return 'စားပွဲ $label · ခုံ $places ခု · $price';
+  }
+
+  @override
+  String tablesChosen(int n) {
+    return 'စားပွဲ $n လုံး';
+  }
+
+  @override
+  String tableLimit(int n) {
+    return 'စားပွဲ $n လုံးအထိ ရွေးနိုင်ပါသည်';
+  }
+
+  @override
+  String tablesAndPlaces(int tables, int places) {
+    return 'စားပွဲ $tables လုံး · ခုံ $places ခု';
+  }
+
+  @override
+  String get wholeTableOnly =>
+      'စားပွဲကို တစ်လုံးလုံး ရောင်းပါသည်။ ဆက်သွားရန် စားပွဲတစ်လုံးလုံးကို ရွေးပါ။';
+
+  @override
+  String get wholeTableTicket => 'စားပွဲတစ်လုံးလုံး';
+
+  @override
+  String wholeTablePrice(String price) {
+    return 'စားပွဲတစ်လုံးလုံး · $price';
+  }
+
+  @override
+  String get perTable => 'စားပွဲတစ်လုံးလျှင်';
+
+  @override
+  String get tablesQuantityLabel => 'စားပွဲများ';
 }

@@ -18,8 +18,26 @@ import '../widgets/listed_notice.dart';
 import '../widgets/total_amounts.dart';
 import '../widgets/waitlist_offer.dart';
 
-/// The API accepts at most this many seats in one order.
+/// The API accepts at most this many places not sold as whole tables in one order.
 const int kMaxSeatsPerOrder = 20;
+
+/// ... and at most this many places in all, whole tables included.
+const int kMaxPlacesPerOrder = 48;
+
+/// Tables per order when the ticket type does not say.
+const int kDefaultTablesPerOrder = 2;
+
+/// The places a tap on seat [seatIndex] selects: all places of its table when the seat's ticket type is sold by the
+/// table (`TABLE`), else just that seat.
+List<int> selectionFor(SeatLayout l, List<SeatTypeInfo> types, List<int?> typeOf, int seatIndex) {
+  final key = l.seats[seatIndex].tableKey;
+  final ti = typeOf[seatIndex];
+  if (key != null && ti != null && ti < types.length && types[ti].isTable) {
+    final table = l.tableByKey(key);
+    if (table != null) return table.places;
+  }
+  return [seatIndex];
+}
 
 /// Pick seats on the venue map (pinch-zoom), or let the server choose the best ones, then continue to checkout.
 class SeatPickerScreen extends ConsumerStatefulWidget {
@@ -145,7 +163,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
   static bool _sameTypes(List<SeatTypeInfo> a, List<SeatTypeInfo> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].id != b[i].id || a[i].name != b[i].name || a[i].nameMy != b[i].nameMy || a[i].priceMmk != b[i].priceMmk || a[i].color != b[i].color) return false;
+      if (a[i].id != b[i].id || a[i].name != b[i].name || a[i].nameMy != b[i].nameMy || a[i].priceMmk != b[i].priceMmk || a[i].color != b[i].color || a[i].unit != b[i].unit) return false;
     }
     return true;
   }
@@ -186,7 +204,14 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
     final bought = _boughtFromOffer || entry?.status == 'PURCHASED';
     final offerEnded = _hadOffer && offer == null && widget.offerEntryId != null && !bought;
     // Seats the buyer picked that someone else took meanwhile (or whose reservation ended)
-    final lost = [for (final i in _selected) if (states[i] != SeatState.available) i];
+    final lost = <int>[];
+    for (final i in _selected) {
+      if (states[i] == SeatState.available) continue;
+      // A whole table is lost as a whole
+      for (final g in selectionFor(layout, d.types, typeOf, i)) {
+        if (!lost.contains(g) && _selected.contains(g)) lost.add(g);
+      }
+    }
     final lang = ref.read(langProvider);
     setState(() {
       if (offer != null) _hadOffer = true;
@@ -207,7 +232,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
             ? null
             : offerEnded
                 ? L10n.of(context).offerEnded
-                : L10n.of(context).seatsJustTaken([for (final i in lost) layout.seats[i].labelFor(lang)].join(', '));
+                : L10n.of(context).seatsJustTaken(_namesOf(lost, layout, d.types, typeOf, lang));
       } else if (offerEnded) {
         _notice = L10n.of(context).offerEnded;
       }
@@ -294,6 +319,23 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
 
   // ───── Selection ─────
 
+  /// The tickets of the seats at [seatIdx] as an order will count them: whole tables by table key (with their type
+  /// index), and every other place on its own.
+  ({Map<String, int> tables, List<int> places}) _split(Iterable<int> seatIdx) {
+    final tables = <String, int>{};
+    final places = <int>[];
+    for (final i in seatIdx) {
+      final ti = _typeOf[i];
+      final key = _layout!.seats[i].tableKey;
+      if (key != null && ti != null && _data!.types[ti].isTable) {
+        tables[key] = ti;
+      } else {
+        places.add(i);
+      }
+    }
+    return (tables: tables, places: places);
+  }
+
   /// The smallest per-person limit among the given seats' ticket types (and never more than the API accepts).
   int _cap(Iterable<int> seatIdx) {
     final event = ref.read(eventProvider(widget.idOrSlug)).value;
@@ -308,29 +350,75 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
     return cap;
   }
 
-  void _toggle(MapSeat seat) {
+  /// What stops [next] from being ordered (the limit in words), or null.
+  String? _limitText(List<int> next) {
     final t = L10n.of(context);
-    final i = seat.index;
+    final event = ref.read(eventProvider(widget.idOrSlug)).value;
+    final s = _split(next);
+    // Tables of one type, against that type's per-order limit
+    final perType = <int, int>{};
+    for (final ti in s.tables.values) {
+      perType[ti] = (perType[ti] ?? 0) + 1;
+    }
+    for (final e in perType.entries) {
+      final id = _data!.types[e.key].id;
+      final cap = event?.ticketTypes.where((x) => x.id == id).firstOrNull?.maxPerOrder ?? kDefaultTablesPerOrder;
+      if (e.value > cap) return t.tableLimit(cap);
+    }
+    if (next.length > kMaxPlacesPerOrder) return t.seatLimit(kMaxPlacesPerOrder);
+    final cap = _cap(s.places);
+    if (s.places.length > cap) return t.seatLimit(cap);
+    return null;
+  }
+
+  /// A tap on a place, or on a whole-only table: selects (or unselects) everything [selectionFor] says.
+  void _toggle(int i) {
+    final t = L10n.of(context);
+    final group = selectionFor(_layout!, _data!.types, _typeOf, i);
     setState(() {
       _error = null;
       _notice = null;
     });
-    if (_selected.contains(i)) {
-      setState(() => _selected = [for (final s in _selected) if (s != i) s]);
+    if (group.every(_selected.contains)) {
+      setState(() => _selected = [for (final s in _selected) if (!group.contains(s)) s]);
       _seatsChanged();
       return;
     }
-    if (_states[i] != SeatState.available || _typeOf[i] == null) {
+    if (group.any((g) => _states[g] != SeatState.available || _typeOf[g] == null)) {
       _snack(t.seatNotAvailable);
       return;
     }
-    final cap = _cap([..._selected, i]);
-    if (_selected.length >= cap) {
-      _snack(t.seatLimit(cap));
+    final next = [..._selected, for (final g in group) if (!_selected.contains(g)) g];
+    final limit = _limitText(next);
+    if (limit != null) {
+      _snack(limit);
       return;
     }
-    setState(() => _selected = [..._selected, i]);
+    setState(() => _selected = next);
     _seatsChanged();
+  }
+
+  /// The body of a table was tapped: it selects the table only when the table is sold whole.
+  void _toggleTable(MapTable table) {
+    if (table.places.isEmpty) return;
+    final first = table.places.first;
+    final ti = _typeOf[first];
+    if (ti == null || !_data!.types[ti].isTable) return;
+    _toggle(first);
+  }
+
+  /// "Table 2, Seat 3 label" names for a notice: a whole table by its name, other places by their label.
+  String _namesOf(List<int> idx, SeatLayout l, List<SeatTypeInfo> types, List<int?> typeOf, String lang) {
+    final t = L10n.of(context);
+    final names = <String>[];
+    for (final i in idx) {
+      final ti = typeOf[i];
+      final key = l.seats[i].tableKey;
+      final whole = key != null && ti != null && ti < types.length && types[ti].isTable;
+      final name = whole ? t.tableName(l.tableByKey(key)?.label ?? l.seats[i].rowLabel) : l.seats[i].labelFor(lang);
+      if (!names.contains(name)) names.add(name);
+    }
+    return names.join(', ');
   }
 
   void _snack(String text) {
@@ -342,9 +430,14 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
   /// A code is entered for the chosen seats and its answer is not in yet (or the check failed): Continue stays off.
   bool get _codePending => _promoCode.isNotEmpty && _selected.isNotEmpty && (_promoChecking || _promo == null);
 
-  /// Seats of paid types: the only ones a group discount counts.
-  int get _paidSeats => _selected.where((i) => _typeOf[i] != null && _data!.types[_typeOf[i]!].priceMmk > 0).length;
-  int get _total => _selected.fold(0, (sum, i) => sum + (_typeOf[i] == null ? 0 : _data!.types[_typeOf[i]!].priceMmk));
+  /// Seats of paid types, whole tables left out: the only ones a group discount counts.
+  int get _paidSeats => _split(_selected).places.where((i) => _typeOf[i] != null && _data!.types[_typeOf[i]!].priceMmk > 0).length;
+
+  /// What the by-the-seat places cost: the base of a group discount.
+  int get _seatsTotal => _split(_selected).places.fold(0, (sum, i) => sum + (_typeOf[i] == null ? 0 : _data!.types[_typeOf[i]!].priceMmk));
+
+  /// Whole tables cost the table price each, the rest the price of each place.
+  int get _total => _seatsTotal + _split(_selected).tables.values.fold(0, (sum, ti) => sum + _data!.types[ti].priceMmk);
 
   // ───── Actions ─────
 
@@ -373,9 +466,18 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
   List<int> _availableByType() {
     final d = _data!;
     final n = List.filled(d.types.length, 0);
+    final l = _layout!;
     for (var i = 0; i < _states.length; i++) {
       final ti = _typeOf[i];
-      if (ti != null && _states[i] == SeatState.available) n[ti]++;
+      if (ti == null || _states[i] != SeatState.available) continue;
+      if (d.types[ti].isTable) {
+        // A table is free when the first place is (the unit rule keeps its places alike) and all of them are
+        final key = l.seats[i].tableKey;
+        final table = key == null ? null : l.tableByKey(key);
+        if (table != null && table.places.first == i && table.places.every((p) => _states[p] == SeatState.available)) n[ti]++;
+      } else {
+        n[ti]++;
+      }
     }
     return n;
   }
@@ -436,13 +538,20 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       if (!mounted) return;
       if (e.status == 409 && e.takenSeats.isNotEmpty) {
         final lang = ref.read(langProvider);
-        final taken = [for (final k in e.takenSeats) if (l.seatByKey(k) != null) l.seatByKey(k)!];
+        final taken = <int>[
+          for (final k in e.takenSeats)
+            if (l.seatByKey(k) != null) ...selectionFor(l, _data!.types, _typeOf, l.seatByKey(k)!.index),
+        ];
         setState(() {
-          _selected = [for (final i in _selected) if (!taken.any((s) => s.index == i)) i];
-          _notice = t.seatsJustTaken([for (final s in taken) s.labelFor(lang)].join(', '));
+          _selected = [for (final i in _selected) if (!taken.contains(i)) i];
+          _notice = t.seatsJustTaken(_namesOf(taken, l, _data!.types, _typeOf, lang));
         });
         _seatsChanged();
         await _load(force: true); // the map may look unchanged to us, but those seats are gone
+      } else if (e.reasonCode == 'WHOLE_TABLE') {
+        // Part of a table that is sold whole (the map may be out of date): say so in our own text and refresh
+        setState(() => _error = t.wholeTableOnly);
+        await _load(force: true);
       } else if (e.reasonCode == 'OFFER_CLOSED') {
         // The offer ran out or was used meanwhile: explained in our own text; the offer list is refreshed
         setState(() => _error = waitlistErrorText(t, e));
@@ -508,7 +617,8 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
               lang: lang,
               controller: _map,
               ink: theme.colorScheme.onSurface,
-              onSeatTap: (i) => _toggle(l.seats[i]),
+              onSeatTap: _toggle,
+              onTableTap: _toggleTable,
               overlayBuilder: (context, scale) => scale >= kSeatTapScale
                   ? const SizedBox.shrink()
                   : Positioned(
@@ -533,6 +643,8 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
         ),
         _BottomBar(
           layout: l,
+          types: d.types,
+          typeOf: _typeOf,
           selected: _selected,
           lang: lang,
           totalMmk: _total,
@@ -542,7 +654,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
               : resolveDiscount(
                   tiers: event?.groupDiscounts ?? const [],
                   paidQty: _paidSeats,
-                  paidSubtotalMmk: _total,
+                  paidSubtotalMmk: _seatsTotal,
                   totalMmk: _total,
                   promo: _promo,
                 ),
@@ -551,8 +663,8 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
           error: _error,
           busy: _busy,
           canContinue: event != null && !_codePending,
-          onRemove: (i) {
-            setState(() => _selected = [for (final s in _selected) if (s != i) s]);
+          onRemove: (group) {
+            setState(() => _selected = [for (final s in _selected) if (!group.contains(s)) s]);
             _seatsChanged();
           },
           promo: _promo,
@@ -608,7 +720,7 @@ class _Legend extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 14),
               child: Center(child: dot(parseHexColor(ty.color) ?? Colors.deepPurple, [
-                '${ty.label(lang)} · ${t.mmk(formatAmount(ty.priceMmk, lang))}',
+                '${ty.label(lang)} · ${t.mmk(formatAmount(ty.priceMmk, lang))}${ty.isTable ? ' · ${t.perTable}' : ''}',
                 if (priceRiseText(t, lang, ty.priceMmk, ty.nextPrice) != null) priceRiseText(t, lang, ty.priceMmk, ty.nextPrice)!,
               ].join(' · '))),
             ),
@@ -625,6 +737,8 @@ class _Legend extends StatelessWidget {
 class _BottomBar extends StatelessWidget {
   const _BottomBar({
     required this.layout,
+    required this.types,
+    required this.typeOf,
     required this.selected,
     required this.lang,
     required this.totalMmk,
@@ -648,6 +762,8 @@ class _BottomBar extends StatelessWidget {
     this.listedNotice,
   });
   final SeatLayout layout;
+  final List<SeatTypeInfo> types;
+  final List<int?> typeOf;
   final List<int> selected;
   final String lang;
   final int totalMmk;
@@ -657,7 +773,7 @@ class _BottomBar extends StatelessWidget {
   final String? error;
   final bool busy;
   final bool canContinue;
-  final void Function(int seatIndex) onRemove;
+  final void Function(List<int> seatIndexes) onRemove;
   final PromoCheck? promo; // null while unchecked or being re-checked
   final bool promoChecking;
   final String? promoError;
@@ -677,6 +793,23 @@ class _BottomBar extends StatelessWidget {
     final t = L10n.of(context);
     final theme = Theme.of(context);
     final large = MediaQuery.textScalerOf(context).scale(1) >= 1.5;
+    // Whole tables are one chip each (every place of one is selected together); other places a chip each
+    final chips = <({Key key, String label, List<int> group})>[];
+    final shownTables = <String>{};
+    var tableCount = 0;
+    for (final i in selected) {
+      final ti = typeOf[i];
+      final key = layout.seats[i].tableKey;
+      if (key != null && ti != null && types[ti].isTable) {
+        if (!shownTables.add(key)) continue;
+        tableCount++;
+        final table = layout.tableByKey(key)!;
+        chips.add((key: Key('chip-$key'), label: t.tableLine(table.label, table.places.length, t.mmk(formatAmount(types[ti].priceMmk, lang))), group: table.places));
+      } else {
+        chips.add((key: Key('chip-${layout.seats[i].seatKey}'), label: layout.seats[i].labelFor(lang), group: [i]));
+      }
+    }
+    final seatCount = chips.length - tableCount;
     final List<Widget> top = [
           if (notice != null)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(notice!, key: const Key('seatNotice'), style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600))),
@@ -688,16 +821,16 @@ class _BottomBar extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 76),
               child: SingleChildScrollView(
                 child: Wrap(spacing: 6, runSpacing: 0, children: [
-                  for (final i in selected)
+                  for (final c in chips)
                     InputChip(
-                      key: Key('chip-${layout.seats[i].seatKey}'),
-                      label: Text(layout.seats[i].labelFor(lang), style: const TextStyle(fontSize: 12)),
+                      key: c.key,
+                      label: Text(c.label, style: const TextStyle(fontSize: 12)),
                       visualDensity: VisualDensity.compact,
                       backgroundColor: theme.colorScheme.primaryContainer,
                       shape: const StadiumBorder(),
                       side: BorderSide.none,
                       deleteIconColor: theme.colorScheme.onPrimaryContainer,
-                      onDeleted: () => onRemove(i),
+                      onDeleted: () => onRemove(c.group),
                     ),
                 ]),
               ),
@@ -754,7 +887,7 @@ class _BottomBar extends StatelessWidget {
           if (selected.isNotEmpty && !checkingCode) DiscountLines(view: view, lang: lang),
           const SizedBox(height: 6),
           TotalRow(
-            label: Text('${t.seatsChosen(selected.length)} · ${t.total}', style: theme.textTheme.bodyMedium),
+            label: Text([if (tableCount > 0) t.tablesChosen(tableCount), if (seatCount > 0 || tableCount == 0) t.seatsChosen(seatCount), t.total].join(' · '), style: theme.textTheme.bodyMedium),
             original: view.discountMmk > 0 ? t.mmk(formatAmount(totalMmk, lang)) : null,
             total: t.mmk(formatAmount(view.totalMmk, lang)),
             totalKey: const Key('seatTotal'),
@@ -830,7 +963,9 @@ class _BestSheetState extends ConsumerState<_BestSheet> {
   int get _max {
     final id = widget.types[_type].id;
     final tt = widget.event?.ticketTypes.where((x) => x.id == id).firstOrNull;
-    return min(min(kMaxSeatsPerOrder, tt?.maxPerOrder ?? kMaxSeatsPerOrder), max(1, widget.available[_type]));
+    // A table type counts tables (its limit is tables per order); any other counts places
+    final cap = widget.types[_type].isTable ? (tt?.maxPerOrder ?? kDefaultTablesPerOrder) : min(kMaxSeatsPerOrder, tt?.maxPerOrder ?? kMaxSeatsPerOrder);
+    return min(cap, max(1, widget.available[_type]));
   }
 
   Future<void> _find() async {
@@ -856,7 +991,11 @@ class _BestSheetState extends ConsumerState<_BestSheet> {
     final qty = min(_qty, _max);
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+      // Large text: the choices scroll, the button stays pinned under them
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(t.bestAvailable, style: theme.textTheme.titleLarge),
         const SizedBox(height: 4),
         Text(t.bestAvailableHint, style: theme.textTheme.bodyMedium),
@@ -874,12 +1013,15 @@ class _BestSheetState extends ConsumerState<_BestSheet> {
             secondary: Text(t.mmk(formatAmount(widget.types[i].priceMmk, lang)), style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         Row(children: [
-          Expanded(child: Text(t.quantity)),
+          Expanded(child: Text(widget.types[_type].isTable ? t.tablesQuantityLabel : t.quantity)),
           StepperButton(key: const Key('bestMinus'), icon: Icons.remove, semanticLabel: t.fewerTickets(widget.types[_type].label(lang)), onPressed: qty > 1 ? () => setState(() => _qty = qty - 1) : null),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('$qty', key: const Key('bestQty'), style: theme.textTheme.titleLarge)),
           StepperButton(key: const Key('bestPlus'), icon: Icons.add, semanticLabel: t.moreTickets(widget.types[_type].label(lang)), onPressed: qty < _max ? () => setState(() => _qty = qty + 1) : null),
         ]),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('bestError'), style: TextStyle(color: theme.colorScheme.error))),
+            ]),
+          ),
+        ),
         const SizedBox(height: 12),
         FilledButton(
           key: const Key('bestFind'),

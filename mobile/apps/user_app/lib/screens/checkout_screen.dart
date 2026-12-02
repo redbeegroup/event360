@@ -179,7 +179,19 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(pickLang(lang, o.eventTitle, o.eventTitleMy), style: theme.textTheme.titleLarge),
               const SizedBox(height: 8),
-              for (final i in o.items) Text(t.orderSummary('${i.quantity}', pickLang(lang, i.name, i.nameMy)), style: theme.textTheme.bodyLarge),
+              for (final i in o.items)
+                if (i.isTables)
+                  // A table type is one line: how many tables and places, then which tables
+                  Padding(
+                    key: Key('orderLine-${i.ticketTypeId}'),
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${pickLang(lang, i.name, i.nameMy)} · ${t.tablesAndPlaces(i.quantity, i.tablePlaces)}', style: theme.textTheme.bodyLarge),
+                      if (i.tables.isNotEmpty) Text(i.tables.map((x) => pickLang(lang, x.label, x.labelMy)).join(', '), style: theme.textTheme.bodySmall),
+                    ]),
+                  )
+                else
+                  Text(t.orderSummary('${i.quantity}', pickLang(lang, i.name, i.nameMy)), style: theme.textTheme.bodyLarge),
               if (o.discountMmk > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

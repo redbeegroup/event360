@@ -4,6 +4,26 @@ library;
 DateTime _dt(Object? v) => DateTime.parse(v as String);
 DateTime? _dtn(Object? v) => v == null ? null : DateTime.parse(v as String);
 
+/// One table named on an order line: key `"<section>:<label>"`, its label ("Table 12") and its places.
+typedef TableRef = ({String key, String label, String? labelMy, int places});
+
+/// The table a ticket's place belongs to when the whole table was bought; [priceMmk] is the table's price
+/// (null on a direct sale, which shows none).
+typedef WholeTable = ({String key, String label, String? labelMy, int places, int? priceMmk});
+
+TableRef tableRefFromJson(Map<String, dynamic> j) =>
+    (key: j['key'] as String, label: j['label'] as String, labelMy: j['labelMy'] as String?, places: (j['places'] as num).toInt());
+
+Map<String, dynamic> tableRefToJson(TableRef t) => {'key': t.key, 'label': t.label, 'labelMy': t.labelMy, 'places': t.places};
+
+WholeTable _wholeTableFromJson(Object? v) {
+  final j = v as Map<String, dynamic>;
+  return (key: j['key'] as String, label: j['label'] as String, labelMy: j['labelMy'] as String?, places: (j['places'] as num).toInt(), priceMmk: (j['priceMmk'] as num?)?.toInt());
+}
+
+Map<String, dynamic>? _wholeTableToJson(WholeTable? t) =>
+    t == null ? null : {'key': t.key, 'label': t.label, 'labelMy': t.labelMy, 'places': t.places, 'priceMmk': t.priceMmk};
+
 /// Picks the Myanmar text when the UI is Myanmar and it exists, else English.
 String pickLang(String lang, String? en, String? my) =>
     (lang == 'my' && my != null && my.isNotEmpty) ? my : (en ?? my ?? '');
@@ -349,6 +369,7 @@ class TicketType {
     this.color,
     int? basePriceMmk,
     this.nextPrice,
+    this.unit = 'SEAT',
   }) : basePriceMmk = basePriceMmk ?? priceMmk;
   final String id;
   final String name;
@@ -372,6 +393,10 @@ class TicketType {
   /// `#rrggbb` the organizer picked, if any.
   final String? color;
 
+  /// SEAT (default) or TABLE: a TABLE type is priced per table and sold whole; its quota and remaining count tables.
+  final String unit;
+  bool get isTable => unit == 'TABLE';
+
   bool get isFree => priceMmk == 0;
   bool get soldOut => remaining <= 0;
 
@@ -387,6 +412,7 @@ class TicketType {
         color: j['color'] as String?,
         basePriceMmk: (j['basePriceMmk'] as num?)?.toInt(),
         nextPrice: j['nextPrice'] == null ? null : NextPrice.fromJson(j['nextPrice'] as Map<String, dynamic>),
+        unit: j['unit'] as String? ?? 'SEAT',
       );
 }
 
@@ -400,13 +426,20 @@ class EventSeating {
 
 /// One seated ticket type on the map (ordered by price; its index is the character in [SeatMapData.seatTypes]).
 class SeatTypeInfo {
-  SeatTypeInfo({required this.id, required this.name, this.nameMy, required this.priceMmk, required this.color, this.nextPrice});
+  SeatTypeInfo({required this.id, required this.name, this.nameMy, required this.priceMmk, required this.color, this.nextPrice, this.unit = 'SEAT', this.places});
   final String id;
   final String name;
   final String? nameMy;
   final int priceMmk;
   final NextPrice? nextPrice;
   final String color;
+
+  /// SEAT (default) or TABLE: the price of a TABLE type is per table and the table is sold whole.
+  final String unit;
+
+  /// Places at one table of a TABLE type (the largest, when tables differ); null for a SEAT type.
+  final int? places;
+  bool get isTable => unit == 'TABLE';
   String label(String lang) => pickLang(lang, name, nameMy);
   factory SeatTypeInfo.fromJson(Map<String, dynamic> j) => SeatTypeInfo(
         id: j['id'] as String,
@@ -415,6 +448,8 @@ class SeatTypeInfo {
         priceMmk: (j['priceMmk'] as num).toInt(),
         color: j['color'] as String,
         nextPrice: j['nextPrice'] == null ? null : NextPrice.fromJson(j['nextPrice'] as Map<String, dynamic>),
+        unit: j['unit'] as String? ?? 'SEAT',
+        places: (j['places'] as num?)?.toInt(),
       );
 }
 
@@ -424,6 +459,7 @@ class SeatMapData {
   SeatMapData({required this.versionId, required this.layout, required this.types, required this.seatTypes, required this.status});
   final String versionId;
   final Map<String, dynamic> layout;
+  /// The API's `types` followed by its `tableTypes`.
   final List<SeatTypeInfo> types;
 
   /// 0-9a-zA-Z = index into [types], '-' = no type.
@@ -435,7 +471,8 @@ class SeatMapData {
   factory SeatMapData.fromJson(Map<String, dynamic> j) => SeatMapData(
         versionId: j['versionId'] as String,
         layout: j['layout'] as Map<String, dynamic>,
-        types: (j['types'] as List).map((t) => SeatTypeInfo.fromJson(t as Map<String, dynamic>)).toList(),
+        // Table-only types come in `tableTypes`, after `types`; a character of `seatTypes` indexes the two together
+        types: [...(j['types'] as List), ...((j['tableTypes'] as List?) ?? const [])].map((t) => SeatTypeInfo.fromJson(t as Map<String, dynamic>)).toList(),
         seatTypes: j['seatTypes'] as String,
         status: j['status'] as String,
       );
@@ -662,6 +699,8 @@ class MyTicket {
     this.eventStatus,
     this.eventSlug,
     this.groups = const [],
+    this.wholeTable,
+    this.directSale = false,
   });
 
   final String id;
@@ -704,6 +743,12 @@ class MyTicket {
   /// Conference guide groups this ticket belongs to (empty when the guide is off or the ticket has none).
   final List<EventGroup> groups;
 
+  /// Set when this place belongs to a whole table that was bought as one: the table and its price.
+  final WholeTable? wholeTable;
+
+  /// Recorded by the organizer as a direct sale: no price is shown for it.
+  final bool directSale;
+
   bool get isCheckedIn => status == 'CHECKED_IN';
 
   String? seatText(String lang) => pickLang(lang, seatLabel, seatLabelMy).isEmpty ? null : pickLang(lang, seatLabel, seatLabelMy);
@@ -740,6 +785,8 @@ class MyTicket {
       eventStatus: e['status'] as String?,
       eventSlug: e['slug'] as String?,
       groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
+      wholeTable: j['wholeTable'] == null ? null : _wholeTableFromJson(j['wholeTable']),
+      directSale: j['directSale'] as bool? ?? false,
     );
   }
 
@@ -769,6 +816,8 @@ class MyTicket {
         'eventStatus': eventStatus,
         'eventSlug': eventSlug,
         'groups': groups.map((g) => g.toJson()).toList(),
+        'wholeTable': _wholeTableToJson(wholeTable),
+        'directSale': directSale,
       };
 
   factory MyTicket.fromJson(Map<String, dynamic> j) => MyTicket(
@@ -797,6 +846,8 @@ class MyTicket {
         eventStatus: j['eventStatus'] as String?,
         eventSlug: j['eventSlug'] as String?,
         groups: ((j['groups'] as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList(),
+        wholeTable: j['wholeTable'] == null ? null : _wholeTableFromJson(j['wholeTable']),
+        directSale: j['directSale'] as bool? ?? false,
       );
 }
 

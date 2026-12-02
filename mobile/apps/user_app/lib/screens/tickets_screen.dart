@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../app/format.dart';
 import '../app/guide_providers.dart';
 import '../app/providers.dart';
+import '../app/table_text.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/event_card.dart';
 import '../widgets/group_chips.dart';
@@ -193,6 +194,8 @@ class _TicketRow extends ConsumerWidget {
               Text(pickLang(lang, ticket.ticketTypeName, ticket.ticketTypeNameMy), style: theme.textTheme.bodyMedium),
               if (ticket.seatText(lang) != null)
                 Text(ticket.seatText(lang)!, key: Key('seat-${ticket.id}'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+              if (ticket.wholeTable != null)
+                Text(wholeTableText(t, ticket.wholeTable!, lang), key: Key('wholeTable-${ticket.id}'), style: theme.textTheme.bodySmall),
               if (ticket.groups.isNotEmpty)
                 Padding(padding: const EdgeInsets.only(top: 4), child: GroupChips(key: Key('ticketGroups-${ticket.id}'), groups: ticket.groups, lang: lang)),
               if (ticket.isComplimentary)
