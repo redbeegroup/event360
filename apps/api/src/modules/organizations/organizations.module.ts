@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import type { KycStatus, OrgRole } from '@prisma/client';
-import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { OrgAccessService } from '../../common/org-access.service';
 import { AuthModule } from '../auth/auth.module';
@@ -29,6 +29,14 @@ class SetKycDto {
 class InviteMemberDto {
   @ApiProperty() @IsEmail() email: string;
   @ApiProperty({ enum: INVITABLE_ROLES }) @IsIn(INVITABLE_ROLES) role: OrgRole;
+}
+
+class DirectSaleFeeDto {
+  @ApiProperty({ minimum: 0, maximum: 10_000, description: 'Basis points of the listed price charged on direct sales recorded from now on (500 = 5 %; 0 = free)' })
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  directSaleFeeBp: number;
 }
 
 /** `directSaleFeeBp` appears in an organization body only when the admin has set a fee (others are as before tables). */
@@ -96,6 +104,20 @@ export class OrganizationsService {
       .then(feeShown);
   }
 
+  /**
+   * The direct-sale fee rate, platform admin only (organizer writes never carry it). Applies to direct sales recorded
+   * afterwards; earlier ones keep the rate and fee frozen on them. Audited with the old and new rate.
+   */
+  async setDirectSaleFee(id: string, feeBp: number, actorId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ direct_sale_fee_bp: number }[]>`SELECT direct_sale_fee_bp FROM organizations WHERE id = ${id}::uuid FOR UPDATE`;
+      if (!rows.length) throw new NotFoundException('Organization not found');
+      const org = await tx.organization.update({ where: { id }, data: { directSaleFeeBp: feeBp }, select: { id: true, directSaleFeeBp: true } });
+      await tx.auditLog.create({ data: { actorId, action: 'org.direct_sale_fee', entityType: 'organization', entityId: id, data: { from: rows[0].direct_sale_fee_bp, to: feeBp } } });
+      return org;
+    });
+  }
+
   async inviteMember(organizationId: string, dto: InviteMemberDto, invitedById: string) {
     const invite = await this.auth.createInvitation({ email: dto.email, organizationId, orgRole: dto.role, invitedById });
     return { inviteUrl: invite.url, inviteExpiresAt: invite.expiresAt };
@@ -121,6 +143,11 @@ export class AdminOrganizationsController {
   @Get(':id')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.orgs.get(id);
+  }
+
+  @Put(':id/direct-sale-fee')
+  setDirectSaleFee(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DirectSaleFeeDto, @CurrentUser() user: AuthUser) {
+    return this.orgs.setDirectSaleFee(id, dto.directSaleFeeBp, user.sub);
   }
 
   @Patch(':id/kyc')

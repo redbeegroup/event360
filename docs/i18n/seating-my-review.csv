@@ -1006,3 +1006,7 @@
 "wholeTablePrice","Whole table · {price}","စားပွဲတစ်လုံးလုံး · {price}","user app"
 "perTable","per table","စားပွဲတစ်လုံးလျှင်","user app"
 "tablesQuantityLabel","Tables","စားပွဲများ","user app"
+"direct_sale ticket_received titleMy","You received {n} tickets","လက်မှတ် {n} စောင် လက်ခံရရှိပါသည်","api"
+"direct_sale ticket_received bodyMy","{org} recorded your purchase: {n} tickets for {event} · {when} ({seats}). Show the QR code at the entrance.","{org} က သင်ဝယ်ယူမှုကို မှတ်တမ်းတင်ပြီးပါပြီ — {event} · {when} အတွက် လက်မှတ် {n} စောင် ({seats})။ ဝင်ပေါက်တွင် QR ကုဒ်ကို ပြပါ။","api"
+"ticket_cancelled titleMy","Ticket cancelled","လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ","api"
+"ticket_cancelled bodyMy","{org} cancelled the sale of your ticket for {event}. It no longer works; contact the organizer with any questions.","{org} က {event} အတွက် သင့်လက်မှတ် ရောင်းချမှုကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api"

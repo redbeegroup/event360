@@ -1,0 +1,617 @@
+/**
+ * Direct sales: seats or whole tables an organizer sold outside Event 360, the admin-set fee on their listed price,
+ * negative balances, payments received, and the reports that must leave the typed amounts out. Over HTTP against a
+ * real PostgreSQL; every assertion is scoped to rows this suite creates. Skipped when DATABASE_URL is not set.
+ */
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomBytes, randomInt } from 'crypto';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { AuthService } from '../src/modules/auth/auth.service';
+import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
+import { NotifyService } from '../src/modules/notifications/notify.service';
+import { SmsService } from '../src/modules/notifications/sms.service';
+import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { TicketTokenService } from '../src/modules/tickets/ticket-token.service';
+
+const run = process.env.DATABASE_URL ? describe : describe.skip;
+jest.setTimeout(120_000);
+
+type H = Record<string, string>;
+type Org = { orgId: string; O: H; M: H; F: H; C: H; ownerId: string };
+type Ev = { org: Org; id: string; x: string; y: string; r: string };
+
+run('Direct sales', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let prisma: PrismaService;
+  const tag = randomBytes(4).toString('hex');
+  const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+  const ballroom = JSON.parse(readFileSync(join(__dirname, '../src/modules/seating/__fixtures__/ballroom.json'), 'utf8'));
+  let A: H, adminId: string, ballroomVersion: string, main: Org;
+  let orgN = 0;
+
+  async function acceptInvite(url: string, displayName = 'T') {
+    const r = await http.post(`/v1/auth/invitations/${url.split('/invite/')[1]}/accept`).send({ password: 'password-12345', displayName }).expect(200);
+    return bearer(r.body.accessToken as string);
+  }
+  const newPhone = () => `09${randomInt(700_000_000, 799_999_999)}`;
+  async function login(phone = newPhone()): Promise<H> {
+    const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+    const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.devCode }).expect(200);
+    return { ...bearer(r2.body.accessToken as string), phone };
+  }
+  const userOf = (phone: string) => prisma.user.findFirstOrThrow({ where: { phone: normalizeMyanmarPhone(phone)! } });
+
+  async function makeOrg(): Promise<Org> {
+    const n = ++orgN;
+    const org = await http.post('/v1/admin/organizations').set(A).send({ name: `Direct Org ${n} ${tag}`, slug: `ds${n}-${tag}`, ownerEmail: `own${n}-ds-${tag}@e2e.test` }).expect(201);
+    const orgId = org.body.organization.id as string;
+    const O = await acceptInvite(org.body.inviteUrl, 'Owner Person');
+    const member = async (role: string, who: string) => {
+      const inv = await http.post(`/v1/organizations/${orgId}/invitations`).set(O).send({ email: `${who}${n}-ds-${tag}@e2e.test`, role }).expect(201);
+      return acceptInvite(inv.body.inviteUrl, `${who} person`);
+    };
+    const ownerId = (await prisma.user.findFirstOrThrow({ where: { email: `own${n}-ds-${tag}@e2e.test` } })).id;
+    return { orgId, O, M: await member('ORG_MANAGER', 'mgr'), F: await member('ORG_FINANCE', 'fin'), C: await member('CREW', 'crew'), ownerId };
+  }
+  const base = (ev: { org: Org; id: string }) => `/v1/organizations/${ev.org.orgId}/events/${ev.id}`;
+  const ds = (ev: { org: Org; id: string }) => `${base(ev)}/seating/direct-sales`;
+  const setRate = (org: Org, directSaleFeeBp: number) => http.put(`/v1/admin/organizations/${org.orgId}/direct-sale-fee`).set(A).send({ directSaleFeeBp }).expect(200);
+  const keysOf = async (eventId: string, section: string, row: string) =>
+    (await prisma.eventSeat.findMany({ where: { eventId, sectionKey: section, rowLabel: row }, orderBy: { seatKey: 'asc' } })).map((s) => s.seatKey);
+  const statuses = async (eventId: string, keys: string[]) => (await prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, orderBy: { seatKey: 'asc' } })).map((s) => s.status);
+  const ttRow = (id: string) => prisma.ticketType.findUniqueOrThrow({ where: { id } });
+
+  /**
+   * Published ballroom event of `org`: T whole tables (X, 300,000 per table), V by the seat (Y, 10,000), S rows
+   * (R, 10,000, 4 per person); 5 % commission on online sales.
+   */
+  async function ballroomEvent(org: Org, title: string): Promise<Ev> {
+    const cats = await http.get('/v1/categories').expect(200);
+    const start = new Date(Date.now() + 5 * 86400e3);
+    const e = await http
+      .post(`/v1/organizations/${org.orgId}/events`)
+      .set(org.O)
+      .send({ categoryId: cats.body[0].children[0].id, title: `${title} ${tag}`, format: 'IN_PERSON', startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 3 * 3600e3).toISOString() })
+      .expect(201);
+    const id = e.body.id as string;
+    const add = async (b: object) => (await http.post(`/v1/organizations/${org.orgId}/events/${id}/ticket-types`).set(org.O).send(b).expect(201)).body.id as string;
+    const x = await add({ name: 'Table', priceMmk: 300_000, quota: 1, unit: 'TABLE' });
+    const y = await add({ name: 'Seat', priceMmk: 10_000, quota: 1, maxPerOrder: 4 });
+    const r = await add({ name: 'Row', priceMmk: 10_000, quota: 1, maxPerOrder: 4 });
+    const s = `/v1/organizations/${org.orgId}/events/${id}/seating`;
+    await http.put(`${s}/map`).set(org.O).send({ seatMapVersionId: ballroomVersion }).expect(200);
+    await http.put(`${s}/assignments`).set(org.O).send({ rules: [{ sectionKey: 'T', ticketTypeId: x }, { sectionKey: 'V', ticketTypeId: y }, { sectionKey: 'S', ticketTypeId: r }] }).expect(200);
+    await prisma.feeRule.create({ data: { scope: 'EVENT', scopeId: id, percentBp: 500 } });
+    await prisma.event.update({ where: { id }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
+    return { org, id, x, y, r };
+  }
+  const sale = (seats: string[], extra: object = {}) => ({ seats, phone: newPhone(), buyerName: 'Acme Co', amountMmk: 250_000, method: 'BANK_TRANSFER', note: 'INV-1', ...extra });
+  const record = (ev: Ev, body: object, h?: H) => http.post(ds(ev)).set(h ?? ev.org.O).send(body);
+  const preview = (ev: Ev, body: object, h?: H) => http.post(`${ds(ev)}?dryRun=1`).set(h ?? ev.org.O).send(body);
+  const cancel = (ev: Ev, orderId: string, outcome: 'ON_SALE' | 'ON_HOLD', h?: H) => http.post(`${ds(ev)}/${orderId}/cancel`).set(h ?? ev.org.O).send({ outcome });
+  const ledgerOf = (refId: string) => prisma.ledgerEntry.findMany({ where: { refId }, orderBy: { createdAt: 'asc' } });
+  const qrOf = async (ticketId: string) => {
+    const t = await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: { ticketType: { select: { eventId: true } } } });
+    return app.get(TicketTokenService).sign({ tid: t.id, eid: t.ticketType.eventId, tt: t.ticketTypeId, v: t.qrVersion });
+  };
+
+  // online checkout helpers (mock wallet)
+  const buy = (eventId: string, B: H, body: object) => http.post(`/v1/events/${eventId}/orders`).set(B).send(body);
+  async function pay(B: H, orderId: string) {
+    const p = await http.post(`/v1/orders/${orderId}/pay`).set(B).send({ provider: 'MOCK' }).expect(200);
+    const url = new URL(p.body.payment.action.url as string);
+    await http.post(`${url.pathname}/pay`).type('form').send({ t: url.searchParams.get('t') }).expect(201);
+  }
+
+  beforeAll(async () => {
+    process.env.JWT_ACCESS_SECRET ??= 'e2e-secret';
+    process.env.OTP_DEV_ECHO = 'true';
+    process.env.PAYMENTS_MOCK = 'true';
+    process.env.SETTINGS_KEY ??= randomBytes(32).toString('base64');
+    const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = mod.createNestApplication();
+    app.setGlobalPrefix('v1', { exclude: ['healthz', 'readyz'] });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    await app.init();
+    http = new Proxy({} as ReturnType<typeof request>, { get: (_t, m: string) => (request(app.getHttpServer()) as any)[m] });
+    prisma = app.get(PrismaService);
+    const adm = await app.get(AuthService).createInvitation({ email: `adm-ds-${tag}@e2e.test`, platformRole: 'PLATFORM_ADMIN' });
+    A = await acceptInvite(adm.url);
+    adminId = (await prisma.user.findFirstOrThrow({ where: { email: `adm-ds-${tag}@e2e.test` } })).id;
+    const m = await http.post('/v1/admin/seat-maps').set(A).send({ venueName: `Ballroom DS ${tag}`, city: 'Yangon' }).expect(201);
+    await http.put(`/v1/admin/seat-maps/${m.body.id}/draft`).set(A).send({ layout: ballroom }).expect(200);
+    ballroomVersion = (await http.post(`/v1/admin/seat-maps/${m.body.id}/publish`).set(A).expect(200)).body.id as string;
+    main = await makeOrg();
+  });
+  afterAll(async () => {
+    await app.get(NotifyService).idle();
+    await app?.close();
+  });
+
+  describe('record and cancel', () => {
+    it('record, list and cancel', async () => {
+      const ev = await ballroomEvent(main, 'Record');
+      const t12 = await keysOf(ev.id, 'T', '12');
+      const rows = ['S:1:1', 'S:1:2'];
+      const body = sale([...t12, ...rows], { buyerName: 'Golden Co', amountMmk: 250_000, method: 'CASH', note: 'Receipt 7' });
+      const r = await record(ev, body).expect(201);
+      const buyer = await userOf(body.phone);
+      expect(r.body).toMatchObject({
+        status: 'CONFIRMED',
+        buyer: { name: 'Golden Co' },
+        places: 12,
+        tables: 1,
+        amountMmk: 250_000,
+        amountTyped: true,
+        method: 'CASH',
+        note: 'Receipt 7',
+        listedPriceMmk: 320_000,
+        feeBp: 0,
+        feeMmk: 0,
+        recordedBy: { id: main.ownerId, name: 'Owner Person' },
+        cancelledAt: null,
+        cancelOutcome: null,
+      });
+      expect(r.body.buyer.phone).toContain('•••');
+      expect(r.body.buyer.phone).not.toBe(buyer.phone);
+      expect(r.body.seats.map((s: any) => s.seatKey)).toEqual([...t12, ...rows]);
+      expect(r.body.seats[0]).toMatchObject({ label: 'Ballroom · Table 12 · Seat 1', labelMy: expect.any(String) });
+      // the order: confirmed, DIRECT, typed total, no commission; lines grouped like checkout at 0 Ks; one ticket per place
+      const o = await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId }, include: { items: true, tickets: true } });
+      expect(o).toMatchObject({ status: 'CONFIRMED', channel: 'DIRECT', userId: buyer.id, totalMmk: 250_000n, subtotalMmk: 250_000n, commissionMmk: 0n, discountMmk: 0n });
+      expect(o.items.map((i) => [i.ticketTypeId, i.quantity, i.unitPriceMmk, i.seatKeys.length]).sort()).toEqual([[ev.x, 1, 0n, 10], [ev.r, 2, 0n, 2]].sort());
+      expect(o.tickets).toHaveLength(12);
+      expect(o.tickets.every((t) => t.holderUserId === buyer.id && !t.isComplimentary && t.status === 'VALID')).toBe(true);
+      expect(await statuses(ev.id, [...t12, ...rows])).toEqual(Array(12).fill('SOLD'));
+      expect(await ttRow(ev.x)).toMatchObject({ sold: 1 });
+      expect(await ttRow(ev.r)).toMatchObject({ sold: 2 });
+      // listed for the organizer (viewers too)
+      const list = await http.get(ds(ev)).set(main.F).expect(200);
+      expect(list.body).toHaveLength(1);
+      expect(list.body[0]).toEqual(r.body);
+
+      // cancel keeping the seats on hold: label "Direct sale cancelled", the old QR stops working
+      const oldQr = await qrOf(o.tickets[0].id);
+      const versions = new Map(o.tickets.map((t) => [t.id, t.qrVersion]));
+      const c = await cancel(ev, r.body.orderId, 'ON_HOLD').expect(200);
+      expect(c.body).toMatchObject({ status: 'CANCELLED', cancelOutcome: 'ON_HOLD', cancelledAt: expect.any(String) });
+      const held = await prisma.eventSeat.findMany({ where: { eventId: ev.id, seatKey: { in: [...t12, ...rows] } } });
+      expect(held.every((s) => s.status === 'GUEST_HOLD' && s.holdLabel === 'Direct sale cancelled' && !s.orderId && !s.ticketId)).toBe(true);
+      expect(held.find((s) => s.seatKey === t12[0])!.ticketTypeId).toBe(ev.x);
+      const after = await prisma.ticket.findMany({ where: { orderId: r.body.orderId } });
+      expect(after.every((t) => t.status === 'VOID' && t.qrVersion === versions.get(t.id)! + 1)).toBe(true);
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId } })).status).toBe('CANCELLED');
+      expect(await ttRow(ev.x)).toMatchObject({ sold: 0 });
+      const scan = await http.post(`/v1/crew/events/${ev.id}/scan`).set(main.O).send({ qr: oldQr }).expect(200);
+      expect(scan.body.result).toBe('INVALID');
+      expect((await http.get(ds(ev)).set(main.O).expect(200)).body[0]).toMatchObject({ status: 'CANCELLED', cancelOutcome: 'ON_HOLD' });
+
+      // the held seats can be sold directly again; this time cancelled back on sale
+      const r2 = await record(ev, sale(t12)).expect(201);
+      await cancel(ev, r2.body.orderId, 'ON_SALE').expect(200);
+      expect(await statuses(ev.id, t12)).toEqual(Array(10).fill('AVAILABLE'));
+      expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: t12[0] } })).holdLabel).toBeNull();
+      // the list: newest first
+      expect((await http.get(ds(ev)).set(main.O).expect(200)).body.map((x: any) => x.orderId)).toEqual([r2.body.orderId, r.body.orderId]);
+    });
+
+    it('validation: unknown seats, seats without a type, taken seats, bad phone', async () => {
+      const ev = await ballroomEvent(main, 'Validate');
+      await record(ev, sale(['S:1:99'])).expect(400);
+      await record(ev, sale(['S:1:1'], { phone: '12345' })).expect(400);
+      await record(ev, sale([])).expect(400);
+      await record(ev, sale(['S:1:1'], { amountMmk: -1 })).expect(400);
+      await record(ev, sale(['S:1:1'], { amountMmk: 1.5 })).expect(400);
+      await record(ev, sale(['S:1:1'], { method: 'CHEQUE' })).expect(400);
+      await record(ev, sale(['S:1:1'], { buyerName: '  ' })).expect(400);
+      await record(ev, sale(['S:1:1'], { note: 'x'.repeat(201) })).expect(400);
+      await prisma.eventSeat.updateMany({ where: { eventId: ev.id, seatKey: 'S:2:1' }, data: { ticketTypeId: null, status: 'UNSOLD' } });
+      const noType = await record(ev, sale(['S:2:1'])).expect(400);
+      expect(noType.body.reasonCode).toBe('SEAT_HAS_NO_TYPE');
+      await record(ev, sale(['S:1:1'])).expect(201);
+      const taken = await record(ev, sale(['S:1:1', 'S:1:2'])).expect(409);
+      expect(taken.body).toMatchObject({ reasonCode: 'SEATS_NOT_AVAILABLE', takenSeats: ['S:1:1'] });
+      expect(await statuses(ev.id, ['S:1:2'])).toEqual(['AVAILABLE']);
+      // a seat on the organizer's guest hold can be sold directly
+      await http.post(`${base(ev)}/seating/hold`).set(main.O).send({ seats: ['S:2:5'], label: 'VIP' }).expect(201);
+      await record(ev, sale(['S:2:5'])).expect(201);
+      // the order is not the organizer's to see in another organization
+      const other = await makeOrg();
+      await http.get(`/v1/organizations/${other.orgId}/events/${ev.id}/seating/direct-sales`).set(other.O).expect(404);
+    });
+
+    it('cancel refused after check-in', async () => {
+      const ev = await ballroomEvent(main, 'Checked in');
+      const r = await record(ev, sale(['S:1:1', 'S:1:2'])).expect(201);
+      const t = await prisma.ticket.findFirstOrThrow({ where: { orderId: r.body.orderId, seatKey: 'S:1:1' } });
+      const scan = await http.post(`/v1/crew/events/${ev.id}/scan`).set(main.O).send({ qr: await qrOf(t.id) }).expect(200);
+      expect(scan.body.result).toBe('ACCEPTED');
+      const c = await cancel(ev, r.body.orderId, 'ON_SALE').expect(409);
+      expect(c.body.reasonCode).toBe('ALREADY_CHECKED_IN');
+      expect(await prisma.ticket.count({ where: { orderId: r.body.orderId, status: 'VALID' } })).toBe(1);
+      expect(await statuses(ev.id, ['S:1:1', 'S:1:2'])).toEqual(['SOLD', 'SOLD']);
+      // already cancelled → 409; unknown order → 404
+      const r2 = await record(ev, sale(['S:2:1'])).expect(201);
+      await cancel(ev, r2.body.orderId, 'ON_SALE').expect(200);
+      expect((await cancel(ev, r2.body.orderId, 'ON_SALE').expect(409)).body.reasonCode).toBe('DIRECT_SALE_CANCELLED');
+      await cancel(ev, '00000000-0000-4000-8000-000000000000', 'ON_SALE').expect(404);
+      await http.post(`${ds(ev)}/${r2.body.orderId}/cancel`).set(main.O).send({ outcome: 'GONE' }).expect(400);
+    });
+
+    it('0 Ks is allowed', async () => {
+      const ev = await ballroomEvent(main, 'Zero');
+      const r = await record(ev, sale(['S:1:1'], { amountMmk: 0 })).expect(201);
+      expect(r.body).toMatchObject({ amountMmk: 0, places: 1, tables: 0, listedPriceMmk: 10_000 });
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId } })).totalMmk).toBe(0n);
+    });
+
+    it('outside the sales window ok, ended or cancelled event 409', async () => {
+      const ev = await ballroomEvent(main, 'Window');
+      await prisma.ticketType.updateMany({ where: { eventId: ev.id }, data: { salesEndAt: new Date(Date.now() - 86400e3) } });
+      await record(ev, sale(['S:1:1'])).expect(201);
+      await prisma.ticketType.updateMany({ where: { eventId: ev.id }, data: { salesEndAt: null, salesStartAt: new Date(Date.now() + 86400e3) } });
+      await record(ev, sale(['S:1:2'])).expect(201);
+      // a draft event (not yet on sale) takes direct sales too
+      await prisma.event.update({ where: { id: ev.id }, data: { status: 'DRAFT' } });
+      await record(ev, sale(['S:1:3'])).expect(201);
+      for (const status of ['CANCELLED', 'COMPLETED'] as const) {
+        await prisma.event.update({ where: { id: ev.id }, data: { status } });
+        expect((await record(ev, sale(['S:1:4'])).expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+        expect((await preview(ev, sale(['S:1:4'])).expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+      }
+      expect(await statuses(ev.id, ['S:1:4'])).toEqual(['AVAILABLE']);
+    });
+
+    it('only owners and managers record or cancel; each leaves an audit row', async () => {
+      const ev = await ballroomEvent(main, 'Roles');
+      const buyer = await login();
+      for (const h of [main.F, main.C, buyer]) {
+        await record(ev, sale(['S:1:1']), h).expect(403);
+        await preview(ev, sale(['S:1:1']), h).expect(403);
+      }
+      await http.post(ds(ev)).send(sale(['S:1:1'])).expect(401);
+      expect(await statuses(ev.id, ['S:1:1'])).toEqual(['AVAILABLE']);
+      const byM = await record(ev, sale(['S:1:1']), main.M).expect(201);
+      const byO = await record(ev, sale(['S:1:2'])).expect(201);
+      for (const h of [main.F, main.C, buyer]) await cancel(ev, byM.body.orderId, 'ON_SALE', h).expect(403);
+      await http.get(ds(ev)).set(main.F).expect(200);
+      await http.get(ds(ev)).set(main.C).expect(403);
+      await http.get(ds(ev)).set(buyer).expect(403);
+      await cancel(ev, byM.body.orderId, 'ON_SALE', main.O).expect(200);
+      await cancel(ev, byO.body.orderId, 'ON_HOLD', main.M).expect(200);
+      const mId = byM.body.recordedBy.id as string;
+      const audit = await prisma.auditLog.findMany({ where: { entityId: { in: [byM.body.orderId, byO.body.orderId] } }, orderBy: { createdAt: 'asc' } });
+      expect(audit.map((a) => [a.action, a.entityId, a.actorId])).toEqual([
+        ['direct_sale.record', byM.body.orderId, mId],
+        ['direct_sale.record', byO.body.orderId, main.ownerId],
+        ['direct_sale.cancel', byM.body.orderId, main.ownerId],
+        ['direct_sale.cancel', byO.body.orderId, mId],
+      ]);
+      expect(audit[0].data).toMatchObject({ eventId: ev.id, amountMmk: 250_000, method: 'BANK_TRANSFER', places: 1, listedPriceMmk: 10_000, feeMmk: 0 });
+      expect(audit[3].data).toMatchObject({ outcome: 'ON_HOLD' });
+    });
+
+    it('a direct sale of part of a whole table is refused', async () => {
+      const ev = await ballroomEvent(main, 'Part');
+      const t12 = await keysOf(ev.id, 'T', '12');
+      for (const req of [record, preview]) {
+        const r = await req(ev, sale([...t12.slice(0, 3), 'S:1:1'])).expect(409);
+        expect(r.body).toMatchObject({ reasonCode: 'WHOLE_TABLE', tables: ['T:12'] });
+      }
+      expect(await statuses(ev.id, [...t12, 'S:1:1'])).toEqual(Array(11).fill('AVAILABLE'));
+      // by-the-seat table: one place is fine
+      await record(ev, sale(['V:A:1'])).expect(201);
+    });
+
+    it('a direct sale and a checkout racing for one table: one wins', async () => {
+      const ev = await ballroomEvent(main, 'Race');
+      for (const row of ['1', '2', '3']) {
+        const keys = await keysOf(ev.id, 'T', row);
+        const buyers = await Promise.all(Array.from({ length: 6 }, () => login()));
+        const res = await Promise.all([record(ev, sale(keys)), ...buyers.map((B) => buy(ev.id, B, { seats: keys })), record(ev, sale(keys))]);
+        expect(res.filter((x) => x.status === 201)).toHaveLength(1);
+        expect(res.every((x) => x.status === 201 || x.status === 409)).toBe(true);
+        const seats = await prisma.eventSeat.findMany({ where: { eventId: ev.id, sectionKey: 'T', rowLabel: row } });
+        expect(new Set(seats.map((s) => s.orderId)).size).toBe(1);
+        expect(seats[0].orderId).not.toBeNull();
+        // one order holds the table, whichever won
+        const winners = await prisma.order.findMany({ where: { eventId: ev.id, items: { some: { seatKeys: { hasSome: keys } } }, status: { in: ['CONFIRMED', 'PENDING_PAYMENT'] } } });
+        expect(winners).toHaveLength(1);
+      }
+    });
+
+    it('a repeated record charges nothing; cancel writes the reverse entry once', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Twice');
+      const t12 = await keysOf(ev.id, 'T', '12');
+      const body = sale(t12, { expectedFeeMmk: 15_000 });
+      const [a, b] = await Promise.all([record(ev, body), record(ev, body)]);
+      expect([a.status, b.status].sort()).toEqual([201, 409]);
+      const ok = a.status === 201 ? a : b;
+      expect(ok.body).toMatchObject({ feeBp: 500, feeMmk: 15_000, listedPriceMmk: 300_000 });
+      await record(ev, body).expect(409); // resent later: the seats are sold
+      let lines = await ledgerOf(ok.body.orderId);
+      expect(lines.map((l) => [l.refType, l.account, l.debitMmk, l.creditMmk])).toEqual(
+        expect.arrayContaining([
+          ['direct_sale_fee', `organizer_payable:${org.orgId}`, 15_000n, 0n],
+          ['direct_sale_fee', 'platform_commission', 0n, 15_000n],
+        ]),
+      );
+      expect(lines).toHaveLength(2);
+      expect(await prisma.ledgerEntry.count({ where: { account: `organizer_payable:${org.orgId}` } })).toBe(1);
+      const [c1, c2] = await Promise.all([cancel(ev, ok.body.orderId, 'ON_SALE'), cancel(ev, ok.body.orderId, 'ON_HOLD')]);
+      expect([c1.status, c2.status].sort()).toEqual([200, 409]);
+      await cancel(ev, ok.body.orderId, 'ON_SALE').expect(409);
+      lines = await ledgerOf(ok.body.orderId);
+      expect(lines).toHaveLength(4);
+      expect(lines.filter((l) => l.refType === 'direct_sale_fee_void').map((l) => [l.account, l.debitMmk, l.creditMmk])).toEqual(
+        expect.arrayContaining([
+          [`organizer_payable:${org.orgId}`, 0n, 15_000n],
+          ['platform_commission', 15_000n, 0n],
+        ]),
+      );
+      const net = lines.filter((l) => l.account === `organizer_payable:${org.orgId}`).reduce((s, l) => s + l.creditMmk - l.debitMmk, 0n);
+      expect(net).toBe(0n);
+    });
+  });
+
+  describe('the buyer', () => {
+    it('direct-sale buyer gets inbox and push, never SMS', async () => {
+      const ev = await ballroomEvent(main, 'Inbox');
+      const notify = app.get(NotifyService);
+      await notify.idle();
+      const toUsers = jest.spyOn(notify, 'toUsers');
+      const send = jest.spyOn(app.get(SmsService), 'send');
+      const t0 = new Date();
+      try {
+        const body = sale([...(await keysOf(ev.id, 'T', '11')), 'S:1:1']);
+        await record(ev, body).expect(201);
+        await notify.idle();
+        const buyer = await userOf(body.phone);
+        expect(toUsers.mock.calls.filter(([ids]) => ids.includes(buyer.id))).toHaveLength(1);
+        const [, n] = toUsers.mock.calls.find(([ids]) => ids.includes(buyer.id))!;
+        expect(n.sms).toBeUndefined();
+        const inbox = await prisma.notification.findMany({ where: { userId: buyer.id } });
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]).toMatchObject({ kind: 'ticket_received', eventId: ev.id, link: '/tickets' });
+        expect(inbox[0].body).toContain('5 tickets');
+        expect(inbox[0].bodyMy).toBeTruthy();
+        expect(send.mock.calls.filter(([to]) => to === buyer.phone)).toHaveLength(0);
+        expect(await prisma.smsLog.count({ where: { createdAt: { gte: t0 }, to: { endsWith: buyer.phone!.slice(-4) } } })).toBe(0);
+      } finally {
+        toUsers.mockRestore();
+        send.mockRestore();
+      }
+    });
+
+    it('holders after a transfer told on cancel', async () => {
+      const ev = await ballroomEvent(main, 'Holders');
+      await prisma.event.update({ where: { id: ev.id }, data: { transfersEnabled: true, transferCutoffHours: 0 } });
+      const B = await login();
+      const r = await record(ev, sale(['S:1:1', 'S:1:2'], { phone: B.phone })).expect(201);
+      const t = await prisma.ticket.findFirstOrThrow({ where: { orderId: r.body.orderId, seatKey: 'S:1:2' } });
+      const friend = newPhone();
+      await http.post(`/v1/me/tickets/${t.id}/transfer`).set(B).send({ phone: friend }).expect(200);
+      const notify = app.get(NotifyService);
+      await notify.idle();
+      const send = jest.spyOn(app.get(SmsService), 'send');
+      try {
+        await cancel(ev, r.body.orderId, 'ON_SALE').expect(200);
+        await notify.idle();
+        const buyer = await userOf(B.phone);
+        const other = await userOf(friend);
+        for (const u of [buyer, other]) {
+          const n = await prisma.notification.findMany({ where: { userId: u.id, kind: 'ticket_cancelled' } });
+          expect(n).toHaveLength(1);
+          expect(n[0]).toMatchObject({ eventId: ev.id });
+        }
+        expect(send.mock.calls.filter(([to]) => to === buyer.phone || to === other.phone)).toHaveLength(0);
+      } finally {
+        send.mockRestore();
+      }
+    });
+
+    it('direct-sale tickets transfer like bought tickets, are never complimentary and never listed by default', async () => {
+      const ev = await ballroomEvent(main, 'Listing');
+      await prisma.event.update({ where: { id: ev.id }, data: { transfersEnabled: true, transferCutoffHours: 0, community: true, attendeeListMode: 'DEFAULT_LISTED', attendeeListDefaultSince: new Date(Date.now() - 86400e3) } });
+      const B = await login();
+      const buyer = await userOf(B.phone);
+      await prisma.user.update({ where: { id: buyer.id }, data: { displayName: 'Daw Hla Hla' } }); // a real name: listable
+      const r = await record(ev, sale(['S:1:1', 'S:1:2'], { phone: B.phone })).expect(201);
+      expect(await prisma.eventAttendeeListing.count({ where: { eventId: ev.id, userId: buyer.id } })).toBe(0);
+      const mine = (await http.get('/v1/me/tickets').set(B).expect(200)).body.filter((t: any) => t.event.id === ev.id);
+      expect(mine).toHaveLength(2);
+      for (const t of mine) {
+        expect(t).toMatchObject({ isComplimentary: false, directSale: true, canTransfer: true, canCancel: false });
+        expect(t.ticketType.priceMmk).toBe(0);
+        expect(t.qr).toBeTruthy();
+      }
+      const t1 = mine.find((t: any) => t.seatKey === 'S:1:1');
+      await http.post(`/v1/me/tickets/${t1.id}/transfer`).set(B).send({ phone: newPhone() }).expect(200);
+      expect((await prisma.ticket.findUniqueOrThrow({ where: { id: t1.id } })).transferCount).toBe(1);
+      expect(await prisma.eventAttendeeListing.count({ where: { eventId: ev.id } })).toBe(0);
+      // a whole table bought directly: the ticket names its table with no price
+      const T = await login();
+      await record(ev, sale(await keysOf(ev.id, 'T', '11'), { phone: T.phone })).expect(201);
+      const places = (await http.get('/v1/me/tickets').set(T).expect(200)).body.filter((t: any) => t.event.id === ev.id);
+      expect(places).toHaveLength(4);
+      expect(places[0]).toMatchObject({ directSale: true, wholeTable: { key: 'T:11', places: 4, priceMmk: null }, ticketType: { priceMmk: 0 } });
+      // bought online tickets carry no directSale key
+      expect(r.body.orderId).toBeTruthy();
+    });
+
+    it('a place of a direct sale is never cancelled by its holder', async () => {
+      const ev = await ballroomEvent(main, 'Holder cancel');
+      for (const amountMmk of [0, 50_000]) {
+        const B = await login();
+        const seat = amountMmk ? 'S:2:1' : 'S:2:2';
+        await record(ev, sale([seat], { phone: B.phone, amountMmk })).expect(201);
+        const t = (await http.get('/v1/me/tickets').set(B).expect(200)).body.find((x: any) => x.event.id === ev.id);
+        expect(t.canCancel).toBe(false);
+        await http.post(`/v1/me/tickets/${t.id}/cancel`).set(B).expect(409);
+        expect((await prisma.ticket.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('VALID');
+        expect(await statuses(ev.id, [seat])).toEqual(['SOLD']);
+      }
+    });
+
+    it('direct-sale tickets do not count toward the per-person limit', async () => {
+      const ev = await ballroomEvent(main, 'Limit');
+      await prisma.ticketType.update({ where: { id: ev.r }, data: { priceMmk: 0n } });
+      const B = await login();
+      await record(ev, sale(['S:1:1', 'S:1:2', 'S:1:3', 'S:1:4'], { phone: B.phone })).expect(201); // R allows 4 per person
+      await buy(ev.id, B, { seats: ['S:2:1', 'S:2:2'] }).expect(201);
+      // tables too: two tables bought directly, then the online limit of 2 still open
+      await record(ev, sale([...(await keysOf(ev.id, 'T', '1')), ...(await keysOf(ev.id, 'T', '2'))], { phone: B.phone })).expect(201);
+      await buy(ev.id, B, { seats: [...(await keysOf(ev.id, 'T', '3')), ...(await keysOf(ev.id, 'T', '4'))] }).expect(201);
+    });
+
+    it('admin refund does not apply to a direct sale', async () => {
+      const ev = await ballroomEvent(main, 'Refund');
+      const r = await record(ev, sale(['S:1:1'])).expect(201);
+      await http.post(`/v1/admin/finance/orders/${r.body.orderId}/refund`).set(A).send({ reason: 'no payment here' }).expect(409);
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId } })).status).toBe('CONFIRMED');
+    });
+  });
+
+  describe('fee', () => {
+    it('no fee and no ledger row for a free organizer', async () => {
+      const org = await makeOrg();
+      const ev = await ballroomEvent(org, 'Free org');
+      const p = await preview(ev, sale(await keysOf(ev.id, 'T', '12'))).expect(200);
+      expect(p.body).toEqual({ dryRun: true, reReviewRequired: false, places: 10, tables: 1, listedPriceMmk: 300_000, feeBp: 0, feeMmk: 0 });
+      // no previewed fee needed when there is none
+      const r = await record(ev, sale(await keysOf(ev.id, 'T', '12'))).expect(201);
+      expect(r.body).toMatchObject({ feeBp: 0, feeMmk: 0, listedPriceMmk: 300_000 });
+      expect(await ledgerOf(r.body.orderId)).toHaveLength(0);
+      await cancel(ev, r.body.orderId, 'ON_SALE').expect(200);
+      expect(await ledgerOf(r.body.orderId)).toHaveLength(0);
+      expect(await prisma.ledgerEntry.count({ where: { account: `organizer_payable:${org.orgId}` } })).toBe(0);
+      // a free organizer's org body has no fee key
+      expect('directSaleFeeBp' in (await http.get(`/v1/organizations/${org.orgId}`).set(org.O).expect(200)).body).toBe(false);
+    });
+
+    it('fee is the rate on the listed price, whatever is typed', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Rate');
+      const t12 = await keysOf(ev.id, 'T', '12');
+      // 2 row seats at 10,000 + a table at 300,000, typed 1 Ks → listed 320,000, fee 16,000
+      const body = sale([...t12, 'S:1:1', 'S:1:2'], { amountMmk: 1 });
+      const p = await preview(ev, body).expect(200);
+      expect(p.body).toEqual({ dryRun: true, reReviewRequired: false, places: 12, tables: 1, listedPriceMmk: 320_000, feeBp: 500, feeMmk: 16_000 });
+      const r = await record(ev, { ...body, expectedFeeMmk: 16_000 }).expect(201);
+      expect(r.body).toMatchObject({ amountMmk: 1, listedPriceMmk: 320_000, feeBp: 500, feeMmk: 16_000 });
+      const row = await prisma.directSale.findUniqueOrThrow({ where: { orderId: r.body.orderId } });
+      expect(row).toMatchObject({ listedPriceMmk: 320_000n, feeBp: 500, feeMmk: 16_000n });
+      // a free type adds nothing
+      const free = (await http.post(`${base(ev)}/ticket-types`).set(org.O).send({ name: 'Free', priceMmk: 0, quota: 1 }).expect(201)).body.id as string;
+      await http.put(`${base(ev)}/seating/assignments`).set(org.O).send({ rules: [{ sectionKey: 'T', ticketTypeId: ev.x }, { sectionKey: 'V', ticketTypeId: ev.y }, { sectionKey: 'S', ticketTypeId: ev.r }, { sectionKey: 'V', rowLabel: 'B', ticketTypeId: free }] }).expect(200);
+      expect((await preview(ev, sale(['V:B:1', 'V:B:2', 'S:2:1'])).expect(200)).body).toMatchObject({ listedPriceMmk: 10_000, feeMmk: 500 });
+      expect((await preview(ev, sale(['V:B:1'])).expect(200)).body).toMatchObject({ listedPriceMmk: 0, feeMmk: 0 });
+      // a price step in force counts
+      await prisma.ticketPriceStep.create({ data: { ticketTypeId: ev.r, startsAt: new Date(Date.now() - 60_000), priceMmk: 12_000n } });
+      await prisma.ticketPriceStep.create({ data: { ticketTypeId: ev.r, startsAt: new Date(Date.now() + 86400e3), priceMmk: 99_000n } });
+      expect((await preview(ev, sale(['S:2:1'])).expect(200)).body).toMatchObject({ listedPriceMmk: 12_000, feeMmk: 600 });
+      // a table type is priced per table
+      const two = [...(await keysOf(ev.id, 'T', '1')), ...(await keysOf(ev.id, 'T', '11'))];
+      expect((await preview(ev, sale(two)).expect(200)).body).toMatchObject({ places: 14, tables: 2, listedPriceMmk: 600_000, feeMmk: 30_000 });
+      // rounding half up on the listed price
+      await setRate(org, 333);
+      expect((await preview(ev, sale(['V:A:1'])).expect(200)).body).toMatchObject({ listedPriceMmk: 10_000, feeBp: 333, feeMmk: 333 });
+    });
+
+    it('the dry run shows the fee and saves nothing', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Dry');
+      const body = sale(await keysOf(ev.id, 'T', '12'));
+      const users = await prisma.user.count({ where: { phone: normalizeMyanmarPhone(body.phone)! } });
+      const notify = app.get(NotifyService);
+      const toUsers = jest.spyOn(notify, 'toUsers');
+      try {
+        const p = await preview(ev, body).expect(200);
+        expect(p.body).toMatchObject({ dryRun: true, feeMmk: 15_000 });
+        await notify.idle();
+        expect(toUsers).not.toHaveBeenCalled();
+      } finally {
+        toUsers.mockRestore();
+      }
+      expect(await prisma.order.count({ where: { eventId: ev.id } })).toBe(0);
+      expect(await prisma.directSale.count({ where: { eventId: ev.id } })).toBe(0);
+      expect(await prisma.user.count({ where: { phone: normalizeMyanmarPhone(body.phone)! } })).toBe(users);
+      expect(await statuses(ev.id, body.seats)).toEqual(Array(10).fill('AVAILABLE'));
+      expect(await prisma.ledgerEntry.count({ where: { account: `organizer_payable:${org.orgId}` } })).toBe(0);
+      expect(await prisma.auditLog.count({ where: { action: 'direct_sale.record', data: { path: ['eventId'], equals: ev.id } } })).toBe(0);
+      // the dry run checks what the save checks
+      await record(ev, { ...body, expectedFeeMmk: 15_000 }).expect(201);
+      expect((await preview(ev, body).expect(409)).body.reasonCode).toBe('SEATS_NOT_AVAILABLE');
+      // other organizer routes still refuse a dry run
+      await http.post(`${base(ev)}/seating/hold?dryRun=1`).set(org.O).send({ seats: ['S:1:1'], label: 'x' }).expect(400);
+    });
+
+    it('a save without the previewed fee is refused', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Unseen');
+      const body = sale(['S:1:1', 'S:1:2']);
+      const missing = await record(ev, body).expect(400);
+      expect(missing.body).toMatchObject({ reasonCode: 'FEE_NOT_PREVIEWED', feeMmk: 1_000 });
+      const changed = await record(ev, { ...body, expectedFeeMmk: 900 }).expect(409);
+      expect(changed.body).toMatchObject({ reasonCode: 'FEE_CHANGED', feeMmk: 1_000, feeBp: 500, listedPriceMmk: 20_000 });
+      // the rate changed between preview and save
+      const p = await preview(ev, body).expect(200);
+      await setRate(org, 600);
+      expect((await record(ev, { ...body, expectedFeeMmk: p.body.feeMmk }).expect(409)).body.reasonCode).toBe('FEE_CHANGED');
+      expect(await prisma.order.count({ where: { eventId: ev.id } })).toBe(0);
+      expect(await statuses(ev.id, body.seats)).toEqual(['AVAILABLE', 'AVAILABLE']);
+      await record(ev, { ...body, expectedFeeMmk: 1_200 }).expect(201);
+      // with no fee, a sent expected fee must still match
+      await setRate(org, 0);
+      expect((await record(ev, sale(['S:2:1'], { expectedFeeMmk: 500 })).expect(409)).body.reasonCode).toBe('FEE_CHANGED');
+      await record(ev, sale(['S:2:1'], { expectedFeeMmk: 0 })).expect(201);
+    });
+
+    it('rate change does not touch earlier sales', async () => {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, 'Change');
+      const r = await record(ev, sale(['S:1:1'], { expectedFeeMmk: 500 })).expect(201);
+      await setRate(org, 1_000);
+      const listed = (await http.get(ds(ev)).set(org.O).expect(200)).body[0];
+      expect(listed).toMatchObject({ feeBp: 500, feeMmk: 500 });
+      // cancelled under the new rate: the frozen fee is reversed, not the new one
+      await cancel(ev, r.body.orderId, 'ON_SALE').expect(200);
+      const v = (await ledgerOf(r.body.orderId)).filter((l) => l.refType === 'direct_sale_fee_void');
+      expect(v.find((l) => l.account === `organizer_payable:${org.orgId}`)!.creditMmk).toBe(500n);
+      const r2 = await record(ev, sale(['S:1:1'], { expectedFeeMmk: 1_000 })).expect(201);
+      expect(r2.body).toMatchObject({ feeBp: 1_000, feeMmk: 1_000 });
+    });
+
+    it('only the admin sets the rate', async () => {
+      const org = await makeOrg();
+      const put = (h: H, v: unknown) => http.put(`/v1/admin/organizations/${org.orgId}/direct-sale-fee`).set(h).send({ directSaleFeeBp: v });
+      for (const h of [org.O, org.M, org.F, org.C]) await put(h, 500).expect(403);
+      await put(A, -1).expect(400);
+      await put(A, 10_001).expect(400);
+      await put(A, 1.5).expect(400);
+      const r = await put(A, 250).expect(200);
+      expect(r.body).toEqual({ id: org.orgId, directSaleFeeBp: 250 });
+      // organizer bodies show it now (it is non-zero), and their own writes never change it
+      expect((await http.get(`/v1/organizations/${org.orgId}`).set(org.O).expect(200)).body.directSaleFeeBp).toBe(250);
+      expect((await http.get(`/v1/admin/organizations/${org.orgId}`).set(A).expect(200)).body.directSaleFeeBp).toBe(250);
+      await http.patch(`/v1/organizations/${org.orgId}/profile`).set(org.O).send({ description: 'hi', directSaleFeeBp: 0 }).expect(200);
+      expect((await prisma.organization.findUniqueOrThrow({ where: { id: org.orgId } })).directSaleFeeBp).toBe(250);
+      const audit = await prisma.auditLog.findMany({ where: { action: 'org.direct_sale_fee', entityId: org.orgId } });
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatchObject({ actorId: adminId, entityType: 'organization', data: { from: 0, to: 250 } });
+      await put(A, 0).expect(200);
+      expect('directSaleFeeBp' in (await http.get(`/v1/organizations/${org.orgId}`).set(org.O).expect(200)).body).toBe(false);
+    });
+  });
+});

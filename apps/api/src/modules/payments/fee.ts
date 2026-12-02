@@ -33,3 +33,12 @@ export function commission(rule: FeeRuleLike | null, subtotal: bigint): bigint {
   if (c > subtotal) c = subtotal;
   return c < 0n ? 0n : c;
 }
+
+/**
+ * The fee on a direct sale: `feeBp` basis points of the listed price of its seats or tables (never of the amount the
+ * organizer typed), whole MMK rounded half up; 0 when either is 0.
+ */
+export function directSaleFee(listedMmk: bigint, feeBp: number): bigint {
+  if (listedMmk <= 0n || feeBp <= 0) return 0n;
+  return (listedMmk * BigInt(feeBp) + 5000n) / 10000n;
+}

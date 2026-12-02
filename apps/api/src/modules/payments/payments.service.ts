@@ -53,15 +53,17 @@ type IssueItem = { ticketTypeId: string; quantity: number; seatKeys?: string[] }
 const byTypeId = <T>(rows: T[], id: (r: T) => string): T[] => [...rows].sort((a, b) => (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
 
 /**
- * What one person already has of a type: their live (non-comp) tickets plus their unexpired pending checkouts.
+ * What one person already has of a type: their live tickets (not guest tickets, not from a direct sale: decision 11)
+ * plus their unexpired pending checkouts.
  * One statement, so one snapshot: an earlier order settling meanwhile (its hold turning into tickets) is counted
  * exactly once, never zero times as two separate counts could.
  */
 async function ownedOrPending(tx: Prisma.TransactionClient, userId: string, ticketTypeId: string, now: Date): Promise<number> {
   const [r] = await tx.$queryRaw<{ n: number }[]>`
     SELECT (
-      (SELECT count(*) FROM tickets WHERE holder_user_id = ${userId}::uuid AND ticket_type_id = ${ticketTypeId}::uuid
-         AND NOT is_complimentary AND status IN ('VALID', 'CHECKED_IN'))
+      (SELECT count(*) FROM tickets t JOIN orders d ON d.id = t.order_id
+         WHERE t.holder_user_id = ${userId}::uuid AND t.ticket_type_id = ${ticketTypeId}::uuid
+           AND NOT t.is_complimentary AND t.status IN ('VALID', 'CHECKED_IN') AND d.channel <> 'DIRECT')
       + COALESCE((SELECT sum(i.quantity) FROM order_items i JOIN orders o ON o.id = i.order_id
          WHERE i.ticket_type_id = ${ticketTypeId}::uuid AND o.user_id = ${userId}::uuid AND o.status = 'PENDING_PAYMENT'
            AND o.hold_expires_at > ${now}), 0)

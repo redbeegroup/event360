@@ -14,6 +14,7 @@ export type NotificationKind =
   | 'order_paid_sold_out'
   | 'announcement'
   | 'ticket_received'
+  | 'ticket_cancelled'
   | 'waitlist_offer'
   | 'waitlist_offer_expired'
   | 'waitlist_offer_reopened'
@@ -206,6 +207,52 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       titleMy: `လက်မှတ် ${n} စောင် အသင့်ဖြစ်ပါပြီ`,
       body: `${o.event.title} · ${when(o.event.startsAt)}. Show the QR code at the entrance.${listed ? ` ${LISTED_NOTICE.en}` : ''}`,
       bodyMy: `${o.event.titleMy || o.event.title} · ${when(o.event.startsAt, 'my')}။ ဝင်ပေါက်တွင် QR ကုဒ်ကို ပြပါ။${listed ? ` ${LISTED_NOTICE.my}` : ''}`,
+      link: '/tickets',
+      eventId: o.event.id,
+    });
+  }
+
+  /** A direct sale's buyer: inbox and push only (never SMS), like guest tickets. */
+  directSaleIssued(orderId: string) {
+    return this.background(this.buildDirectSaleIssued(orderId));
+  }
+
+  private async buildDirectSaleIssued(orderId: string) {
+    const o = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { event: { select: { id: true, title: true, titleMy: true, startsAt: true, organization: { select: { name: true } } } }, tickets: { select: { seatLabel: true }, orderBy: { seatKey: 'asc' } } },
+    });
+    if (!o || !o.tickets.length) return;
+    const n = o.tickets.length;
+    const seats = short(o.tickets.map((t) => t.seatLabel).filter(Boolean).join('; '), 300);
+    const org = o.event.organization.name;
+    return this.toUsers([o.userId], {
+      kind: 'ticket_received',
+      title: n === 1 ? 'You received a ticket' : `You received ${n} tickets`,
+      titleMy: `လက်မှတ် ${n} စောင် လက်ခံရရှိပါသည်`,
+      body: `${org} recorded your purchase: ${n === 1 ? '1 ticket' : `${n} tickets`} for ${o.event.title} · ${when(o.event.startsAt)} (${seats}). Show the QR code at the entrance.`,
+      bodyMy: `${org} က သင်ဝယ်ယူမှုကို မှတ်တမ်းတင်ပြီးပါပြီ — ${o.event.titleMy || o.event.title} · ${when(o.event.startsAt, 'my')} အတွက် လက်မှတ် ${n} စောင် (${seats})။ ဝင်ပေါက်တွင် QR ကုဒ်ကို ပြပါ။`,
+      link: '/tickets',
+      eventId: o.event.id,
+    });
+  }
+
+  /** Everyone who held a ticket of a cancelled direct sale (after transfers too): inbox and push only. */
+  directSaleCancelled(orderId: string, holderUserIds: string[]) {
+    return this.background(this.buildDirectSaleCancelled(orderId, holderUserIds));
+  }
+
+  private async buildDirectSaleCancelled(orderId: string, holderUserIds: string[]) {
+    if (!holderUserIds.length) return;
+    const o = await this.prisma.order.findUnique({ where: { id: orderId }, include: { event: { select: { id: true, title: true, titleMy: true, organization: { select: { name: true } } } } } });
+    if (!o) return;
+    const org = o.event.organization.name;
+    return this.toUsers(holderUserIds, {
+      kind: 'ticket_cancelled',
+      title: 'Ticket cancelled',
+      titleMy: 'လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ',
+      body: `${org} cancelled the sale of your ticket for ${o.event.title}. It no longer works; contact the organizer with any questions.`,
+      bodyMy: `${org} က ${o.event.titleMy || o.event.title} အတွက် သင့်လက်မှတ် ရောင်းချမှုကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။`,
       link: '/tickets',
       eventId: o.event.id,
     });

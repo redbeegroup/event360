@@ -1,4 +1,4 @@
-import { commission, pickRule, FeeRuleLike } from './fee';
+import { commission, directSaleFee, pickRule, FeeRuleLike } from './fee';
 
 const r = (o: Partial<FeeRuleLike>): FeeRuleLike => ({ scope: 'GLOBAL', scopeId: null, percentBp: 500, fixedMmk: 0n, minMmk: null, maxMmk: null, isActive: true, ...o });
 
@@ -26,5 +26,20 @@ describe('fees', () => {
     expect(pickRule(rules, { ...ctx, organizationId: 'x' })?.percentBp).toBe(400);
     expect(pickRule(rules, { ...ctx, organizationId: 'x', parentCategoryId: null })?.percentBp).toBe(500);
     expect(pickRule([], ctx)).toBeNull();
+  });
+});
+
+describe('direct-sale fee', () => {
+  it('rate on the listed price, rounded half up, 0 for 0', () => {
+    expect(directSaleFee(320_000n, 500)).toBe(16_000n);
+    expect(directSaleFee(10_000n, 333)).toBe(333n);
+    expect(directSaleFee(1_010n, 250)).toBe(25n); // 25.25
+    expect(directSaleFee(30n, 250)).toBe(1n); // 0.75
+    expect(directSaleFee(20n, 250)).toBe(1n); // 0.5 rounds up
+    expect(directSaleFee(19n, 250)).toBe(0n); // 0.475
+    expect(directSaleFee(0n, 500)).toBe(0n);
+    expect(directSaleFee(300_000n, 0)).toBe(0n);
+    expect(directSaleFee(300_000n, 10_000)).toBe(300_000n);
+    expect(directSaleFee(1n, 10_000)).toBe(1n);
   });
 });

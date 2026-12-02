@@ -48,7 +48,8 @@ export class TicketsService {
     const result = await this.prisma.$transaction(async (tx) => {
       // Seated event: share-lock the event row so seat assignments can't change during this registration
       if (e.seatMapVersionId) await shareLockEvent(tx, eventId);
-      const already = await tx.ticket.count({ where: { holderUserId: userId, ticketTypeId, isComplimentary: false, status: { in: ['VALID', 'CHECKED_IN'] } } });
+      // Guest tickets and direct sales do not count toward the per-person limit (decision 11)
+      const already = await tx.ticket.count({ where: { holderUserId: userId, ticketTypeId, isComplimentary: false, status: { in: ['VALID', 'CHECKED_IN'] }, order: { channel: { not: 'DIRECT' } } } });
       if (already + quantity > tt.maxPerOrder) {
         throw new ConflictException(`You already hold ${already} ticket(s); the limit is ${tt.maxPerOrder} per person`);
       }
@@ -111,7 +112,8 @@ export class TicketsService {
     const groups = await effectiveGroups(this.prisma, guided);
     // Places at a whole table (a TABLE type sold with seats): the table price is the table's, never one place's
     const atTable = rows.filter((t) => t.ticketType.unit === 'TABLE' && t.seatKey && !t.isComplimentary);
-    const wholeTables = new Map<string, { key: string; label: string; labelMy: string; places: number; priceMmk: number }>();
+    // A direct sale's tickets show no price (what the organizer typed is not the ticket's price)
+    const wholeTables = new Map<string, { key: string; label: string; labelMy: string; places: number; priceMmk: number | null }>();
     if (atTable.length) {
       const seats = await this.prisma.eventSeat.findMany({ where: { ticketId: { in: atTable.map((t) => t.id) } }, select: { ticketId: true, sectionKey: true, rowLabel: true } });
       const seatOf = new Map(seats.map((x) => [x.ticketId, x]));
@@ -125,12 +127,13 @@ export class TicketsService {
         const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
         // Without the table in the layout: its places on the order line, as the order view counts them
         const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => k.startsWith(`${key}:`)).length || 1 };
-        wholeTables.set(t.id, { ...info, priceMmk: mmk(line?.unitPriceMmk ?? 0n) });
+        wholeTables.set(t.id, { ...info, priceMmk: t.order.channel === 'DIRECT' ? null : mmk(line?.unitPriceMmk ?? 0n) });
       }
     }
     return rows.map((t) => {
       const e = t.ticketType.event;
       const wholeTable = wholeTables.get(t.id);
+      const direct = t.order.channel === 'DIRECT';
       return {
         id: t.id,
         status: t.status,
@@ -146,9 +149,10 @@ export class TicketsService {
           name: t.ticketType.name,
           nameMy: t.ticketType.nameMy,
           // Older apps read this as the place's own price: 0 for a place at a whole table (its price is the table's)
-          priceMmk: t.isComplimentary || wholeTable ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
+          priceMmk: t.isComplimentary || wholeTable || direct ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
         },
         ...(wholeTable ? { wholeTable } : {}),
+        ...(direct ? { directSale: true as const } : {}),
         event: {
           id: e.id,
           slug: e.slug,
@@ -178,8 +182,9 @@ export class TicketsService {
   static readonly MAX_TRANSFERS = 3;
 
   /**
-   * Why an attendee cannot cancel this ticket (null = allowed): free, own, valid, not a guest ticket, not a place at a
-   * whole table (`unit`: its type, which a sold seat keeps), before the event starts.
+   * Why an attendee cannot cancel this ticket (null = allowed): free, own, valid, not a guest ticket, not from a direct
+   * sale (whatever its amount, 0 Ks included), not a place at a whole table (`unit`: its type, which a sold seat keeps),
+   * before the event starts.
    */
   private static cancelBlock(
     t: { status: string; isComplimentary: boolean },
@@ -188,6 +193,7 @@ export class TicketsService {
     unit: 'SEAT' | 'TABLE',
   ): string | null {
     if (t.isComplimentary || o.channel === 'COMP') return "Guest tickets can't be cancelled by the holder";
+    if (o.channel === 'DIRECT') return "Tickets bought from the organizer can't be cancelled here; contact the organizer";
     if (unit === 'TABLE') return "A place at a whole table can't be cancelled on its own";
     if (o.totalMmk !== 0n) return 'Paid tickets cannot be cancelled here; contact the organizer for a refund';
     if (t.status !== 'VALID') return t.status === 'CHECKED_IN' ? 'This ticket has already been used' : 'This ticket is no longer valid';
