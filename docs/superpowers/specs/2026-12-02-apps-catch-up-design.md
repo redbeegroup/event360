@@ -1,6 +1,6 @@
 # Door-staff and organizer apps catch up — design
 
-Date: 2026-12-02. Status: awaiting approval.
+Date: 2026-12-02. Status: approved.
 
 The conference guide and the event community are live, entered and moderated in the portal. The two phone apps
 used at the venue know nothing about them. This pass brings them up to date.
