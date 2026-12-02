@@ -13,7 +13,7 @@ import { AuthService } from '../src/modules/auth/auth.service';
 import { EventsService } from '../src/modules/events/events.service';
 import { NotifyService } from '../src/modules/notifications/notify.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
-import { lockGate, queued } from './lock-gate';
+import { gated, lockGate, queued } from './lock-gate';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(180_000);
@@ -178,6 +178,43 @@ run('Clean-up after the guide rounds (API)', () => {
         .expect(201);
       const r = await http.post(`/v1/organizations/${VO.id}/events/${bare.body.id}/submit`).set(VO.O).expect(400);
       expect(r.body.problems).toEqual(['Add at least one ticket type', 'In-person and hybrid events need a venue']);
+    });
+
+    it('a list save queued behind an approval sees it publish and sends the event back to review', async () => {
+      const ev = await mkEvent(UO, 'SaveVsApprove', 'submitted');
+      const [approve, save] = await gated(
+        prisma,
+        (tx) => tx.$queryRaw`SELECT id FROM events WHERE id = ${ev.eventId}::uuid FOR UPDATE`,
+        () => http.post(`/v1/admin/events/${ev.eventId}/approve`).set(A).then((r) => r),
+        () => put(ev, 'faqs', { items: [{ question: 'Added late?', answer: 'Yes' }] }).then((r) => r),
+      );
+      expect([approve.status, save.status, save.body.reReviewRequired]).toEqual([200, 200, true]);
+      const e = await row(ev);
+      expect(e.status).toBe('SUBMITTED'); // never "published with content nobody reviewed"
+      expect(await prisma.eventFaq.count({ where: { eventId: ev.eventId } })).toBe(1);
+    });
+
+    it('a list save writes its content and the status change together, under the row lock', async () => {
+      const ev = await mkEvent(UO, 'SaveAtomic');
+      await put(ev, 'faqs', { items: [{ question: 'Old?', answer: 'Old' }] }).expect(200);
+      await setStatus(ev, 'PUBLISHED');
+      // NO KEY UPDATE: blocks the row lock and any status update, but not the child rows' inserts (their foreign key
+      // only key-shares the event row), so content written outside the status change's transaction would show here
+      const gate = await lockGate(prisma, (tx) => tx.$queryRaw`SELECT id FROM events WHERE id = ${ev.eventId}::uuid FOR NO KEY UPDATE`);
+      let p: Promise<request.Response> | undefined;
+      try {
+        p = put(ev, 'faqs', { items: [{ question: 'New?', answer: 'New' }] }).then((r) => r);
+        await queued(prisma, [gate.pid]);
+        // waiting for the lock: nothing of the save is visible yet
+        expect((await prisma.eventFaq.findMany({ where: { eventId: ev.eventId } })).map((f) => f.question)).toEqual(['Old?']);
+        expect(await status(ev)).toBe('PUBLISHED');
+      } finally {
+        gate.release();
+        await gate.done;
+      }
+      const r = await p!;
+      expect([r.status, r.body.reReviewRequired, r.body.status]).toEqual([200, true, 'SUBMITTED']);
+      expect((await prisma.eventFaq.findMany({ where: { eventId: ev.eventId } })).map((f) => f.question)).toEqual(['New?']);
     });
   });
 
@@ -352,7 +389,7 @@ run('Clean-up after the guide rounds (API)', () => {
             forget.mockClear();
             changed.mockClear();
             const r = await http[method](`${url}${qs}`).set(UO.O).send(body);
-            expect([method, path, r.status, r.body]).toEqual([method, path, 200, { reReviewRequired: expected }]);
+            expect([method, path, r.status, r.body]).toEqual([method, path, 200, { dryRun: true, reReviewRequired: expected }]);
             await notify.idle();
             expect(await snapshot(ev.eventId)).toEqual(before);
             expect([path, forget.mock.calls.length, changed.mock.calls.length]).toEqual([path, 0, 0]);
@@ -398,10 +435,48 @@ run('Clean-up after the guide rounds (API)', () => {
 
     it('a verified organizer\'s or a draft\'s dry run is always false', async () => {
       const v = await mkEvent(VO, 'DryVerified');
-      expect((await http.patch(`${v.base}?dryRun=1`).set(VO.O).send({ title: 'Renamed' }).expect(200)).body).toEqual({ reReviewRequired: false });
+      expect((await http.patch(`${v.base}?dryRun=1`).set(VO.O).send({ title: 'Renamed' }).expect(200)).body).toEqual({ dryRun: true, reReviewRequired: false });
       const d = await mkEvent(UO, 'DryDraft', 'draft');
-      expect((await put(d, 'faqs', { items: [{ question: 'Q?', answer: 'A' }] }, '?dryRun=1').expect(200)).body).toEqual({ reReviewRequired: false });
+      expect((await put(d, 'faqs', { items: [{ question: 'Q?', answer: 'A' }] }, '?dryRun=1').expect(200)).body).toEqual({ dryRun: true, reReviewRequired: false });
       expect(await prisma.eventFaq.count({ where: { eventId: d.eventId } })).toBe(0);
+    });
+
+    it('a dry-run parameter on a route without a dry run is 400 NO_DRY_RUN and changes nothing', async () => {
+      const ev = await mkEvent(UO, 'NoDry');
+      await prisma.event.update({ where: { id: ev.eventId }, data: { conferenceGuide: true, community: true } });
+      const H = await consumer();
+      const t = (await register(H, ev)).ticketIds[0];
+      const g = await prisma.eventGroup.create({ data: { eventId: ev.eventId, name: 'G' } });
+      await prisma.eventAttendeeListing.create({ data: { eventId: ev.eventId, userId: H.id, state: 'LISTED', source: 'JOINED' } });
+      const before = await snapshot(ev.eventId);
+      const tt = () => prisma.ticketType.findUniqueOrThrow({ where: { id: ev.ttId } });
+      const ttBefore = await tt();
+      const ticket = () => prisma.ticket.findUniqueOrThrow({ where: { id: t } });
+      const ticketBefore = await ticket();
+      const listingBefore = await prisma.eventAttendeeListing.findMany({ where: { eventId: ev.eventId } });
+      const calls: [string, () => request.Test][] = [
+        ['community settings', () => http.put(`${ev.base}/community?dryRun=1`).set(UO.O).send({ attendeeListMode: 'DEFAULT_LISTED' })],
+        ['guide switch', () => http.put(`${ev.base}/conference-guide?dryRun=true`).set(UO.O).send({ enabled: false })],
+        ['ticket groups', () => http.put(`${ev.base}/tickets/${t}/groups?dryRun=1`).set(UO.O).send({ groupIds: [g.id] })],
+        ['ticket groups reset', () => http.delete(`${ev.base}/tickets/${t}/groups?dryRun=1`).set(UO.O)],
+        ['remove person', () => http.post(`${ev.base}/community/attendees/${H.id}/remove?dryRun=1`).set(UO.O)],
+        ['ticket type', () => http.patch(`${ev.base}/ticket-types/${ev.ttId}?dryRun=1`).set(UO.O).send({ name: 'Renamed' })],
+        ['cancel', () => http.post(`${ev.base}/cancel?dryRun=1`).set(UO.O)],
+        ['reject', () => http.post(`/v1/admin/events/${ev.eventId}/reject?dryRun=1`).set(A).send({ reason: 'Not this time' })],
+        ['odd value', () => http.put(`${ev.base}/community?dryRun=yes`).set(UO.O).send({ needsLeads: true })],
+      ];
+      for (const [name, call] of calls) {
+        const r = await call();
+        expect([name, r.status, r.body.reasonCode]).toEqual([name, 400, 'NO_DRY_RUN']);
+      }
+      expect(await snapshot(ev.eventId)).toEqual(before);
+      expect(await tt()).toEqual(ttBefore);
+      expect(await ticket()).toEqual(ticketBefore);
+      expect(await prisma.eventAttendeeListing.findMany({ where: { eventId: ev.eventId } })).toEqual(listingBefore);
+      // reads and dryRun=0 are as before
+      await http.get(`${ev.base}?dryRun=1`).set(UO.O).expect(200);
+      await http.put(`${ev.base}/community?dryRun=0`).set(UO.O).send({ needsLeads: true }).expect(200);
+      expect((await row(ev)).needsLeads).toBe(true);
     });
   });
 
@@ -440,6 +515,16 @@ run('Clean-up after the guide rounds (API)', () => {
     // the same keys in the organizer's detail
     const own = (await http.get(ev.base).set(UO.O).expect(200)).body;
     for (const k of ['sessions', 'groups', 'dayNotes', 'infoCards', 'community', 'attendeeListMode', 'needsLeads', 'companiesPublic', 'companies']) expect([k, e[k]]).toEqual([k, own[k]]);
+    // once published, the public detail leaves out the holders-only card and the companies that are not public
+    await http.post(`/v1/admin/events/${ev.eventId}/approve`).set(A).expect(200);
+    const pub = (await http.get(`/v1/events/${ev.eventId}`).expect(200)).body;
+    expect(pub.infoCards.map((c: any) => c.title)).toEqual(['Public']);
+    expect(pub).not.toHaveProperty('companies');
+    expect(pub).not.toHaveProperty('attendeeListDefaultSince');
+    expect(pub.groups[0]).not.toHaveProperty('ticketTypeIds');
+    const adminAfter = ((await http.get('/v1/admin/events?status=PUBLISHED').set(A).expect(200)).body as any[]).find((x) => x.id === ev.eventId);
+    expect(adminAfter.infoCards.map((c: any) => c.title)).toEqual(['Public', 'Wi-Fi']);
+    expect(adminAfter.companies.map((c: any) => c.name)).toEqual(['Sponsor']);
   });
 
   // ───────────── item 6: attendees by group ─────────────

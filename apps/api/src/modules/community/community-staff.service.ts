@@ -3,7 +3,7 @@ import { Prisma, type Profile } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { dryRunResult } from '../../common/dry-run';
 import { MediaService } from '../media/media.module';
-import { EDITABLE_STATUSES, EventsService } from '../events/events.service';
+import { EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   decodeCursor,
@@ -117,21 +117,19 @@ export class CommunityStaffService {
   // ───────────── settings ─────────────
 
   /**
-   * Locks the event row for the rest of the transaction and checks it as editableForLists does (404 for another
-   * organization's event, 409 when not editable). `published`: a change of public content needs review.
+   * Locks the event row for the rest of the transaction (the lock approve, submit and the list editors take) and
+   * checks it (404 for another organization's event, 409 when not editable). `published`: a change of public content
+   * needs review.
    */
   private async lockEditable(tx: Prisma.TransactionClient, orgId: string, id: string, orgVerified: boolean) {
-    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid AND organization_id = ${orgId}::uuid FOR UPDATE`;
-    if (!locked.length) throw new NotFoundException('Event not found');
-    const event = await tx.event.findUniqueOrThrow({ where: { id } });
-    if (!EDITABLE_STATUSES.includes(event.status)) throw new ConflictException(`Cannot edit an event that is ${event.status}`);
-    return { event, published: event.status === 'PUBLISHED' && !orgVerified };
+    const { event, needsReview } = await this.events.lockEditable(tx, orgId, id, orgVerified);
+    return { event, published: needsReview };
   }
 
   /** The staff detail plus reReviewRequired; this pod's public copy of the event is dropped (it may show less now). */
   private async afterEdit(event: { id: string; slug: string }, review: boolean) {
     this.events.forgetPublic(event);
-    return { ...(await this.events.afterListEdit(event.id, false)), reReviewRequired: review };
+    return this.events.afterListEdit(event.id, review);
   }
 
   /**

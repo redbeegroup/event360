@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
-import { DryRunQuery } from '../../common/dry-run';
+import { DryRunnable, DryRunQuery } from '../../common/dry-run';
 import { ORG_EDITORS, OrgAccessService } from '../../common/org-access.service';
 import { limit, NoStoreInterceptor } from './community.controller';
 import { PerUserThrottleGuard } from './user-throttle';
@@ -37,6 +37,7 @@ export class CommunityStaffController {
 
   @limit(30)
   @Put('companies')
+  @DryRunnable()
   async companies(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompaniesDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.staff.replaceCompanies(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);

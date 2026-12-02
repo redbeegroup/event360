@@ -3,7 +3,8 @@ import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import type { EventStatus } from '@prisma/client';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
-import { DryRunQuery } from '../../common/dry-run';
+import { DryRunnable, DryRunQuery, NoDryRunGuard } from '../../common/dry-run';
+import { APP_GUARD } from '@nestjs/core';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
 import { TicketsModule, TicketsService } from '../tickets/tickets.module';
 import {
@@ -91,6 +92,7 @@ export class OrganizerEventsController {
   }
 
   @Patch(':id')
+  @DryRunnable()
   async update(
     @Param('orgId', ParseUUIDPipe) orgId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -123,12 +125,14 @@ export class OrganizerEventsController {
   }
 
   @Put(':id/sessions')
+  @DryRunnable()
   async sessions(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SessionsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.events.replaceSessions(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/performers')
+  @DryRunnable()
   async performers(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PerformersDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.events.replacePerformers(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
@@ -143,18 +147,21 @@ export class OrganizerEventsController {
   }
 
   @Put(':id/groups')
+  @DryRunnable()
   async groups(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GroupsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.guide.replaceGroups(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/day-notes')
+  @DryRunnable()
   async dayNotes(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DayNotesDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.guide.replaceDayNotes(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/info-cards')
+  @DryRunnable()
   async infoCards(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InfoCardsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.guide.replaceInfoCards(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
@@ -184,12 +191,14 @@ export class OrganizerEventsController {
   }
 
   @Put(':id/media')
+  @DryRunnable()
   async media(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MediaListDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.events.replaceMedia(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
   }
 
   @Put(':id/faqs')
+  @DryRunnable()
   async faqs(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FaqsDto, @Query() q: DryRunQuery, @CurrentUser() u: AuthUser) {
     const org = await this.access.assert(u, orgId, ORG_EDITORS);
     return this.events.replaceFaqs(orgId, id, dto.items, org.kycStatus === 'APPROVED', q.dryRun === true);
@@ -303,7 +312,8 @@ export class PublicOrganizersController {
 @Module({
   imports: [TicketsModule],
   controllers: [PublicEventsController, OrganizerEventsController, AdminEventsController, OrgProfileController, PublicOrganizersController],
-  providers: [EventsService, ConferenceGuideService],
+  // NoDryRunGuard: ?dryRun on a route without one is a 400, never a silent save (see common/dry-run.ts)
+  providers: [EventsService, ConferenceGuideService, { provide: APP_GUARD, useClass: NoDryRunGuard }],
   exports: [EventsService],
 })
 export class EventsModule {}

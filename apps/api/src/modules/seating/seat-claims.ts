@@ -16,7 +16,10 @@ export { CURRENT_RULE_TYPE } from './seat-rules';
  *    It serialises one person's own actions but not inserts that reference the user: their foreign key takes a
  *    KEY SHARE lock on the row (a settle's or a comp's ticket insert, after its counter rows), which never
  *    conflicts with NO KEY UPDATE, so those inserts never wait for it. No checkout path takes it FOR UPDATE;
- * 2. event row: shared by checkouts and the waitlist sweeper (never upgraded), FOR UPDATE by organizer seat/map changes;
+ * 2. event row: shared by checkouts and the waitlist sweeper (never upgraded), FOR UPDATE by organizer seat/map changes,
+ *    by approve and submit, and by the event editors (PATCH, sessions, line-up, gallery, FAQ, the guide switch and
+ *    editors, community settings and companies: EventsService.lockEditable). Those take it first, before any of the
+ *    event's child rows, and hold no user, order, ticket or counter row;
  * 3. payment row: settle (its conditional status update);
  * 4. order row: settle (SELECT … FOR UPDATE), releaseHold and refundOrder (conditional status update);
  * 5. ticket rows: TicketsService.cancel and GuestsService.revoke (conditional VOID);
