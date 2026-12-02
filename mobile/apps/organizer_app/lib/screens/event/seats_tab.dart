@@ -52,6 +52,8 @@ void refreshSeating(ProviderContainer c, EventKey k) {
   c.invalidate(attendanceProvider(k));
   c.invalidate(directSalesProvider(k));
   c.invalidate(eventSalesProvider(k));
+  // A direct sale's fee (or its reversal) moves what Event 360 owes
+  c.invalidate(payoutSummaryProvider(k.orgId));
 }
 
 enum _Result { ok, changed, phone, failed }
@@ -153,9 +155,13 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     if (!widget.canEdit || _busy) return;
     final key = _layout!.seats[index].seatKey;
     final os = _byKey[key];
-    if (os == null || !_selectable(os)) return;
     final group = _groupKeys(key);
-    if (group.any((k) => _byKey[k] == null || !_selectable(_byKey[k]!))) return;
+    if (group.any((k) => _byKey[k] == null || !_selectable(_byKey[k]!))) {
+      // A whole table with a place that is taken cannot be chosen: say so rather than do nothing
+      if (group.length > 1) say(ScaffoldMessenger.of(context), L10n.of(context).tableNotAvailable);
+      return;
+    }
+    if (os == null || !_selectable(os)) return;
     setState(() {
       if (group.every(_selected.contains)) {
         _selected.removeAll(group);
@@ -418,7 +424,9 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     }
     final chosen = [for (final key in selected) _byKey[key]!];
     final ev = ref.watch(orgEventsProvider).value?.where((e) => e.id == widget.k.eventId).firstOrNull;
-    final started = ev != null && (ev.status == 'COMPLETED' || !ev.startsAt.isAfter(DateTime.now().toUtc()));
+    // A cancelled event's direct sales stay cancellable after its start (the organizer must not be stuck owing fees)
+    final cancelledEvent = ev?.status == 'CANCELLED';
+    final started = ev != null && !cancelledEvent && (ev.status == 'COMPLETED' || !ev.startsAt.isAfter(DateTime.now().toUtc()));
     final guestCount =
         ref.watch(guestTicketsProvider(widget.k)).value?.where((g) => g.status != 'VOID').length ?? 0;
 
@@ -602,7 +610,7 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
                 onRevoke: _revoke,
                 wholeOnly: _wholeGuest,
               ),
-              _directVisited ? DirectSalesView(k: widget.k, canEdit: widget.canEdit, eventStarted: started) : const SizedBox.shrink(),
+              _directVisited ? DirectSalesView(k: widget.k, canEdit: widget.canEdit, eventStarted: started, eventCancelled: cancelledEvent) : const SizedBox.shrink(),
             ],
           ),
         ),

@@ -1222,4 +1222,11 @@ class L10nMy extends L10n {
   @override
   String get reasonSeatHasNoType =>
       'ထိုထိုင်ခုံအချို့တွင် လက်မှတ်အမျိုးအစား မသတ်မှတ်ရသေးပါ။';
+
+  @override
+  String get tableNotAvailable => 'ဤစားပွဲကို အပြည့်အစုံ မရနိုင်ပါ';
+
+  @override
+  String get directCancelAskPlain =>
+      'ဤရောင်းချမှုကို ပယ်ဖျက်မလား။ လက်မှတ်များ သုံး၍မရတော့ပါ။';
 }

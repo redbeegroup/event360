@@ -77,7 +77,7 @@ class _OverviewState extends ConsumerState<OverviewTab> {
         Widget bar(String name, int value, int of, {bool tables = false}) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [Expanded(child: Text(name)), Text(tables ? t.tablesOf(formatAmount(value, lang), formatAmount(of, lang)) : '${formatAmount(value, lang)} / ${formatAmount(of, lang)}', style: theme.textTheme.bodySmall)]),
+                Row(children: [Expanded(child: Text(name)), const SizedBox(width: 8), Flexible(child: Text(tables ? t.tablesOf(formatAmount(value, lang), formatAmount(of, lang)) : '${formatAmount(value, lang)} / ${formatAmount(of, lang)}', textAlign: TextAlign.end, style: theme.textTheme.bodySmall))]),
                 const SizedBox(height: 4),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),

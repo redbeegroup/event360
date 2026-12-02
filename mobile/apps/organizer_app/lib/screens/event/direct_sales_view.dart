@@ -16,9 +16,12 @@ import 'seats_tab.dart' show refreshSeating;
 /// The direct sales of an event, newest first, with Cancel for owners and managers (not once the event has started). Finance sees
 /// the list only.
 class DirectSalesView extends ConsumerStatefulWidget {
-  const DirectSalesView({super.key, required this.k, required this.canEdit, required this.eventStarted});
+  const DirectSalesView({super.key, required this.k, required this.canEdit, required this.eventStarted, this.eventCancelled = false});
   final EventKey k;
   final bool canEdit, eventStarted;
+
+  /// The event is cancelled: nothing can be sold there, so a cancel does not ask where the seats go (they stay on hold).
+  final bool eventCancelled;
 
   @override
   ConsumerState<DirectSalesView> createState() => _DirectSalesViewState();
@@ -45,7 +48,7 @@ class _DirectSalesViewState extends ConsumerState<DirectSalesView> {
     try {
       outcome = await showDialog<String>(
         context: context,
-        builder: (ctx) => OrgKeyGuard(orgId: widget.k.orgId, epoch: epoch, child: _CancelDialog(sale: s)),
+        builder: (ctx) => OrgKeyGuard(orgId: widget.k.orgId, epoch: epoch, child: _CancelDialog(sale: s, plain: widget.eventCancelled)),
       );
     } finally {
       _dialogOpen = false;
@@ -127,14 +130,15 @@ class _DirectSalesViewState extends ConsumerState<DirectSalesView> {
 
 /// Asks where the seats go (back on sale, or on hold for the organizer), then confirms. Pops the chosen outcome, or null.
 class _CancelDialog extends StatefulWidget {
-  const _CancelDialog({required this.sale});
+  const _CancelDialog({required this.sale, required this.plain});
   final DirectSale sale;
+  final bool plain;
   @override
   State<_CancelDialog> createState() => _CancelDialogState();
 }
 
 class _CancelDialogState extends State<_CancelDialog> {
-  String? _outcome;
+  late String? _outcome = widget.plain ? 'ON_HOLD' : null;
 
   @override
   Widget build(BuildContext context) {
@@ -150,10 +154,12 @@ class _CancelDialogState extends State<_CancelDialog> {
       key: const Key('directCancelDialog'),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t.directCancelAsk, key: const Key('directCancelAsk')),
-          const SizedBox(height: 8),
-          choice('ON_SALE', t.directBackOnSale),
-          choice('ON_HOLD', t.directKeepHold),
+          Text(widget.plain ? t.directCancelAskPlain : t.directCancelAsk, key: const Key('directCancelAsk')),
+          if (!widget.plain) ...[
+            const SizedBox(height: 8),
+            choice('ON_SALE', t.directBackOnSale),
+            choice('ON_HOLD', t.directKeepHold),
+          ],
         ]),
       ),
       actions: [

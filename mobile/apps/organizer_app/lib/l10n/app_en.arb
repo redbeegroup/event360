@@ -761,5 +761,7 @@
   "reasonFeeChanged": "The fee changed. Check it again.",
   "reasonEventStarted": "This event has started, so the sale can no longer be cancelled.",
   "reasonDirectCancelled": "This sale was already cancelled.",
-  "reasonSeatHasNoType": "Some of those seats have no ticket type yet."
+  "reasonSeatHasNoType": "Some of those seats have no ticket type yet.",
+  "tableNotAvailable": "This table isn't fully available",
+  "directCancelAskPlain": "Cancel this sale? Its tickets stop working."
 }

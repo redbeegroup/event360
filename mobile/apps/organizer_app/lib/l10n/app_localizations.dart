@@ -2211,6 +2211,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Some of those seats have no ticket type yet.'**
   String get reasonSeatHasNoType;
+
+  /// No description provided for @tableNotAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This table isn\'t fully available'**
+  String get tableNotAvailable;
+
+  /// No description provided for @directCancelAskPlain.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel this sale? Its tickets stop working.'**
+  String get directCancelAskPlain;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

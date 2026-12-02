@@ -11,6 +11,7 @@ import 'package:organizer_app/app/push.dart';
 import 'package:organizer_app/app/retry.dart';
 import 'package:organizer_app/l10n/app_localizations.dart';
 import 'package:organizer_app/main.dart';
+import 'package:organizer_app/screens/event/seats_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'widget_test.dart' hide main;
@@ -353,6 +354,76 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a completed event hides Cancel; a cancelled event keeps it, with one neutral confirm that holds the seats', (tester) async {
+    await openSeats(tester, eventOpen: true, setup: (a) => a.eventStatus = 'COMPLETED');
+    await openDirectView(tester);
+    expect(key('directCancel-ord1'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+
+    final api = await openSeats(tester, eventOpen: true, setup: (a) => a.eventStatus = 'CANCELLED');
+    await openDirectView(tester);
+    await tester.tap(key('directCancel-ord1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel this sale? Its tickets stop working.'), findsOneWidget);
+    expect(key('cancelOutcome-ON_SALE'), findsNothing, reason: 'nothing can be sold at a cancelled event');
+    expect(key('cancelOutcome-ON_HOLD'), findsNothing);
+    await tester.tap(key('directCancelConfirm'));
+    await tester.pumpAndSettle();
+    expect(api.calls.last, 'cancel:ord1:ON_HOLD');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a whole table with a taken place says so; an initial selection expands to the whole table', (tester) async {
+    await openSeats(tester, setup: (a) => a.status['B:T1:3'] = 'SOLD');
+    await tapPlace(tester, 'B:T1:1');
+    expect(find.text("This table isn't fully available"), findsOneWidget);
+    expect(key('selectionBar'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+
+    SharedPreferences.setMockInitialValues({'org_lang': 'en'});
+    final sp = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1236, 2745);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [prefsProvider.overrideWithValue(sp), apiProvider.overrideWithValue(TableApi(MemoryTokenStore()))],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: L10n.localizationsDelegates,
+        supportedLocales: L10n.supportedLocales,
+        home: Scaffold(body: SeatsTab(k: (orgId: 'o1', eventId: 'e1'), canEdit: true, initialSelected: const {'B:T1:2'})),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('1 table · 4 places selected'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('recording a direct sale and cancelling one refresh the payout summary', (tester) async {
+    final api = await openSeats(tester);
+    final c = ProviderScope.containerOf(tester.element(find.byType(SeatsTab)));
+    final sub = c.listen(payoutSummaryProvider('o1'), (_, __) {});
+    addTearDown(sub.close);
+    await tester.pumpAndSettle();
+    final before = api.payoutCalls.length;
+    await tapPlace(tester, 'B:T1:1');
+    await tester.tap(key('seatsDirectSale'));
+    await tester.pumpAndSettle();
+    await fillSale(tester);
+    await tapVisible(tester, 'dsCheck');
+    await tapVisible(tester, 'dsSave');
+    expect(api.payoutCalls.length, before + 1);
+    await openDirectView(tester);
+    await tester.tap(key('directCancel-ord2'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('cancelOutcome-ON_SALE'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('directCancelConfirm'));
+    await tester.pumpAndSettle();
+    expect(api.payoutCalls.length, before + 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('finance sees the list only', (tester) async {
     final api = await openSeats(tester, role: 'ORG_FINANCE');
     await tapPlace(tester, 'B:T1:1');
@@ -505,6 +576,81 @@ void main() {
     expect(find.text('Ko Aung Trading'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  // ───── More surfaces in the sweep: the cards, the payout tiles, the whole-table revoke ─────
+  const dash = {
+    'totals': {'views': 1, 'orders': 1, 'ticketsSold': 14, 'capacity': 40, 'revenueMmk': 0, 'discountMmk': 0, 'checkedIn': 0},
+    'ticketTypes': [
+      {'name': 'Table of 10', 'unit': 'TABLE', 'sold': 3, 'quota': 12, 'priceMmk': 500000},
+    ],
+    'checkinsByGate': [],
+    'daily': [],
+    'directSales': {'count': 2, 'places': 14, 'amountMmk': 900000},
+  };
+  void guests(TableApi a) {
+    a.status.addAll({for (var n = 1; n <= 4; n++) 'B:T1:$n': 'SOLD'});
+    a.guestList = [
+      for (var n = 1; n <= 4; n++)
+        {'id': 'g$n', 'tableKey': 'B:T1', 'guestName': 'Sponsor', 'phone': '09•••567', 'seatKey': 'B:T1:$n', 'seatLabel': 'Ballroom · Table T1 · Seat $n', 'status': 'VALID', 'checkedIn': false},
+    ];
+  }
+
+  for (final lang in ['en', 'my']) {
+    for (final (name, setup, then) in <(String, void Function(TableApi), Future<void> Function(WidgetTester))>[
+      ('the overview card', (a) => a.dashboardJson = dash, (t) async {
+        await t.tap(find.text('Inya Lake Live o1'));
+        await t.pumpAndSettle();
+      }),
+      ('the sales card', (a) => a.sales = {...a.sales, 'directSales': {'count': 2, 'places': 14, 'amountMmk': 900000}}, (t) async {
+        await openEventTab(t, 'tabSales');
+      }),
+      ('the payout fee and received tiles and the note', (a) => a.payoutData = {'earnedMmk': 10000, 'paidOutMmk': 0, 'owedMmk': -5000, 'reconciled': true, 'events': [], 'payouts': [], 'directSaleFeesMmk': 15000, 'receivedMmk': 2000}, (t) async {
+        await t.tap(find.byType(PopupMenuButton<String>));
+        await t.pumpAndSettle();
+        await t.tap(key('menuPayouts'));
+        await t.pumpAndSettle();
+      }),
+      ('the guest list with Revoke whole table', guests, (t) async {
+        await openEventTab(t, 'tabSeats');
+        await t.tap(key('seatsViewGuests'));
+        await t.pumpAndSettle();
+      }),
+      ('the whole-table revoke dialog', guests, (t) async {
+        await openEventTab(t, 'tabSeats');
+        await t.tap(key('seatsViewGuests'));
+        await t.pumpAndSettle();
+        await t.tap(key('guestRevoke-g1'));
+        await t.pumpAndSettle();
+      }),
+      ('the cancel dialog', (a) {}, (t) async {
+        await openEventTab(t, 'tabSeats');
+        await openDirectView(t);
+        await t.tap(key('directCancel-ord1'));
+        await t.pumpAndSettle();
+      }),
+    ]) {
+      testWidgets('large text: $name has no overflow at 390x844, scale 2.0, $lang', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final errors = <String>[];
+        final previous = FlutterError.onError;
+        await pump(tester, lang: lang, size: const Size(390 * 3, 844 * 3), setup: setup);
+        FlutterError.onError = (d) => errors.add(d.toDiagnosticsNode().toStringDeep().split('\n').where((l) => l.contains('overflowed') || l.contains('file:///') && l.contains('/lib/')).take(6).join(' / '));
+        try {
+          await then(tester);
+          expect(errors, isEmpty, reason: 'after action');
+          for (final s in find.byType(Scrollable).evaluate().toList().reversed.take(3)) {
+            await tester.drag(find.byWidget(s.widget), const Offset(0, -350), warnIfMissed: false);
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          expect(errors, isEmpty, reason: 'scrolled');
+        } finally {
+          FlutterError.onError = previous;
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
 
   // ───── Large-text sweep (390x844, text scale 2.0, EN and MY) for the sheet, the check step and the list ─────
   for (final lang in ['en', 'my']) {

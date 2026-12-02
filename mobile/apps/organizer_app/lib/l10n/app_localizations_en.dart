@@ -1276,4 +1276,11 @@ class L10nEn extends L10n {
   @override
   String get reasonSeatHasNoType =>
       'Some of those seats have no ticket type yet.';
+
+  @override
+  String get tableNotAvailable => 'This table isn\'t fully available';
+
+  @override
+  String get directCancelAskPlain =>
+      'Cancel this sale? Its tickets stop working.';
 }
