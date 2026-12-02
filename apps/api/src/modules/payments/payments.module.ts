@@ -43,6 +43,7 @@ import { ORG_PAYOUT_VIEWERS, ORG_VIEWERS, OrgAccessService } from '../../common/
 import { PAYMENT_PROVIDER_FIELDS, PaymentProviderKey, PaymentSettingsService } from '../notifications/settings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SeatingModule } from '../seating/seating.module';
+import { MAX_ORDER_PLACES, MAX_ROW_PLACES } from '../seating/tables';
 import { WaitlistModule } from '../waitlist/waitlist.module';
 import { mockPage, mockResultPage } from './mock-page';
 import { OrgOrderFilter, PaymentsService } from './payments.service';
@@ -75,10 +76,13 @@ class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items?: OrderItemDto[];
-  @ApiPropertyOptional({ type: [String], description: 'Seated events: seat keys ("<section>:<row>:<seat>"); each seat is one ticket of its assigned type' })
+  @ApiPropertyOptional({
+    type: [String],
+    description: `Seated events: seat keys ("<section>:<row>:<seat>"); each seat is one ticket of its assigned type. At most ${MAX_ORDER_PLACES} (whole tables); at most ${MAX_ROW_PLACES} not of a TABLE type`,
+  })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(20)
+  @ArrayMaxSize(MAX_ORDER_PLACES)
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   seats?: string[];
@@ -108,10 +112,10 @@ class PromoCheckDto {
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items?: OrderItemDto[];
-  @ApiPropertyOptional({ type: [String], description: 'Seated events: the chosen seat keys, priced by their ticket type' })
+  @ApiPropertyOptional({ type: [String], description: 'Seated events: the chosen seat keys, priced by their ticket type (whole tables per table, as at checkout)' })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(20)
+  @ArrayMaxSize(MAX_ORDER_PLACES)
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   seats?: string[];

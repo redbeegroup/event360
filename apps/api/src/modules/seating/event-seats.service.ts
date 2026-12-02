@@ -8,7 +8,8 @@ import { NotifyService } from '../notifications/notify.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { reserveAvailableSeats } from '../waitlist/waitlist-stock';
 import { aisleKeys, bestAvailable, stageCentre } from './best-available';
-import { expandSeats, ExpandedSeat, Layout } from './layout';
+import { expandSeats, ExpandedSeat, expandTables, Layout, TableOutline } from './layout';
+import { bestTables, TableInfo, tableInfo } from './tables';
 import { SeatMapsService } from './seat-maps.service';
 
 export interface AssignmentRule {
@@ -325,7 +326,7 @@ export class EventSeatsService {
   // ───────────── Public availability ─────────────
 
   /** Layout and seat order never change for a version; kept long. */
-  private readonly layouts = new MicroCache<{ layout: Layout; index: Map<string, number>; seats: ExpandedSeat[]; aisles: Set<string> }>(process.env.NODE_ENV === 'test' ? 0 : 600_000, 50);
+  private readonly layouts = new MicroCache<{ layout: Layout; index: Map<string, number>; seats: ExpandedSeat[]; aisles: Set<string>; outlines: TableOutline[]; tables: Map<string, TableInfo> }>(process.env.NODE_ENV === 'test' ? 0 : 600_000, 50);
   /** Types and seat status change with every order; fresh for 2 s per pod, then served stale up to 8 s more while refreshing. */
   private readonly availability = new MicroCache<{ id: string; versionId: string; types: unknown[]; tableTypes?: unknown[]; seatTypes: string; status: string }>(Math.min(publicCacheMs(2000), 2000), 500, {
     // Ordering always re-checks seats in the DB, so a stale map can't oversell.
@@ -341,7 +342,8 @@ export class EventSeatsService {
   /**
    * Best available seats of a type for a public event. Holds nothing; null when no good block/section exists.
    * WAITLIST_HOLD seats are skipped, except the seats offered to `own` (a live offer of that user; anyone else's
-   * entry id is ignored).
+   * entry id is ignored). A TABLE type is offered whole free tables (`quantity` tables, at most its per-order limit);
+   * any other type, by-the-seat tables included, gets today's algorithm, to which a table is one row.
    */
   async bestSeats(idOrSlug: string, ticketTypeId: string, quantity: number, own?: { userId: string; waitlistEntryId: string }): Promise<string[] | null> {
     const isUuid = /^[0-9a-f-]{36}$/i.test(idOrSlug);
@@ -351,12 +353,13 @@ export class EventSeatsService {
     });
     if (!e || !e.seatMapVersionId) throw new NotFoundException('Seated event not found');
     const versionId = e.seatMapVersionId;
-    const [{ layout, seats, aisles }, type, rows] = await Promise.all([
+    const [{ layout, seats, aisles, outlines }, type, rows] = await Promise.all([
       this.layouts.get(versionId, () => this.loadLayout(versionId)),
-      this.prisma.ticketType.findFirst({ where: { id: ticketTypeId, eventId: e.id, eventSeats: { some: {} } }, select: { id: true } }),
+      this.prisma.ticketType.findFirst({ where: { id: ticketTypeId, eventId: e.id, eventSeats: { some: {} } }, select: { id: true, unit: true, maxPerOrder: true } }),
       this.prisma.eventSeat.findMany({ where: { eventId: e.id, ticketTypeId }, select: { seatKey: true, status: true, waitlistEntryId: true } }),
     ]);
     if (!type) throw new NotFoundException('Seated ticket type not found');
+    if (type.unit === 'TABLE' && quantity > type.maxPerOrder) throw new BadRequestException(`At most ${type.maxPerOrder} tables per order`);
     const offer = own
       ? await this.prisma.waitlistEntry.findFirst({
           where: { id: own.waitlistEntryId, userId: own.userId, ticketTypeId, status: 'OFFERED', offerExpiresAt: { gt: new Date() } },
@@ -366,13 +369,22 @@ export class EventSeatsService {
     const mine = (r: { status: string; waitlistEntryId: string | null }) => !!offer && r.status === 'WAITLIST_HOLD' && r.waitlistEntryId === offer.id;
     const status = new Map(rows.map((r) => [r.seatKey, mine(r) ? 'AVAILABLE' : (r.status as string)]));
     const states = seats.map((s) => ({ ...s, status: status.get(s.seatKey) ?? 'UNSOLD', ticketTypeId: status.has(s.seatKey) ? ticketTypeId : null }));
+    if (type.unit === 'TABLE') return bestTables(states, outlines, stageCentre(layout), ticketTypeId, quantity);
     return bestAvailable(states, stageCentre(layout), ticketTypeId, quantity, aisles);
+  }
+
+  /** The tables of an event's map by key, with their names and places (empty without a map). */
+  async tablesOfEvent(eventId: string): Promise<Map<string, TableInfo>> {
+    const e = await this.prisma.event.findUnique({ where: { id: eventId }, select: { seatMapVersionId: true } });
+    const versionId = e?.seatMapVersionId;
+    if (!versionId) return new Map();
+    return (await this.layouts.get(versionId, () => this.loadLayout(versionId))).tables;
   }
 
   private async loadLayout(versionId: string) {
     const { layout } = await this.maps.publishedVersion(versionId);
     const seats = expandSeats(layout);
-    return { layout, index: new Map(seats.map((s, i) => [s.seatKey, i] as const)), seats, aisles: aisleKeys(layout) };
+    return { layout, index: new Map(seats.map((s, i) => [s.seatKey, i] as const)), seats, aisles: aisleKeys(layout), outlines: expandTables(layout), tables: tableInfo(layout) };
   }
 
   private async loadAvailability(idOrSlug: string) {

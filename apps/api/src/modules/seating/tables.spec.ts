@@ -1,9 +1,11 @@
-import { tableKeyOf, UnitSeat, wholeTableViolations } from './tables';
+import type { SeatState } from './best-available';
+import type { TableOutline } from './layout';
+import { bestTables, groupSeatLines, tableKeyOf, UnitSeat, wholeTableViolations } from './tables';
 
 /** A table of `n` places sold as `unit` ("<section>:<label>:<n>" keys, as expandSeats makes them). */
 const table = (section: string, label: string, n: number, unit: UnitSeat['unit']): UnitSeat[] =>
   Array.from({ length: n }, (_, i) => ({ seatKey: `${section}:${label}:${i + 1}`, sectionKey: section, rowLabel: label, unit }));
-const keys = (seats: UnitSeat[]) => seats.map((s) => s.seatKey);
+const keys = (seats: { seatKey: string }[]) => seats.map((s) => s.seatKey);
 
 describe('tableKeyOf', () => {
   it('is "<section>:<label>"', () => {
@@ -47,4 +49,53 @@ describe('wholeTableViolations', () => {
     expect(wholeTableViolations(['V:A:1', 'T:12:1'], [...va, ...t12]).map((v) => v.table)).toEqual(['T:12']);
     expect(wholeTableViolations(['W:1:1'], table('W', '1', 4, null))).toEqual([]);
   });
+});
+
+describe('groupSeatLines', () => {
+  const typed = (seats: UnitSeat[], ticketTypeId: string) => seats.map((s) => ({ ...s, ticketTypeId }));
+  it('one line per table type: quantity = tables, seatKeys = every place', () => {
+    const t12 = typed(table('T', '12', 10, 'TABLE'), 'x');
+    const t5 = typed(table('T', '5', 10, 'TABLE'), 'x');
+    const rows = typed(table('S', '1', 2, 'SEAT'), 'r');
+    const lines = groupSeatLines([...rows, ...t12, ...t5]);
+    expect(lines).toEqual([
+      { ticketTypeId: 'r', quantity: 2, seatKeys: ['S:1:1', 'S:1:2'], wholeTable: false },
+      { ticketTypeId: 'x', quantity: 2, seatKeys: [...keys(t12), ...keys(t5)], wholeTable: true },
+    ]);
+  });
+  it('a by-the-seat table counts places', () => {
+    const va = typed(table('V', 'A', 6, 'SEAT'), 'y');
+    expect(groupSeatLines(va.slice(0, 5))).toEqual([{ ticketTypeId: 'y', quantity: 5, seatKeys: keys(va).slice(0, 5), wholeTable: false }]);
+  });
+  it('none: no lines', () => expect(groupSeatLines([])).toEqual([]));
+});
+
+describe('bestTables', () => {
+  const outline = (key: string, cx: number, cy: number, places: number): TableOutline => ({ key, sectionKey: key.split(':')[0], label: key.split(':')[1], shape: 'ROUND', cx, cy, w: 40, h: 40, rotation: 0, places });
+  const placesOf = (o: TableOutline, type: string | null, status = 'AVAILABLE'): SeatState[] =>
+    Array.from({ length: o.places }, (_, i) => ({
+      seatKey: `${o.key}:${i + 1}`, sectionKey: o.sectionKey, rowLabel: o.label, seatLabel: String(i + 1), label: '', labelMy: '', x: o.cx, y: o.cy, attrs: [], tableKey: o.key, status, ticketTypeId: type,
+    }));
+  const near = outline('T:2', 100, 100, 4);
+  const far = outline('T:1', 100, 400, 4);
+  const mid = outline('T:10', 100, 200, 4);
+  const stage = { x: 100, y: 0 };
+
+  it('whole free tables, nearest the stage first', () => {
+    const states = [...placesOf(far, 'x'), ...placesOf(near, 'x'), ...placesOf(mid, 'x')];
+    expect(bestTables(states, [far, near, mid], stage, 'x', 2)).toEqual([...keys(placesOf(near, 'x')), ...keys(placesOf(mid, 'x'))]);
+  });
+  it('a table with one place taken, or of another type, is skipped', () => {
+    const nearStates = placesOf(near, 'x');
+    nearStates[2].status = 'SOLD';
+    const states = [...placesOf(far, 'x'), ...nearStates, ...placesOf(mid, 'y')];
+    expect(bestTables(states, [far, near, mid], stage, 'x', 1)).toEqual(keys(placesOf(far, 'x')));
+    expect(bestTables(states, [far, near, mid], stage, 'x', 2)).toBeNull();
+  });
+  it('ties go by label order', () => {
+    const a = outline('T:10', 50, 100, 2);
+    const b = outline('T:9', 150, 100, 2);
+    expect(bestTables([...placesOf(a, 'x'), ...placesOf(b, 'x')], [a, b], stage, 'x', 1)).toEqual(['T:9:1', 'T:9:2']);
+  });
+  it('quantity below one: null', () => expect(bestTables(placesOf(near, 'x'), [near], stage, 'x', 0)).toBeNull());
 });

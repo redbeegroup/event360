@@ -22,6 +22,7 @@ import { listByDefaultIfDue } from '../community/listing';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { claimSeats, SEATED_TX, shareLockEvent, refundSeats, releaseSeats, sellSeats, unclaimSeats } from '../seating/seat-claims';
 import { assertWholeTables, wholeTableGaps } from '../seating/table-rule';
+import { groupSeatLines, MAX_ORDER_PLACES, MAX_ROW_PLACES, SeatLine, tableKeyOf, TableInfo } from '../seating/tables';
 import { commission, pickRule } from './fee';
 import { chooseDiscount, currentPrice, priceView } from './pricing';
 import { applyPromo, normalizeCode } from './promo';
@@ -65,6 +66,19 @@ async function ownedOrPending(tx: Prisma.TransactionClient, userId: string, tick
          WHERE i.ticket_type_id = ${ticketTypeId}::uuid AND o.user_id = ${userId}::uuid AND o.status = 'PENDING_PAYMENT'
            AND o.hold_expires_at > ${now}), 0)
     )::int AS n`;
+  return r.n;
+}
+
+/**
+ * Tables of a TABLE type one person has bought online (decision 11): the quantity of their APP / WEB order lines of
+ * that type in orders that are paid, confirmed or holding a live checkout. Counted from orders, not tickets, so
+ * passing places on changes nothing; guest tickets and direct sales are not APP / WEB orders.
+ */
+async function tablesBoughtOrPending(tx: Prisma.TransactionClient, userId: string, ticketTypeId: string, now: Date): Promise<number> {
+  const [r] = await tx.$queryRaw<{ n: number }[]>`
+    SELECT COALESCE(sum(i.quantity), 0)::int AS n FROM order_items i JOIN orders o ON o.id = i.order_id
+    WHERE i.ticket_type_id = ${ticketTypeId}::uuid AND o.user_id = ${userId}::uuid AND o.channel IN ('APP', 'WEB')
+      AND (o.status IN ('PAID', 'CONFIRMED') OR (o.status = 'PENDING_PAYMENT' AND o.hold_expires_at > ${now}))`;
   return r.n;
 }
 
@@ -265,18 +279,28 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     if (event.endsAt <= now) throw new ConflictException('This event has ended');
 
     const seatType = new Map<string, string>(); // seatKey → ticket type it is sold as
+    // The whole-table rule needs a TABLE type; without one on the event it has nothing to check. A type that becomes
+    // TABLE-assigned after this read changes the seats' types, which the locked re-check below refuses
+    const hasTables = event.ticketTypes.some((t) => t.unit === 'TABLE');
+    let seatLines: SeatLine[] = [];
     if (seats.length) {
       if (!event.seatMapVersionId) throw new BadRequestException('This event has no seat map');
-      const rows = await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: seats } }, select: { seatKey: true, ticketTypeId: true } });
-      const found = new Map(rows.map((r) => [r.seatKey, r.ticketTypeId]));
+      if (seats.length > MAX_ORDER_PLACES) throw new BadRequestException(`At most ${MAX_ORDER_PLACES} seats per order`);
+      const rows = await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: seats } }, select: { seatKey: true, ticketTypeId: true, sectionKey: true, rowLabel: true } });
+      const found = new Map(rows.map((r) => [r.seatKey, r]));
       const unknown = seats.find((k) => !found.has(k));
       if (unknown) throw new BadRequestException(`Unknown seat ${unknown}`);
-      const off = seats.find((k) => !found.get(k));
+      const off = seats.find((k) => !found.get(k)!.ticketTypeId);
       if (off) throw new BadRequestException(`Seat ${off} is not on sale`);
-      for (const k of seats) seatType.set(k, found.get(k)!);
+      for (const k of seats) seatType.set(k, found.get(k)!.ticketTypeId!);
       // Part of a whole table: refused before anything else about the order (limits, prices). Checked again under
       // the event lock below, where it counts
-      await assertWholeTables(this.prisma, eventId, seats);
+      if (hasTables) await assertWholeTables(this.prisma, eventId, seats);
+      // One line per seated type: a TABLE type's line counts tables (priced per table), any other counts places
+      const unitOf = new Map(event.ticketTypes.map((t) => [t.id, t.unit]));
+      seatLines = groupSeatLines(seats.map((k) => ({ ...found.get(k)!, ticketTypeId: seatType.get(k)!, unit: unitOf.get(seatType.get(k)!) ?? null })));
+      const rowPlaces = seatLines.filter((l) => !l.wholeTable).reduce((n, l) => n + l.seatKeys.length, 0);
+      if (rowPlaces > MAX_ROW_PLACES) throw new BadRequestException(`At most ${MAX_ROW_PLACES} seats per order, whole tables aside`);
     }
     // Tables are sold whole through the seat map, never by quantity
     if (event.ticketTypes.some((t) => t.unit === 'TABLE' && merged.has(t.id))) {
@@ -286,11 +310,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       const seated = await this.prisma.eventSeat.findFirst({ where: { eventId, ticketTypeId: { in: [...merged.keys()] } }, select: { id: true } });
       if (seated) throw new BadRequestException('Seated tickets are bought by choosing seats');
     }
-    const bySeatType = new Map<string, string[]>();
-    for (const k of seats) bySeatType.set(seatType.get(k)!, [...(bySeatType.get(seatType.get(k)!) ?? []), k]);
-    const wanted: [string, number, string[]][] = [
-      ...[...merged].map(([id, q]): [string, number, string[]] => [id, q, []]),
-      ...[...bySeatType].map(([id, keys]): [string, number, string[]] => [id, keys.length, keys]),
+    const wanted: [string, number, string[], boolean][] = [
+      ...[...merged].map(([id, q]): [string, number, string[], boolean] => [id, q, [], false]),
+      ...seatLines.map((l): [string, number, string[], boolean] => [l.ticketTypeId, l.quantity, l.seatKeys, l.wholeTable]),
     ];
 
     // The offer: the buyer's own, live, for a type in this order, and not for more than was offered
@@ -306,15 +328,16 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     }
 
     let subtotal = 0n;
-    const lines = wanted.map(([ticketTypeId, quantity, seatKeys]) => {
+    const lines = wanted.map(([ticketTypeId, quantity, seatKeys, wholeTable]) => {
       const tt = event.ticketTypes.find((t) => t.id === ticketTypeId);
       if (!tt) throw new NotFoundException('Ticket type not found');
       if (tt.salesStartAt && tt.salesStartAt > now) throw new ConflictException(`Sales for ${tt.name} have not opened yet`);
       if (tt.salesEndAt && tt.salesEndAt < now) throw new ConflictException(`Sales for ${tt.name} have closed`);
+      // A whole-table line counts tables, so the limits do too
       if (quantity > tt.maxPerOrder) throw new BadRequestException(`At most ${tt.maxPerOrder} ${tt.name} per person`);
-      const unitPrice = currentPrice(tt.priceMmk, tt.priceSteps, now); // frozen into the order item below
+      const unitPrice = currentPrice(tt.priceMmk, tt.priceSteps, now); // per table for a whole-table line; frozen into the order item below
       subtotal += unitPrice * BigInt(quantity);
-      return { tt, quantity, seatKeys, unitPrice };
+      return { tt, quantity, seatKeys, unitPrice, wholeTable };
     });
     // Promo code: discount on paid lines; a 100% code makes the order free (tickets issued now).
     // The group discount (paid-type tickets only) competes with it: the larger wins, a tie goes to the group discount.
@@ -328,7 +351,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       promoRow = p;
       promoMmk = r.discountMmk;
     }
-    const choice = chooseDiscount(lines.map((l) => ({ unitPriceMmk: l.unitPrice, quantity: l.quantity })), event.groupDiscounts, promoMmk);
+    const choice = chooseDiscount(lines.map((l) => ({ unitPriceMmk: l.unitPrice, quantity: l.quantity, wholeTable: l.wholeTable })), event.groupDiscounts, promoMmk);
     const promo = choice.promoApplied ? promoRow : null; // only a winning code takes a use
     const discount = choice.discountMmk;
     const total = subtotal - discount;
@@ -356,13 +379,14 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         const moved = now2.filter((x) => x.ticketTypeId !== seatType.get(x.seatKey)).map((x) => x.seatKey);
         if (moved.length) throw seatsTaken(moved);
         // All places of a whole table or none (the share lock keeps the seats' types as read here until commit)
-        await assertWholeTables(tx, eventId, seats);
+        if (hasTables) await assertWholeTables(tx, eventId, seats);
       }
       // Standing counter rows in id order (see byTypeId); the order items keep the buyer's order
-      for (const { tt, quantity, seatKeys } of byTypeId(lines, (l) => l.tt.id)) {
-        const already = await ownedOrPending(tx, userId, tt.id, now);
+      for (const { tt, quantity, seatKeys, wholeTable } of byTypeId(lines, (l) => l.tt.id)) {
+        // Per person: tables bought for a whole-table line, tickets held otherwise
+        const already = wholeTable ? await tablesBoughtOrPending(tx, userId, tt.id, now) : await ownedOrPending(tx, userId, tt.id, now);
         if (already + quantity > tt.maxPerOrder) {
-          throw new ConflictException(`You already have ${already} ${tt.name} ticket(s); the limit is ${tt.maxPerOrder} per person`);
+          throw new ConflictException(`You already have ${already} ${tt.name} ${wholeTable ? 'table' : 'ticket'}(s); the limit is ${tt.maxPerOrder} per person`);
         }
         if (seatKeys.length) continue; // seats are claimed below; their counters follow event_seats
         // An offer's line moves its quantity from `offered` (reserved for it) to held/sold; others take public stock
@@ -411,7 +435,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         if (!c.ok) throw seatsTaken(c.taken);
       }
       if (!paid) listed = await this.issueTickets(tx, order.id, userId, lines.map(({ tt, quantity, seatKeys }) => ({ ticketTypeId: tt.id, quantity, seatKeys })));
-      if (seats.length) await this.seating.recountTicketTypes(tx, eventId, [], [...bySeatType.keys()]);
+      if (seats.length) await this.seating.recountTicketTypes(tx, eventId, [], seatLines.map((l) => l.ticketTypeId));
       // The offer's entry row last (lock order): it must still be live now, or everything above rolls back
       if (offer && !(await this.waitlist.markPurchased(tx, offer.id, userId, order.id))) throw new ConflictException({ message: 'This waitlist offer is no longer open', reasonCode: 'OFFER_CLOSED' });
       return order.id;
@@ -426,25 +450,26 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   /** What a code would take off (checkout preview; nothing is reserved). */
   async previewPromo(eventId: string, code: string, items: OrderItemInput[], seats: string[] = []) {
     if (!items.length && !seats.length) throw new BadRequestException('Choose at least one ticket');
-    // Seats count as one ticket each of the type assigned to them, as at checkout
-    const seatTypes = new Map<string, number>();
-    if (seats.length) {
-      const rows = await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: [...new Set(seats)] } }, select: { seatKey: true, ticketTypeId: true } });
-      const found = new Map(rows.map((r) => [r.seatKey, r.ticketTypeId]));
-      for (const k of new Set(seats)) {
-        if (!found.has(k)) throw new BadRequestException(`Unknown seat ${k}`);
-        const t = found.get(k);
-        if (!t) throw new BadRequestException(`Seat ${k} is not on sale`);
-        seatTypes.set(t, (seatTypes.get(t) ?? 0) + 1);
-      }
+    // Seats are grouped exactly as at checkout: one ticket each of the type assigned to them, a whole table per table
+    const keys = [...new Set(seats)];
+    const rows = keys.length
+      ? await this.prisma.eventSeat.findMany({ where: { eventId, seatKey: { in: keys } }, select: { seatKey: true, ticketTypeId: true, sectionKey: true, rowLabel: true } })
+      : [];
+    const found = new Map(rows.map((r) => [r.seatKey, r]));
+    for (const k of keys) {
+      if (!found.has(k)) throw new BadRequestException(`Unknown seat ${k}`);
+      if (!found.get(k)!.ticketTypeId) throw new BadRequestException(`Seat ${k} is not on sale`);
     }
-    const wanted = [...items, ...[...seatTypes].map(([ticketTypeId, quantity]) => ({ ticketTypeId, quantity }))];
-    const types = await this.prisma.ticketType.findMany({ where: { eventId, id: { in: wanted.map((i) => i.ticketTypeId) } }, include: { priceSteps: true } });
+    const typeIds = [...items.map((i) => i.ticketTypeId), ...rows.map((r) => r.ticketTypeId!)];
+    const types = await this.prisma.ticketType.findMany({ where: { eventId, id: { in: [...new Set(typeIds)] } }, include: { priceSteps: true } });
+    const unitOf = new Map(types.map((t) => [t.id, t.unit]));
+    const seatLines = groupSeatLines(keys.map((k) => ({ ...found.get(k)!, ticketTypeId: found.get(k)!.ticketTypeId!, unit: unitOf.get(found.get(k)!.ticketTypeId!) ?? null })));
+    const wanted = [...items.map((i) => ({ ...i, wholeTable: false })), ...seatLines];
     const now = new Date();
     const lines = wanted.map((i) => {
       const tt = types.find((t) => t.id === i.ticketTypeId);
       if (!tt) throw new NotFoundException('Ticket type not found');
-      return { ticketTypeId: tt.id, unitPriceMmk: currentPrice(tt.priceMmk, tt.priceSteps, now), quantity: i.quantity };
+      return { ticketTypeId: tt.id, unitPriceMmk: currentPrice(tt.priceMmk, tt.priceSteps, now), quantity: i.quantity, wholeTable: i.wholeTable };
     });
     const subtotal = lines.reduce((s, l) => s + l.unitPriceMmk * BigInt(l.quantity), 0n);
     const p = await this.prisma.promoCode.findUnique({ where: { eventId_code: { eventId, code: normalizeCode(code) } } });
@@ -489,7 +514,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       where: { id: orderId },
       include: {
         event: { select: { id: true, slug: true, title: true, titleMy: true, startsAt: true } },
-        items: { include: { ticketType: { select: { name: true, nameMy: true } } } },
+        items: { include: { ticketType: { select: { name: true, nameMy: true, unit: true } } } },
         payments: { orderBy: { createdAt: 'desc' } },
         tickets: { select: { id: true, status: true } },
       },
@@ -497,8 +522,25 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     if (!o || (userId && o.userId !== userId)) throw new NotFoundException('Order not found');
     const keys = o.items.flatMap((i) => i.seatKeys);
     const labels = keys.length
-      ? new Map((await this.prisma.eventSeat.findMany({ where: { eventId: o.eventId, seatKey: { in: keys } }, select: { seatKey: true, label: true, labelMy: true } })).map((s) => [s.seatKey, s]))
-      : new Map<string, { label: string; labelMy: string | null }>();
+      ? new Map(
+          (await this.prisma.eventSeat.findMany({ where: { eventId: o.eventId, seatKey: { in: keys } }, select: { seatKey: true, label: true, labelMy: true, sectionKey: true, rowLabel: true } })).map((s) => [
+            s.seatKey,
+            s,
+          ]),
+        )
+      : new Map<string, { label: string; labelMy: string | null; sectionKey: string; rowLabel: string }>();
+    // Whole-table lines (a TABLE type sold with seats) also name their tables; other lines are as before
+    const isTableLine = (i: (typeof o.items)[number]) => i.ticketType.unit === 'TABLE' && i.seatKeys.length > 0;
+    const tables = o.items.some(isTableLine) ? await this.seating.tablesOfEvent(o.eventId) : new Map<string, TableInfo>();
+    const tablesOf = (seatKeys: string[]): TableInfo[] => {
+      const out = new Map<string, TableInfo>();
+      for (const k of seatKeys) {
+        const s = labels.get(k);
+        const key = s ? tableKeyOf(s) : k.slice(0, k.lastIndexOf(':'));
+        if (!out.has(key)) out.set(key, tables.get(key) ?? { key, label: key, labelMy: key, places: seatKeys.filter((x) => x.startsWith(`${key}:`)).length });
+      }
+      return [...out.values()];
+    };
     const live = o.payments.find((p) => p.status === 'PENDING' || p.status === 'INITIATED');
     return {
       id: o.id,
@@ -511,6 +553,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         quantity: i.quantity,
         unitPriceMmk: mmk(i.unitPriceMmk),
         seats: i.seatKeys.map((k) => ({ seatKey: k, label: labels.get(k)?.label ?? k, labelMy: labels.get(k)?.labelMy ?? null })),
+        ...(isTableLine(i) ? { unit: 'TABLE' as const, tables: tablesOf(i.seatKeys) } : {}),
       })),
       subtotalMmk: mmk(o.subtotalMmk),
       discountMmk: mmk(o.discountMmk),

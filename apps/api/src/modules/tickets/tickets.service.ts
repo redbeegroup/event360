@@ -8,6 +8,7 @@ import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-claims';
 import { assertWholeTables } from '../seating/table-rule';
+import { tableKeyOf, TableInfo } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { listByDefaultIfDue } from '../community/listing';
 import { TicketTokenService } from './ticket-token.service';
@@ -87,7 +88,7 @@ export class TicketsService {
       where: { holderUserId: userId },
       orderBy: { createdAt: 'desc' },
       include: {
-        order: { select: { totalMmk: true, channel: true, items: { select: { ticketTypeId: true, unitPriceMmk: true } } } },
+        order: { select: { totalMmk: true, channel: true, items: { select: { ticketTypeId: true, unitPriceMmk: true, seatKeys: true } } } },
         ticketType: {
           include: { event: { include: { venue: true, organization: { select: { name: true } } } } },
         },
@@ -108,8 +109,27 @@ export class TicketsService {
     // Groups only for events with the conference guide on (two queries for all of the user's tickets)
     const guided = rows.filter((t) => t.ticketType.event.conferenceGuide);
     const groups = await effectiveGroups(this.prisma, guided);
+    // Places at a whole table (a TABLE type sold with seats): the table price is the table's, never one place's
+    const atTable = rows.filter((t) => t.ticketType.unit === 'TABLE' && t.seatKey && !t.isComplimentary);
+    const wholeTables = new Map<string, { key: string; label: string; labelMy: string; places: number; priceMmk: number }>();
+    if (atTable.length) {
+      const seats = await this.prisma.eventSeat.findMany({ where: { ticketId: { in: atTable.map((t) => t.id) } }, select: { ticketId: true, sectionKey: true, rowLabel: true } });
+      const seatOf = new Map(seats.map((x) => [x.ticketId, x]));
+      const seating = this.moduleRef.get(EventSeatsService, { strict: false });
+      const byEvent = new Map<string, Map<string, TableInfo>>();
+      for (const t of atTable) {
+        const eventId = t.ticketType.eventId;
+        if (!byEvent.has(eventId)) byEvent.set(eventId, await seating.tablesOfEvent(eventId));
+        const s = seatOf.get(t.id);
+        const key = s ? tableKeyOf(s) : t.seatKey!.slice(0, t.seatKey!.lastIndexOf(':'));
+        const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: 0 };
+        const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
+        wholeTables.set(t.id, { ...info, priceMmk: mmk(line?.unitPriceMmk ?? 0n) });
+      }
+    }
     return rows.map((t) => {
       const e = t.ticketType.event;
+      const wholeTable = wholeTables.get(t.id);
       return {
         id: t.id,
         status: t.status,
@@ -120,7 +140,14 @@ export class TicketsService {
         seatLabelMy: t.seatLabelMy,
         isComplimentary: t.isComplimentary,
         compLabel: t.compLabel,
-        ticketType: { id: t.ticketTypeId, name: t.ticketType.name, nameMy: t.ticketType.nameMy, priceMmk: t.isComplimentary ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n) },
+        ticketType: {
+          id: t.ticketTypeId,
+          name: t.ticketType.name,
+          nameMy: t.ticketType.nameMy,
+          // Older apps read this as the place's own price: 0 for a place at a whole table (its price is the table's)
+          priceMmk: t.isComplimentary || wholeTable ? 0 : mmk(t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId)?.unitPriceMmk ?? 0n),
+        },
+        ...(wholeTable ? { wholeTable } : {}),
         event: {
           id: e.id,
           slug: e.slug,

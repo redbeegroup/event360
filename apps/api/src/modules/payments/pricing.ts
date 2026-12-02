@@ -41,9 +41,10 @@ export type DiscountChoice = { source: 'GROUP' | 'PROMO' | null; discountMmk: bi
 /**
  * Group discount vs promo code: the larger one applies and the other is ignored. A tie goes to the group discount,
  * so the promo is not applied and its use is not taken. `promoMmk` is null when no valid code was given.
+ * Whole tables (`wholeTable` lines) are out of both the tier threshold and the amount the tier is taken from.
  */
-export function chooseDiscount(lines: readonly { unitPriceMmk: bigint; quantity: number }[], tiers: readonly GroupTier[], promoMmk: bigint | null): DiscountChoice {
-  const paid = lines.filter((l) => l.unitPriceMmk > 0n);
+export function chooseDiscount(lines: readonly { unitPriceMmk: bigint; quantity: number; wholeTable?: boolean }[], tiers: readonly GroupTier[], promoMmk: bigint | null): DiscountChoice {
+  const paid = lines.filter((l) => l.unitPriceMmk > 0n && !l.wholeTable);
   const bp = bestGroupTier(tiers, paid.reduce((n, l) => n + l.quantity, 0));
   const base = paid.reduce((s, l) => s + l.unitPriceMmk * BigInt(l.quantity), 0n);
   const group = bp > 0 ? (base * BigInt(bp) + 5000n) / 10000n : 0n;

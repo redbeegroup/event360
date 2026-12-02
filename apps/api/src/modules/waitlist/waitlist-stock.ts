@@ -92,9 +92,9 @@ export async function reserveFreedSeats(tx: Tx, seatIds: string[], now = new Dat
   for (const r of rows) if (r.new_type) byType.set(r.new_type, [...(byType.get(r.new_type) ?? []), r.id]);
   const keep: { id: string; type: string }[] = [];
   for (const [type, ids] of byType) {
-    if (await soldByTable(tx, type)) continue;
     const waiting = await waitingQty(tx, type);
     if (!waiting) continue;
+    if (await soldByTable(tx, type)) continue;
     const need = waiting - (await poolSeatCount(tx, type, now));
     for (const id of ids.slice(0, Math.max(0, need))) keep.push({ id, type });
   }
@@ -114,9 +114,9 @@ export async function reserveFreedSeats(tx: Tx, seatIds: string[], now = new Dat
  * took (0 for a TABLE type). The caller recounts the type.
  */
 export async function reserveAvailableSeats(tx: Tx, ticketTypeId: string, now = new Date()): Promise<number> {
-  if (await soldByTable(tx, ticketTypeId)) return 0;
   const waiting = await waitingQty(tx, ticketTypeId);
   if (!waiting) return 0;
+  if (await soldByTable(tx, ticketTypeId)) return 0;
   const need = waiting - (await poolSeatCount(tx, ticketTypeId, now));
   if (need <= 0) return 0;
   const rows = await tx.$queryRaw<{ id: string }[]>`

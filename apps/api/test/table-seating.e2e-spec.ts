@@ -13,8 +13,10 @@ import { AuthService } from '../src/modules/auth/auth.service';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
 import { NotifyService } from '../src/modules/notifications/notify.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { PaymentsService } from '../src/modules/payments/payments.service';
 import { EventSeatsService, placeTotals } from '../src/modules/seating/event-seats.service';
 import { WaitlistService } from '../src/modules/waitlist/waitlist.service';
+import { expireHold } from './expire-hold';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(90_000);
@@ -441,7 +443,7 @@ run('Table seating: ticket types, assignments, counters', () => {
       // A free whole-table type on table 11 (4 places), bought whole
       let z = '';
       const ev = await tablesEvent('Part cancel', async (e) => {
-        z = (await addType(e.id, { name: 'Free table', priceMmk: 0, quota: 1, unit: 'TABLE', maxPerOrder: 4 })).id as string;
+        z = (await addType(e.id, { name: 'Free table', priceMmk: 0, quota: 1, unit: 'TABLE' })).id as string;
         return [{ sectionKey: 'T', rowLabel: '11', ticketTypeId: z }];
       });
       const B = await login();
@@ -471,7 +473,7 @@ run('Table seating: ticket types, assignments, counters', () => {
     it('a released whole table with people waiting for another type goes back whole', async () => {
       let p = '';
       const ev = await tablesEvent('Back whole', async (e) => {
-        p = (await addType(e.id, { name: 'Paid table', priceMmk: 50_000, quota: 1, unit: 'TABLE', maxPerOrder: 10 })).id as string;
+        p = (await addType(e.id, { name: 'Paid table', priceMmk: 50_000, quota: 1, unit: 'TABLE' })).id as string;
         return [{ sectionKey: 'T', rowLabel: '10', ticketTypeId: p }];
       });
       // People wait for the rows type, and (rows left from before the rule) for the table types themselves
@@ -510,6 +512,365 @@ run('Table seating: ticket types, assignments, counters', () => {
       await http.post(`/v1/events/${ev.id}/orders`).set(B).send({ seats: ['V:A:2'] }).expect(201);
       expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: 'V:A:2' } })).status).toBe('CHECKOUT_HOLD');
       expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: 'V:A:1' } })).status).toBe('AVAILABLE');
+    });
+  });
+  describe('buying tables', () => {
+    const tokenOf = (url: string) => new URL(url).searchParams.get('t')!;
+    const pathOf = (url: string) => new URL(url).pathname;
+    const svc = () => app.get(PaymentsService);
+    const buy = (eventId: string, B: Record<string, string>, body: object) => http.post(`/v1/events/${eventId}/orders`).set(B).send(body);
+    /** Starts a mock payment; `finish` completes it (the provider's page). */
+    async function startPay(B: Record<string, string>, orderId: string) {
+      const p = await http.post(`/v1/orders/${orderId}/pay`).set(B).send({ provider: 'MOCK' }).expect(200);
+      const url = p.body.payment.action.url as string;
+      return { finish: () => http.post(`${pathOf(url)}/pay`).type('form').send({ t: tokenOf(url) }).expect(201) };
+    }
+    const pay = async (B: Record<string, string>, orderId: string) => (await startPay(B, orderId)).finish();
+    /** Published ballroom event: T whole tables (X, 300,000 per table), V by the seat (Y), S rows (R); 5 % commission. */
+    async function tablesEvent(title: string, extra: (ev: { id: string; x: string; y: string; r: string }) => Promise<object[]> = async () => []) {
+      const ev = await ballroomEvent(title);
+      await assign(ev.id, [...(await extra(ev)), { sectionKey: 'T', ticketTypeId: ev.x }, { sectionKey: 'V', ticketTypeId: ev.y }, { sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+      await prisma.feeRule.create({ data: { scope: 'EVENT', scopeId: ev.id, percentBp: 500 } });
+      await publish(ev.id);
+      return ev;
+    }
+    const T12 = { key: 'T:12', label: 'Ballroom · Table 12', labelMy: 'ခန်းမ · စားပွဲ 12', places: 10 };
+    const statuses = async (eventId: string, row: string, section = 'T') => (await placesOf(eventId, section, row)).map((s) => s.status);
+    const balanced = async (refIds: string[]) => {
+      const all = await prisma.ledgerEntry.findMany({ where: { refId: { in: refIds } } });
+      expect(all.length).toBeGreaterThan(0);
+      expect(all.reduce((s, l) => s + l.debitMmk, 0n)).toBe(all.reduce((s, l) => s + l.creditMmk, 0n));
+      return all;
+    };
+
+    it('buy a whole table', async () => {
+      const ev = await tablesEvent('Buy table');
+      const B = await login();
+      const keys = await keysOf(ev.id, 'T', '12');
+      const o = await buy(ev.id, B, { seats: keys }).expect(201);
+      expect(o.body).toMatchObject({ status: 'PENDING_PAYMENT', subtotalMmk: 300_000, discountMmk: 0, totalMmk: 300_000 });
+      expect(o.body.items).toHaveLength(1);
+      expect(o.body.items[0]).toMatchObject({ ticketTypeId: ev.x, quantity: 1, unitPriceMmk: 300_000, unit: 'TABLE', tables: [T12] });
+      expect(o.body.items[0].seats.map((s: any) => s.seatKey)).toEqual(keys);
+      expect(await ttRow(ev.x)).toMatchObject({ held: 1, sold: 0 });
+      await pay(B, o.body.id);
+      const paid = await http.get(`/v1/orders/${o.body.id}`).set(B).expect(200);
+      expect(paid.body.status).toBe('PAID');
+      expect(paid.body.ticketIds).toHaveLength(10);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('SOLD'));
+      expect(await ttRow(ev.x)).toMatchObject({ held: 0, sold: 1 });
+      // commission on the total, ledger balanced
+      const row = await prisma.order.findUniqueOrThrow({ where: { id: o.body.id } });
+      expect(row.commissionMmk).toBe(15_000n);
+      const lines = await balanced([o.body.id]);
+      const by = (a: string) => lines.find((l) => l.account === a)!;
+      expect(by('provider_clearing:MOCK').debitMmk).toBe(300_000n);
+      expect(by('platform_commission').creditMmk).toBe(15_000n);
+      expect(by(`organizer_payable:${orgId}`).creditMmk).toBe(285_000n);
+    });
+
+    it('two buyers racing for one table: exactly one wins', async () => {
+      let z = '';
+      const ev = await tablesEvent('Race', async (e) => {
+        z = (await addType(e.id, { name: 'Free table', priceMmk: 0, quota: 1, unit: 'TABLE' })).id as string;
+        return [{ sectionKey: 'T', rowLabel: '12', ticketTypeId: z }];
+      });
+      const keys = await keysOf(ev.id, 'T', '12');
+      const buyers = await Promise.all(Array.from({ length: 20 }, () => login()));
+      const res = await Promise.all(buyers.map((B) => buy(ev.id, B, { seats: keys })));
+      expect(res.map((r) => r.status).sort()).toEqual([201, ...Array(19).fill(409)]);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('SOLD'));
+      expect(await prisma.ticket.count({ where: { ticketTypeId: z } })).toBe(10);
+      expect(await ttRow(z)).toMatchObject({ sold: 1, held: 0 });
+    });
+
+    it('hold expiry frees the whole table', async () => {
+      const ev = await tablesEvent('Expiry');
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '12') }).expect(201);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('CHECKOUT_HOLD'));
+      await expireHold(prisma, svc(), o.body.id);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('AVAILABLE'));
+      expect(await ttRow(ev.x)).toMatchObject({ held: 0, sold: 0 });
+    });
+
+    it('late payment after expiry re-claims the whole table or goes to review', async () => {
+      const ev = await tablesEvent('Late');
+      // the table still free: the late payment takes it whole
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '12') }).expect(201);
+      const p = await startPay(B, o.body.id);
+      await expireHold(prisma, svc(), o.body.id);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('AVAILABLE'));
+      await p.finish();
+      const done = await prisma.order.findUniqueOrThrow({ where: { id: o.body.id }, include: { tickets: true } });
+      expect(done).toMatchObject({ status: 'PAID', needsReview: false });
+      expect(done.tickets).toHaveLength(10);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('SOLD'));
+      expect(await ttRow(ev.x)).toMatchObject({ held: 0, sold: 1 });
+      // one place taken meanwhile (the table went by the seat after the hold expired): review, nothing issued
+      const B2 = await login();
+      const o2 = await buy(ev.id, B2, { seats: await keysOf(ev.id, 'T', '5') }).expect(201);
+      const p2 = await startPay(B2, o2.body.id);
+      await expireHold(prisma, svc(), o2.body.id);
+      await assign(ev.id, [{ sectionKey: 'T', rowLabel: '5', ticketTypeId: ev.y }, { sectionKey: 'T', ticketTypeId: ev.x }, { sectionKey: 'V', ticketTypeId: ev.y }, { sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+      const C = await login();
+      await buy(ev.id, C, { seats: ['T:5:3'] }).expect(201);
+      await p2.finish();
+      const late = await prisma.order.findUniqueOrThrow({ where: { id: o2.body.id }, include: { tickets: true } });
+      expect(late).toMatchObject({ status: 'PAID', needsReview: true });
+      expect(late.tickets).toHaveLength(0);
+      expect(await prisma.eventSeat.count({ where: { eventId: ev.id, orderId: o2.body.id } })).toBe(0);
+      const t5 = await placesOf(ev.id, 'T', '5');
+      expect(t5.filter((s) => s.seatKey !== 'T:5:3').map((s) => s.status)).toEqual(Array(9).fill('AVAILABLE'));
+      expect(t5.find((s) => s.seatKey === 'T:5:3')!.status).toBe('CHECKOUT_HOLD');
+      await balanced([o.body.id, o2.body.id]);
+    });
+
+    it('a late payment whose table is now split between types goes to review whole', async () => {
+      const ev = await tablesEvent('Late split');
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '12') }).expect(201);
+      const p = await startPay(B, o.body.id);
+      await expireHold(prisma, svc(), o.body.id);
+      // the table goes back on sale and a guest hold takes it whole
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: await keysOf(ev.id, 'T', '12'), label: 'VIP' }).expect(201);
+      await p.finish();
+      const late = await prisma.order.findUniqueOrThrow({ where: { id: o.body.id }, include: { tickets: true } });
+      expect(late).toMatchObject({ status: 'PAID', needsReview: true });
+      expect(late.tickets).toHaveLength(0);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('GUEST_HOLD'));
+    });
+
+    it('admin refund returns the whole table', async () => {
+      const ev = await tablesEvent('Refund');
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '12') }).expect(201);
+      await pay(B, o.body.id);
+      expect(await ttRow(ev.x)).toMatchObject({ sold: 1 });
+      const r = await http.post(`/v1/admin/finance/orders/${o.body.id}/refund`).set(A).send({ reason: 'Buyer request' }).expect(200);
+      expect(r.body).toMatchObject({ status: 'REFUNDED' });
+      expect(r.body.refunds[0]).toMatchObject({ amountMmk: 300_000 });
+      expect(await prisma.ticket.count({ where: { orderId: o.body.id, status: 'REFUNDED' } })).toBe(10);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('AVAILABLE'));
+      expect(await ttRow(ev.x)).toMatchObject({ sold: 0, held: 0 });
+      const refunds = (await prisma.refund.findMany({ where: { orderId: o.body.id } })).map((x) => x.id);
+      await balanced([o.body.id, ...refunds]);
+    });
+
+    it('by-the-seat table bought by two buyers', async () => {
+      let w = '';
+      const ev = await tablesEvent('Two buyers', async (e) => {
+        w = (await addType(e.id, { name: 'Place', priceMmk: 10_000, quota: 1, maxPerOrder: 5 })).id as string;
+        return [{ sectionKey: 'T', rowLabel: '12', ticketTypeId: w }];
+      });
+      const keys = await keysOf(ev.id, 'T', '12');
+      const B1 = await login();
+      const B2 = await login();
+      const o1 = await buy(ev.id, B1, { seats: keys.slice(0, 5) }).expect(201);
+      const o2 = await buy(ev.id, B2, { seats: keys.slice(5) }).expect(201);
+      for (const o of [o1, o2]) {
+        expect(o.body.items).toHaveLength(1);
+        expect(o.body.items[0]).toMatchObject({ ticketTypeId: w, quantity: 5, unitPriceMmk: 10_000 });
+        expect('unit' in o.body.items[0]).toBe(false);
+        expect('tables' in o.body.items[0]).toBe(false);
+        expect(o.body.totalMmk).toBe(50_000);
+      }
+      // the same place for both: one wins
+      await buy(ev.id, await login(), { seats: [keys[0]] }).expect(409);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('CHECKOUT_HOLD'));
+    });
+
+    it('mixed order', async () => {
+      const ev = await tablesEvent('Mixed');
+      const B = await login();
+      const keys = await keysOf(ev.id, 'T', '12');
+      const o = await buy(ev.id, B, { seats: ['S:1:1', 'S:1:2', ...keys] }).expect(201);
+      expect(o.body.items).toHaveLength(2);
+      const byType = new Map<string, any>(o.body.items.map((i: any) => [i.ticketTypeId, i]));
+      expect(byType.get(ev.r)).toMatchObject({ quantity: 2, unitPriceMmk: 20_000 });
+      expect('unit' in byType.get(ev.r)).toBe(false);
+      expect(byType.get(ev.x)).toMatchObject({ quantity: 1, unitPriceMmk: 300_000, unit: 'TABLE', tables: [T12] });
+      expect(o.body).toMatchObject({ subtotalMmk: 340_000, totalMmk: 340_000 });
+      await pay(B, o.body.id);
+      expect(await prisma.ticket.count({ where: { orderId: o.body.id } })).toBe(12);
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: o.body.id } })).commissionMmk).toBe(17_000n);
+    });
+
+    it('limits count tables', async () => {
+      let f = '';
+      const ev = await tablesEvent('Limits', async (e) => {
+        f = (await addType(e.id, { name: 'Free table', priceMmk: 0, quota: 1, unit: 'TABLE' })).id as string; // default: 2 per order
+        return [{ sectionKey: 'T', rowLabel: '1', ticketTypeId: f }, { sectionKey: 'T', rowLabel: '2', ticketTypeId: f }, { sectionKey: 'T', rowLabel: '3', ticketTypeId: f }, { sectionKey: 'T', rowLabel: '4', ticketTypeId: f }, { sectionKey: 'T', rowLabel: '6', ticketTypeId: f }];
+      });
+      const k = async (...tables: string[]) => (await Promise.all(tables.map((t) => keysOf(ev.id, 'T', t)))).flat();
+      const B = await login();
+      // 3 tables in one order: over the per-order limit
+      await buy(ev.id, B, { seats: await k('1', '2', '3') }).expect(400);
+      // 2, then 1 more: over the per-person limit
+      await buy(ev.id, B, { seats: await k('1', '2') }).expect(201);
+      const r = await buy(ev.id, B, { seats: await k('3') }).expect(409);
+      expect(r.body.message).toMatch(/limit is 2/);
+      // passing places on changes nothing: B is still at 2, the receiver at 0
+      const C = await login();
+      const mine = (await http.get('/v1/me/tickets').set(B).expect(200)).body.filter((t: any) => t.event.id === ev.id && t.seatKey?.startsWith('T:1:'));
+      expect(mine).toHaveLength(10);
+      for (const t of mine) await http.post(`/v1/me/tickets/${t.id}/transfer`).set(B).send({ phone: C.phone }).expect((x) => expect(x.status).toBeLessThan(300));
+      await buy(ev.id, B, { seats: await k('3') }).expect(409);
+      await buy(ev.id, C, { seats: await k('3', '4') }).expect(201);
+      // 49 keys: refused by the request check
+      const D = await login();
+      const many = await k('7', '8', '9', '10', '5');
+      expect(many).toHaveLength(50);
+      await buy(ev.id, D, { seats: many.slice(0, 49) }).expect(400);
+      // 21 row places (20 stalls + 1 by-the-seat place): over 20
+      await prisma.ticketType.updateMany({ where: { id: { in: [ev.r, ev.y] } }, data: { maxPerOrder: 50 } });
+      const stalls = [...(await keysOf(ev.id, 'S', '1')), ...(await keysOf(ev.id, 'S', '2'))];
+      expect(stalls).toHaveLength(20);
+      const r21 = await buy(ev.id, D, { seats: [...stalls, 'V:A:1'] }).expect(400);
+      expect(r21.body.message).toMatch(/20/);
+      // 20 row places and a table (30 places) is fine
+      const ok = await buy(ev.id, D, { seats: [...stalls, ...(await k('12'))] }).expect(201);
+      expect(ok.body.items.map((i: any) => i.quantity).sort((a: number, b: number) => a - b)).toEqual([1, 20]);
+    });
+
+    it('group discount ignores whole tables', async () => {
+      const ev = await tablesEvent('Group');
+      await http.put(`${base(ev.id)}/group-discounts`).set(O).send({ tiers: [{ minQuantity: 4, percentBp: 1000 }] }).expect((x) => expect(x.status).toBeLessThan(300));
+      const B = await login();
+      // 1 table + 3 seats: 4 "tickets" but only 3 seats: no tier
+      const a = await buy(ev.id, B, { seats: [...(await keysOf(ev.id, 'T', '12')), 'S:1:1', 'S:1:2', 'S:1:3'] }).expect(201);
+      expect(a.body).toMatchObject({ subtotalMmk: 360_000, discountMmk: 0, totalMmk: 360_000, groupDiscountBp: null });
+      // 4 seats + a table: 10 % of the seats only
+      const C = await login();
+      const c = await buy(ev.id, C, { seats: ['S:2:1', 'S:2:2', 'S:2:3', 'S:2:4', ...(await keysOf(ev.id, 'T', '11'))] }).expect(201);
+      expect(c.body).toMatchObject({ subtotalMmk: 380_000, discountMmk: 8_000, totalMmk: 372_000, groupDiscountBp: 1000, discountSource: 'GROUP' });
+    });
+
+    it('promo preview = checkout total for a table', async () => {
+      const ev = await tablesEvent('Promo');
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'TBL10', kind: 'PERCENT', value: 10 }).expect(201);
+      const seats = [...(await keysOf(ev.id, 'T', '12')), 'S:2:1'];
+      const B = await login();
+      const pv = await http.post(`/v1/events/${ev.id}/promo-check`).set(B).send({ code: 'TBL10', seats }).expect((x) => expect(x.status).toBeLessThan(300));
+      expect(pv.body).toMatchObject({ valid: true, subtotalMmk: 320_000, discountMmk: 32_000, totalMmk: 288_000, discountSource: 'PROMO' });
+      const o = await buy(ev.id, B, { seats, promoCode: 'TBL10' }).expect(201);
+      expect(o.body).toMatchObject({ subtotalMmk: pv.body.subtotalMmk, discountMmk: pv.body.discountMmk, totalMmk: pv.body.totalMmk });
+    });
+
+    it('best available offers whole tables nearest the stage', async () => {
+      // table 11 (the nearest) is by the seat here, so X's nearest are 5 and then 12
+      const ev = await tablesEvent('Best', async (e) => [{ sectionKey: 'T', rowLabel: '11', ticketTypeId: e.y }]);
+      const url = `/v1/events/${ev.id}/seats/best`;
+      const one = await http.post(url).send({ ticketTypeId: ev.x, quantity: 1 }).expect(200);
+      expect(one.body.seats).toEqual(await keysOf(ev.id, 'T', '5').then((k) => k.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))));
+      const two = await http.post(url).send({ ticketTypeId: ev.x, quantity: 2 }).expect(200);
+      expect(two.body.seats).toHaveLength(20);
+      expect(new Set(two.body.seats.map((k: string) => k.split(':').slice(0, 2).join(':')))).toEqual(new Set(['T:5', 'T:12']));
+      // the offer is a whole table that checkout accepts
+      const B = await login();
+      await buy(ev.id, B, { seats: two.body.seats }).expect(201);
+      // more tables than one order may take: 400
+      await http.post(url).send({ ticketTypeId: ev.x, quantity: 3 }).expect(400);
+      // a by-the-seat type keeps today's algorithm: places together at one table
+      const y = await http.post(url).send({ ticketTypeId: ev.y, quantity: 3 }).expect(200);
+      expect(new Set(y.body.seats.map((k: string) => k.split(':').slice(0, 2).join(':'))).size).toBe(1);
+      // none free: 409
+      await prisma.eventSeat.updateMany({ where: { eventId: ev.id, ticketTypeId: ev.x, status: 'AVAILABLE', NOT: { sectionKey: 'T', rowLabel: '1' } }, data: { status: 'SOLD' } });
+      await prisma.eventSeat.updateMany({ where: { eventId: ev.id, sectionKey: 'T', rowLabel: '1', seatLabel: '1' }, data: { status: 'SOLD' } });
+      await http.post(url).send({ ticketTypeId: ev.x, quantity: 1 }).expect(409);
+    });
+
+    it('a place at a whole table is never cancelled alone', async () => {
+      // free table type, and a paid table made free by a 100 % promo
+      let z = '';
+      const ev = await tablesEvent('No cancel', async (e) => {
+        z = (await addType(e.id, { name: 'Free table', priceMmk: 0, quota: 1, unit: 'TABLE' })).id as string;
+        return [{ sectionKey: 'T', rowLabel: '11', ticketTypeId: z }];
+      });
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'ALLFREE', kind: 'PERCENT', value: 100 }).expect(201);
+      const B = await login();
+      await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '11') }).expect(201);
+      const p = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '12'), promoCode: 'ALLFREE' }).expect(201);
+      expect(p.body).toMatchObject({ status: 'CONFIRMED', totalMmk: 0 });
+      const mine = (await http.get('/v1/me/tickets').set(B).expect(200)).body.filter((t: any) => t.event.id === ev.id);
+      expect(mine).toHaveLength(14);
+      for (const t of mine) expect(t.canCancel).toBe(false);
+      for (const t of [mine.find((x: any) => x.seatKey.startsWith('T:11:')), mine.find((x: any) => x.seatKey.startsWith('T:12:'))]) {
+        await http.post(`/v1/me/tickets/${t.id}/cancel`).set(B).expect(409);
+      }
+      expect(await prisma.ticket.count({ where: { holderUserId: (await prisma.user.findFirstOrThrow({ where: { phone: normalizeMyanmarPhone(B.phone)! } })).id, status: 'VALID', ticketType: { eventId: ev.id } } })).toBe(14);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('SOLD'));
+    });
+
+    it('ticket shows wholeTable and price 0', async () => {
+      const ev = await tablesEvent('Ticket price');
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: [...(await keysOf(ev.id, 'T', '12')), 'S:1:5'] }).expect(201);
+      await pay(B, o.body.id);
+      const mine = (await http.get('/v1/me/tickets').set(B).expect(200)).body.filter((t: any) => t.event.id === ev.id);
+      expect(mine).toHaveLength(11);
+      const places = mine.filter((t: any) => t.seatKey.startsWith('T:12:'));
+      expect(places).toHaveLength(10);
+      for (const t of places) {
+        expect(t.ticketType.priceMmk).toBe(0);
+        expect(t.wholeTable).toEqual({ ...T12, priceMmk: 300_000 });
+      }
+      const row = mine.find((t: any) => t.seatKey === 'S:1:5');
+      expect(row.ticketType.priceMmk).toBe(20_000);
+      expect('wholeTable' in row).toBe(false);
+    });
+
+    it("responses without tables keep today's keys", async () => {
+      // a rows event as before tables: no TABLE type anywhere
+      const id = await newEvent('Keys');
+      const ev = { id, r: (await addType(id, { name: 'Row', priceMmk: 20_000, quota: 1, maxPerOrder: 4 })).id as string };
+      await http.put(`${seating(id)}/map`).set(O).send({ seatMapVersionId: rowsVersion }).expect(200);
+      await assign(ev.id, [{ sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+      await publish(ev.id);
+      const B = await login();
+      const o = await buy(ev.id, B, { seats: ['S:1:1'] }).expect(201);
+      const k = (x: object) => Object.keys(x).sort();
+      expect(k(o.body)).toEqual(['createdAt', 'discountMmk', 'discountSource', 'event', 'groupDiscountBp', 'holdExpiresAt', 'id', 'items', 'paidAt', 'payment', 'payments', 'status', 'subtotalMmk', 'ticketIds', 'totalMmk']);
+      expect(k(o.body.items[0])).toEqual(['name', 'nameMy', 'quantity', 'seats', 'ticketTypeId', 'unitPriceMmk']);
+      await pay(B, o.body.id);
+      const t = (await http.get('/v1/me/tickets').set(B).expect(200)).body.find((x: any) => x.event.id === ev.id);
+      expect(k(t)).toEqual(['canCancel', 'canTransfer', 'checkedInAt', 'compLabel', 'createdAt', 'event', 'groups', 'id', 'isComplimentary', 'qr', 'seatKey', 'seatLabel', 'seatLabelMy', 'status', 'ticketType']);
+      expect(k(t.ticketType)).toEqual(['id', 'name', 'nameMy', 'priceMmk']);
+      const e = (await http.get(`/v1/events/${ev.id}`).expect(200)).body;
+      expect(k(e)).toEqual(['accessibility', 'accessibilityMy', 'ageMin', 'category', 'community', 'conferenceGuide', 'coverImageKey', 'coverImageUrl', 'description', 'descriptionMy', 'dressCode', 'dressCodeMy', 'endsAt', 'faqs', 'format', 'groupDiscounts', 'id', 'isFree', 'languages', 'languagesMy', 'media', 'minPriceMmk', 'organization', 'parking', 'parkingMy', 'performers', 'publishedAt', 'refundPolicy', 'refundPolicyMy', 'rejectionReason', 'seating', 'sessions', 'slug', 'soldOut', 'startsAt', 'status', 'summary', 'summaryMy', 'terms', 'termsMy', 'ticketTypes', 'title', 'titleMy', 'transferCutoffHours', 'transfersEnabled', 'venue', 'visibility', 'whatToBring', 'whatToBringMy'].sort());
+      expect(k(e.ticketTypes[0])).toEqual(['basePriceMmk', 'color', 'deliveryMode', 'id', 'maxPerOrder', 'name', 'nameMy', 'nextPrice', 'priceMmk', 'priceSteps', 'quota', 'remaining', 'salesEndAt', 'salesStartAt', 'seated', 'sold'].sort());
+      const s = (await http.get(`/v1/events/${ev.id}/seats`).expect(200)).body;
+      expect(k(s)).toEqual(['layout', 'seatTypes', 'status', 'types', 'versionId']);
+      expect(k(s.types[0])).toEqual(['basePriceMmk', 'color', 'id', 'name', 'nameMy', 'nextPrice', 'priceMmk']);
+      const best = (await http.post(`/v1/events/${ev.id}/seats/best`).send({ ticketTypeId: ev.r, quantity: 2 }).expect(200)).body;
+      expect(k(best)).toEqual(['seats']);
+    });
+
+    it('a client without the capability header gets the same answers', async () => {
+      const ev = await tablesEvent('Caps');
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'CAPS10', kind: 'PERCENT', value: 10 }).expect(201);
+      const caps = { 'X-E360-Caps': 'tables' };
+      const B = await login();
+      const both = async (call: (h: Record<string, string>) => Promise<request.Response>) => {
+        const a = await call({});
+        const b = await call(caps);
+        expect(b.status).toBe(a.status);
+        expect(b.status).toBeLessThan(300);
+        expect(b.body).toEqual(a.body);
+        return b;
+      };
+      const seats = await keysOf(ev.id, 'T', '12');
+      await both((h) => http.get(`/v1/events/${ev.id}`).set(h));
+      await both((h) => http.get(`/v1/events/${ev.id}/seats`).set(h));
+      await both((h) => http.post(`/v1/events/${ev.id}/seats/best`).set(h).send({ ticketTypeId: ev.x, quantity: 1 }));
+      await both((h) => http.post(`/v1/events/${ev.id}/promo-check`).set(B).set(h).send({ code: 'CAPS10', seats }));
+      // checkout with the header: same answer as without (an idempotent retry returns the same order)
+      const key = randomBytes(8).toString('hex');
+      const o = await both((h) => http.post(`/v1/events/${ev.id}/orders`).set(B).set(h).send({ seats, idempotencyKey: key }));
+      await both((h) => http.get(`/v1/orders/${o.body.id}`).set(B).set(h));
+      await pay(B, o.body.id);
+      await both((h) => http.get('/v1/me/tickets').set(B).set(h));
     });
   });
 });

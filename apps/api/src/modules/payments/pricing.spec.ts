@@ -68,3 +68,19 @@ describe('group discount rounding', () => {
     expect(chooseDiscount([{ unitPriceMmk: 3_332n, quantity: 5 }], tiers, null).discountMmk).toBe(1_666n);
   });
 });
+
+describe('chooseDiscount with whole tables', () => {
+  const tiers = [{ minQuantity: 4, percentBp: 1000 }];
+  it('a whole-table line does not count toward the threshold', () => {
+    const l = [{ unitPriceMmk: 300_000n, quantity: 1, wholeTable: true }, { unitPriceMmk: 10_000n, quantity: 3 }];
+    expect(chooseDiscount(l, tiers, null)).toMatchObject({ source: null, discountMmk: 0n, groupBp: null });
+  });
+  it('nor toward the base the tier is taken from', () => {
+    const l = [{ unitPriceMmk: 10_000n, quantity: 4, wholeTable: false }, { unitPriceMmk: 300_000n, quantity: 2, wholeTable: true }];
+    expect(chooseDiscount(l, tiers, null)).toMatchObject({ source: 'GROUP', discountMmk: 4_000n, groupBp: 1000 });
+  });
+  it('a promo larger than the seats-only tier still wins', () => {
+    const l = [{ unitPriceMmk: 10_000n, quantity: 4 }, { unitPriceMmk: 300_000n, quantity: 1, wholeTable: true }];
+    expect(chooseDiscount(l, tiers, 30_000n)).toMatchObject({ source: 'PROMO', discountMmk: 30_000n });
+  });
+});
