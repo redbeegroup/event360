@@ -11,6 +11,11 @@ import { assertWholeTables } from './table-rule';
 import { PdfTicket, renderTicketsPdf } from './ticket-pdf';
 
 type Tx = Prisma.TransactionClient;
+/** `{ tableKey }` for a place of a table, nothing for a row seat (or a seat the map no longer has). */
+const tableKeyOf = (seatKey: string | null, tables: Map<string, unknown>) => {
+  const key = seatKey && seatKey.includes(':') ? seatKey.slice(0, seatKey.lastIndexOf(':')) : null;
+  return key && tables.has(key) ? { tableKey: key } : {};
+};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const taken = (message: string, takenSeats: string[], reasonCode: string) => new ConflictException({ message, takenSeats, reasonCode });
 
@@ -150,6 +155,7 @@ export class GuestsService {
 
   async list(orgId: string, eventId: string) {
     await this.assertEvent(orgId, eventId);
+    const tables = await this.seats.tablesOfEvent(eventId);
     const rows = await this.prisma.ticket.findMany({
       where: { isComplimentary: true, ticketType: { eventId } },
       orderBy: [{ createdAt: 'asc' }, { seatKey: 'asc' }],
@@ -157,6 +163,7 @@ export class GuestsService {
     });
     return rows.map((t) => ({
       id: t.id,
+      ...tableKeyOf(t.seatKey, tables),
       guestName: t.guestName,
       phone: maskPhone(t.holder.phone),
       seatKey: t.seatKey,
@@ -176,22 +183,44 @@ export class GuestsService {
     return e;
   }
 
-  /** The ticket becomes VOID (its QR dies with it) and the seat goes back to GUEST_HOLD under the comp's label, as the type the current rules give it. */
-  async revoke(orgId: string, eventId: string, ticketId: string) {
+  /**
+   * The ticket becomes VOID (its QR dies with it) and the seat goes back to GUEST_HOLD under the comp's label, as the
+   * type the current rules give it. A comp at a table sold whole is refused on its own (409 WHOLE_TABLE); with
+   * `wholeTable` every VALID comp of that table in the same order is revoked together, or none (a place already
+   * checked in stops it).
+   */
+  async revoke(orgId: string, eventId: string, ticketId: string, wholeTable = false) {
+    const tables = wholeTable ? await this.seats.tablesOfEvent(eventId) : new Map();
     await this.prisma.$transaction(async (tx) => {
       await this.lockedEvent(tx, orgId, eventId);
       const t = await tx.ticket.findFirst({ where: { id: ticketId, isComplimentary: true, ticketType: { eventId } } });
       if (!t) throw new NotFoundException({ message: 'Guest ticket not found', reasonCode: 'GUEST_TICKET_NOT_FOUND' });
-      if (t.status === 'CHECKED_IN') throw new ConflictException({ message: 'This guest has already checked in', reasonCode: 'GUEST_ALREADY_CHECKED_IN' });
+      const checkedIn = () => new ConflictException({ message: 'This guest has already checked in', reasonCode: 'GUEST_ALREADY_CHECKED_IN' });
+      if (t.status === 'CHECKED_IN') throw checkedIn();
       if (t.status !== 'VALID') throw new ConflictException({ message: 'This ticket was already revoked', reasonCode: 'GUEST_ALREADY_REVOKED' });
-      // Conditional: a gate check-in that committed meanwhile must win
-      const n = await tx.ticket.updateMany({ where: { id: t.id, status: 'VALID' }, data: { status: 'VOID', qrVersion: { increment: 1 } } });
-      if (n.count !== 1) throw new ConflictException({ message: 'This guest has already checked in', reasonCode: 'GUEST_ALREADY_CHECKED_IN' });
+      // The places revoked: this one, or (whole table) every comp of its table in this order
+      let group = [t];
+      const tableKey = t.seatKey && t.seatKey.includes(':') ? t.seatKey.slice(0, t.seatKey.lastIndexOf(':')) : null;
+      if (wholeTable && tableKey && tables.has(tableKey)) {
+        group = await tx.ticket.findMany({
+          where: { orderId: t.orderId, isComplimentary: true, status: { in: ['VALID', 'CHECKED_IN'] }, seatKey: { startsWith: `${tableKey}:` } },
+          orderBy: { id: 'asc' },
+        });
+        if (group.some((g) => g.status === 'CHECKED_IN')) throw checkedIn();
+      } else {
+        await assertWholeTables(tx, eventId, t.seatKey ? [t.seatKey] : []);
+      }
+      // Conditional: a gate check-in that committed meanwhile must win (and undoes the whole revoke)
+      for (const g of group) {
+        const n = await tx.ticket.updateMany({ where: { id: g.id, status: 'VALID' }, data: { status: 'VOID', qrVersion: { increment: 1 } } });
+        if (n.count !== 1) throw checkedIn();
+      }
       // Back to GUEST_HOLD under the comp's label, as whatever type the current rules give the seat (rules may have changed)
       const back = await tx.$queryRaw<{ old_type: string | null; new_type: string | null }[]>`
         WITH s AS (
           SELECT seat.id, seat.ticket_type_id AS old_type, ${CURRENT_RULE_TYPE} AS new_type
-          FROM event_seats seat WHERE seat.ticket_id = ${t.id}::uuid
+          FROM event_seats seat WHERE seat.ticket_id = ANY(${group.map((g) => g.id)}::uuid[])
+          ORDER BY seat.seat_key
           FOR UPDATE OF seat
         )
         UPDATE event_seats e SET status = 'GUEST_HOLD', hold_label = ${t.compLabel}, ticket_type_id = s.new_type, ticket_id = NULL, order_id = NULL, held_until = NULL
@@ -199,7 +228,7 @@ export class GuestsService {
         RETURNING s.old_type::text AS old_type, s.new_type::text AS new_type`;
       const live = await tx.ticket.count({ where: { orderId: t.orderId, status: { not: 'VOID' } } });
       if (!live) await tx.order.update({ where: { id: t.orderId }, data: { status: 'CANCELLED' } });
-      const types = new Set([t.ticketTypeId, ...back.flatMap((r) => [r.old_type, r.new_type])].filter((x): x is string => !!x));
+      const types = new Set([...group.map((g) => g.ticketTypeId), ...back.flatMap((r) => [r.old_type, r.new_type])].filter((x): x is string => !!x));
       await this.seats.recountTicketTypes(tx, eventId, [...types]);
     });
     return { ok: true };

@@ -12,6 +12,7 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
 import { NotifyService } from '../src/modules/notifications/notify.service';
+import { SmsService } from '../src/modules/notifications/sms.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { EventSeatsService, placeTotals } from '../src/modules/seating/event-seats.service';
@@ -514,6 +515,114 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: 'V:A:1' } })).status).toBe('AVAILABLE');
     });
   });
+  describe('guest tickets on tables', () => {
+    async function guestEvent(title: string) {
+      const ev = await ballroomEvent(title);
+      await assign(ev.id, [{ sectionKey: 'T', ticketTypeId: ev.x }, { sectionKey: 'V', ticketTypeId: ev.y }, { sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+      await publish(ev.id);
+      return ev;
+    }
+    const guestsOf = async (eventId: string) => (await http.get(`${seating(eventId)}/guests`).set(O).expect(200)).body as any[];
+    const statuses = async (eventId: string, row: string, section = 'T') => (await placesOf(eventId, section, row)).map((s) => s.status);
+    const snap = async (eventId: string) => ({
+      seats: await prisma.eventSeat.findMany({ where: { eventId }, orderBy: { seatKey: 'asc' } }),
+      tickets: await prisma.ticket.findMany({ where: { ticketType: { eventId } }, orderBy: { id: 'asc' } }),
+    });
+
+    it('guest hold, issue and revoke on a whole table', async () => {
+      const ev = await guestEvent('Guest table');
+      const keys = await keysOf(ev.id, 'T', '12');
+      expect(keys).toHaveLength(10);
+      const sendSms = jest.spyOn(app.get(SmsService), 'send');
+      try {
+        await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: keys, label: 'VIP' }).expect(201);
+        expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('GUEST_HOLD'));
+        const phone = newPhone();
+        const r = await http.post(`${seating(ev.id)}/comps`).set(O).send({ seats: keys, guestName: 'Daw Mya', phone }).expect(201);
+        expect(r.body.tickets).toHaveLength(10);
+        await app.get(NotifyService).idle();
+        const guest = await prisma.user.findFirstOrThrow({ where: { phone: normalizeMyanmarPhone(phone)! } });
+        // one order, one phone, one inbox message; push and inbox only, never SMS
+        expect(await prisma.order.count({ where: { eventId: ev.id, channel: 'COMP' } })).toBe(1);
+        expect(await prisma.notification.count({ where: { userId: guest.id, kind: 'ticket_received' } })).toBe(1);
+        expect(sendSms).not.toHaveBeenCalled();
+        // comps stay out of sold, and the table counts as comp
+        expect(await ttRow(ev.x)).toMatchObject({ quota: 11, sold: 0, held: 0 });
+        const o = (await http.get(seating(ev.id)).set(O).expect(200)).body;
+        expect(o.counts[ev.x].tables).toMatchObject({ comp: 1, sold: 0, guest: 0, total: 12 });
+        // the guest list tells which table each place belongs to; row places have none
+        const rows = (await guestsOf(ev.id)).filter((g) => g.orderId === r.body.orderId);
+        expect(rows).toHaveLength(10);
+        for (const g of rows) expect(g.tableKey).toBe('T:12');
+      } finally {
+        sendSms.mockRestore();
+      }
+    });
+
+    it('revoking one guest ticket of a whole table is refused', async () => {
+      const ev = await guestEvent('Revoke one');
+      const keys = await keysOf(ev.id, 'T', '12');
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: keys, label: 'VIP' }).expect(201);
+      await http.post(`${seating(ev.id)}/comps`).set(O).send({ seats: keys, guestName: 'Daw Mya', phone: newPhone() }).expect(201);
+      const before = await snap(ev.id);
+      const g = (await guestsOf(ev.id)).filter((x) => x.tableKey === 'T:12');
+      for (const body of [undefined, {}, { wholeTable: false }]) {
+        const r = await http.post(`${seating(ev.id)}/comps/${g[0].id}/revoke`).set(O).send(body as object).expect(409);
+        expect(r.body).toMatchObject({ reasonCode: 'WHOLE_TABLE', tables: ['T:12'] });
+        expect('takenSeats' in r.body).toBe(false);
+      }
+      expect(await snap(ev.id)).toEqual(before);
+    });
+
+    it('whole revoke returns the table to GUEST_HOLD together, and it releases whole', async () => {
+      const ev = await guestEvent('Revoke whole');
+      const keys = await keysOf(ev.id, 'T', '12');
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: keys, label: 'VIP' }).expect(201);
+      const r = await http.post(`${seating(ev.id)}/comps`).set(O).send({ seats: keys, guestName: 'Daw Mya', phone: newPhone() }).expect(201);
+      const g = (await guestsOf(ev.id)).filter((x) => x.tableKey === 'T:12');
+      await http.post(`${seating(ev.id)}/comps/${g[3].id}/revoke`).set(O).send({ wholeTable: true }).expect(200);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('GUEST_HOLD'));
+      expect((await prisma.ticket.findMany({ where: { orderId: r.body.orderId } })).every((t) => t.status === 'VOID')).toBe(true);
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId } })).status).toBe('CANCELLED');
+      expect((await placesOf(ev.id, 'T', '12')).every((s) => s.holdLabel === 'VIP' && s.ticketId === null && s.orderId === null)).toBe(true);
+      // revoking again: already revoked, nothing moves
+      await http.post(`${seating(ev.id)}/comps/${g[3].id}/revoke`).set(O).send({ wholeTable: true }).expect(409);
+      // the held whole table releases whole, under the current rule
+      await http.post(`${seating(ev.id)}/release`).set(O).send({ seats: keys }).expect(200);
+      expect(await statuses(ev.id, '12')).toEqual(Array(10).fill('AVAILABLE'));
+      expect(await ttRow(ev.x)).toMatchObject({ quota: 12, sold: 0, held: 0 });
+    });
+
+    it('whole revoke with one place checked in -> 409, all still VALID', async () => {
+      const ev = await guestEvent('Revoke checked in');
+      const keys = await keysOf(ev.id, 'T', '12');
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: keys, label: 'VIP' }).expect(201);
+      await http.post(`${seating(ev.id)}/comps`).set(O).send({ seats: keys, guestName: 'Daw Mya', phone: newPhone() }).expect(201);
+      const g = (await guestsOf(ev.id)).filter((x) => x.tableKey === 'T:12');
+      await prisma.ticket.update({ where: { id: g[7].id }, data: { status: 'CHECKED_IN' } });
+      const before = await snap(ev.id);
+      const r = await http.post(`${seating(ev.id)}/comps/${g[0].id}/revoke`).set(O).send({ wholeTable: true }).expect(409);
+      expect(r.body.reasonCode).toBe('GUEST_ALREADY_CHECKED_IN');
+      expect(await snap(ev.id)).toEqual(before);
+      expect(await prisma.ticket.count({ where: { id: { in: g.map((x) => x.id) }, status: 'VALID' } })).toBe(9);
+    });
+
+    it('by-the-seat table: single revoke works as today, rows carry no tableKey', async () => {
+      const ev = await guestEvent('Revoke by seat');
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: ['V:A:1', 'V:A:2', 'S:1:1'], label: 'VIP' }).expect(201);
+      await http.post(`${seating(ev.id)}/comps`).set(O).send({ seats: ['V:A:1', 'V:A:2', 'S:1:1'], guestName: 'Daw Mya', phone: newPhone() }).expect(201);
+      const g = await guestsOf(ev.id);
+      const one = g.find((x) => x.seatKey === 'V:A:1');
+      expect(one.tableKey).toBe('V:A'); // a place of a table, though sold by the seat
+      expect('tableKey' in g.find((x) => x.seatKey === 'S:1:1')).toBe(false);
+      await http.post(`${seating(ev.id)}/comps/${one.id}/revoke`).set(O).send({}).expect(200);
+      expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: 'V:A:1' } })).status).toBe('GUEST_HOLD');
+      expect((await prisma.eventSeat.findFirstOrThrow({ where: { eventId: ev.id, seatKey: 'V:A:2' } })).status).toBe('SOLD');
+      // a row seat revokes with no body, as old callers send
+      const row = g.find((x) => x.seatKey === 'S:1:1');
+      await http.post(`${seating(ev.id)}/comps/${row.id}/revoke`).set(O).expect(200);
+    });
+  });
   describe('buying tables', () => {
     const tokenOf = (url: string) => new URL(url).searchParams.get('t')!;
     const pathOf = (url: string) => new URL(url).pathname;
@@ -845,6 +954,66 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect(k(s.types[0])).toEqual(['basePriceMmk', 'color', 'id', 'name', 'nameMy', 'nextPrice', 'priceMmk']);
       const best = (await http.post(`/v1/events/${ev.id}/seats/best`).send({ ticketTypeId: ev.r, quantity: 2 }).expect(200)).body;
       expect(k(best)).toEqual(['seats']);
+    });
+
+    it('a late payment that got nothing does not count toward the table limit', async () => {
+      const ev = await tablesEvent('Late limit');
+      const B = await login();
+      const two = [...(await keysOf(ev.id, 'T', '1')), ...(await keysOf(ev.id, 'T', '2'))];
+      const o = await buy(ev.id, B, { seats: two }).expect(201);
+      const p = await startPay(B, o.body.id);
+      await expireHold(prisma, svc(), o.body.id);
+      // table 1 is guest-held meanwhile: the late payment goes to review, nothing issued
+      await http.post(`${seating(ev.id)}/hold`).set(O).send({ seats: await keysOf(ev.id, 'T', '1'), label: 'VIP' }).expect(201);
+      await p.finish();
+      const late = await prisma.order.findUniqueOrThrow({ where: { id: o.body.id }, include: { tickets: true } });
+      expect(late).toMatchObject({ status: 'PAID', needsReview: true });
+      expect(late.tickets).toHaveLength(0);
+      // limit 2 per person: the buyer can still buy tables while the refund waits
+      await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '3') }).expect(201);
+    });
+
+    it('best available never offers more tables than one order can take', async () => {
+      const garden = {
+        width: 1200,
+        height: 600,
+        stage: { x: 450, y: 20, w: 300, h: 40, label: 'Stage' },
+        sections: [{ key: 'G', name: 'Garden', kind: 'TABLES', x: 100, y: 150, tables: Array.from({ length: 6 }, (_, i) => ({ label: String(i + 1), shape: 'ROUND', places: 12, x: 80 + i * 160, y: 100 })) }],
+      };
+      const version = await publishMap('Garden', garden);
+      const id = await newEvent('Garden');
+      const g = (await addType(id, { name: 'Garden table', priceMmk: 100_000, quota: 1, unit: 'TABLE', maxPerOrder: 5 })).id as string;
+      await http.put(`${seating(id)}/map`).set(O).send({ seatMapVersionId: version }).expect(200);
+      await assign(id, [{ sectionKey: 'G', ticketTypeId: g }]).expect(200);
+      await publish(id);
+      // 5 asked (within the limit of 5), 5 × 12 = 60 places: 4 tables (48 places) offered
+      const best = await http.post(`/v1/events/${id}/seats/best`).send({ ticketTypeId: g, quantity: 5 }).expect(200);
+      expect(best.body.seats).toHaveLength(48);
+      expect(new Set(best.body.seats.map((k: string) => k.split(':').slice(0, 2).join(':'))).size).toBe(4);
+      // and the offer checks out
+      const o = await buy(id, await login(), { seats: best.body.seats }).expect(201);
+      expect(o.body.items[0]).toMatchObject({ ticketTypeId: g, quantity: 4, unitPriceMmk: 100_000 });
+      expect(o.body.totalMmk).toBe(400_000);
+    });
+
+    it('promo preview applies the checkout caps and refuses tables by quantity', async () => {
+      const ev = await tablesEvent('Preview caps');
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'CAP10', kind: 'PERCENT', value: 10 }).expect(201);
+      const B = await login();
+      const check = (body: object) => http.post(`/v1/events/${ev.id}/promo-check`).set(B).send({ code: 'CAP10', ...body });
+      // 49 keys
+      const many = (await Promise.all(['1', '2', '3', '4', '5'].map((t) => keysOf(ev.id, 'T', t)))).flat();
+      await check({ seats: many.slice(0, 49) }).expect(400);
+      // 21 places not of a TABLE type (20 stalls + 1 by-the-seat place); 20 and a table are fine
+      const stalls = [...(await keysOf(ev.id, 'S', '1')), ...(await keysOf(ev.id, 'S', '2'))];
+      const r = await check({ seats: [...stalls, 'V:A:1'] }).expect(400);
+      expect(r.body.message).toMatch(/20/);
+      await check({ seats: [...stalls, ...(await keysOf(ev.id, 'T', '12'))] }).expect((x) => expect(x.status).toBeLessThan(300));
+      // a TABLE type by quantity: as checkout
+      const q = await check({ items: [{ ticketTypeId: ev.x, quantity: 1 }] }).expect(400);
+      expect(q.body.reasonCode).toBe('TABLE_NEEDS_SEATS');
+      const o = await buy(ev.id, B, { items: [{ ticketTypeId: ev.x, quantity: 1 }] }).expect(400);
+      expect(o.body.reasonCode).toBe('TABLE_NEEDS_SEATS');
     });
 
     it('a client without the capability header gets the same answers', async () => {

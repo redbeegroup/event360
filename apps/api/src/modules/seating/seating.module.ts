@@ -153,6 +153,10 @@ class SeatKeysDto {
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsString({ each: true }) @MaxLength(300, { each: true }) seats: string[];
 }
 
+class RevokeDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() wholeTable?: boolean;
+}
+
 class HoldDto extends SeatKeysDto {
   @ApiProperty() @Transform(trim) @IsString() @Matches(/\S/, { message: 'label must not be blank' }) @MaxLength(100) label: string;
 }
@@ -194,9 +198,9 @@ export class EventGuestsController {
   }
 
   @Post('comps/:ticketId/revoke') @HttpCode(200)
-  async revoke(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Param('ticketId', ParseUUIDPipe) ticketId: string, @CurrentUser() u: AuthUser) {
+  async revoke(@Param('orgId', ParseUUIDPipe) orgId: string, @Param('id', ParseUUIDPipe) id: string, @Param('ticketId', ParseUUIDPipe) ticketId: string, @Body() dto: RevokeDto, @CurrentUser() u: AuthUser) {
     await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.guests.revoke(orgId, id, ticketId);
+    return this.guests.revoke(orgId, id, ticketId, dto?.wholeTable === true);
   }
 
   /** Same tickets as comps.pdf, as JSON for the portal's print page. Editors only: the tokens are live QR codes. */
