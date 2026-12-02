@@ -218,7 +218,7 @@ Calls made by the designer, for the owner to correct:
   check-only preview, ledger entry and its reversal on cancel, balance going negative and recovering through an
   online sale, no payout while negative, admin records a payment received, rate change not touching earlier
   sales, only the admin can set the rate;
-  older-client refusal; every existing seating test unchanged.
+  older clients get the same answers as today for rows and standing areas; every existing seating test unchanged.
 - Portal: typecheck, build, browser walk of editor, assignment, direct sale.
 - Flutter: painter/hit-test unit tests, picker widget tests (whole table select/unselect, by-the-seat, summary),
   organizer direct-sale flow with the fake API, large-text sweep in both languages.
