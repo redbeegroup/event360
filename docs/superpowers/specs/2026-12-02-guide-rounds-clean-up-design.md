@@ -1,6 +1,6 @@
 # Clean-up after the three guide rounds — design
 
-Date: 2026-12-02. Status: awaiting approval.
+Date: 2026-12-02. Status: approved.
 
 The event guide, the conference guide and the event community are live. This pass closes the leftovers recorded in
 those three designs. No new features.
