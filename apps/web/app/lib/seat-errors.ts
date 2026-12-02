@@ -24,6 +24,8 @@ export function seatError(r: SeatFailure, L: Record<string, string>): string {
     case 'EVENT_STARTED': return L.tbDsErrStarted;
     case 'NO_SEAT_MAP': return L.stNoMap;
     case 'ALREADY_CHECKED_IN': return L.tbDsErrCheckedIn;
+    case 'GUEST_ALREADY_CHECKED_IN': return L.tbErrGuestCheckedIn;
+    case 'GUEST_TICKET_CHANGED': return L.tbErrGuestChanged;
     case 'DIRECT_SALE_CANCELLED': return L.tbDsErrCancelled;
     case 'DIRECT_SALE_NOT_FOUND': return L.tbErrSaleNotFound;
     case 'DIRECT_SALE_CHANGED': return L.tbErrSaleChanged;

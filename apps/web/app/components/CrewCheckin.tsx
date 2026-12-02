@@ -108,8 +108,10 @@ export function AttendanceLive({
   lang: string;
 }) {
   const [s, setS] = useState(initial);
-  const [at, setAt] = useState(() => new Date());
+  // Set after mount: the server's clock and the browser's differ, so a time rendered on both would not match
+  const [at, setAt] = useState<Date | null>(null);
   useEffect(() => {
+    setAt(new Date());
     const id = setInterval(async () => {
       if (document.hidden) return;
       const next = await load();
@@ -123,7 +125,11 @@ export function AttendanceLive({
   if (!s) return null;
   const pct = s.registered ? Math.round((s.checkedIn / s.registered) * 100) : 0;
   const name = (n: { name: string; nameMy: string | null }) => (lang === 'my' && n.nameMy ? n.nameMy : n.name);
-  const time = (d: string | Date) => new Date(d).toLocaleTimeString(lang === 'my' ? 'my-MM' : 'en-GB', { timeZone: 'Asia/Yangon', hour: '2-digit', minute: '2-digit' });
+  // Built from Latin digits and mapped by hand: Node and the browser format Myanmar times differently (digits, 12/24 hour), which broke hydration
+  const time = (d: string | Date) => {
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Yangon', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(d));
+    return lang === 'my' ? hm.replace(/\d/g, (x) => '၀၁၂၃၄၅၆၇၈၉'[Number(x)]) : hm;
+  };
   return (
     <div>
       <div className="stat-grid">
@@ -176,7 +182,7 @@ export function AttendanceLive({
           </table>
         </div>
       )}
-      <p className="muted small">{labels.updated} {time(at)}</p>
+      {at && <p className="muted small">{labels.updated} {time(at)}</p>}
     </div>
   );
 }

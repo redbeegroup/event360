@@ -40,14 +40,16 @@ function buildRows(rows: number, perRow: number, start: number, dir: 'LTR' | 'RT
  * ("10" to "12" never passes through a one-place table). An empty entry is dropped and the old value comes back.
  */
 function BufferedInput({ value, onCommit, type = 'text', label, min, max, width }: { value: string | number; onCommit: (v: string) => void; type?: 'text' | 'number'; label: string; min?: number; max?: number; width?: number }) {
-  const [text, setText] = useState(String(value));
+  // Numbers show at most two decimals (an old map may hold 583.1971863420)
+  const shown = typeof value === 'number' ? String(Math.round(value * 100) / 100) : String(value);
+  const [text, setText] = useState(shown);
   const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (!focused) setText(String(value));
-  }, [value, focused]);
+    if (!focused) setText(shown);
+  }, [shown, focused]);
   const commit = () => {
-    if (text.trim() !== '' && text !== String(value)) onCommit(text);
-    else setText(String(value));
+    if (text.trim() !== '' && text !== shown) onCommit(text);
+    else setText(shown);
   };
   return (
     <input
@@ -110,6 +112,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const [json, setJson] = useState('');
   const [result, setResult] = useState<FormState | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [fitSignal, setFitSignal] = useState(0);
   const [pending, start] = useTransition();
 
   // new seated section form
@@ -159,8 +162,8 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     });
 
   const sectionHeight = (s: LayoutSection) =>
-    s.kind === 'STANDING' ? (s.h ?? 100) : s.kind === 'TABLES' ? (s.tables ?? []).reduce((m, t) => Math.max(m, t.y + reachOf(t.shape, t.places)), 0) : (s.rows?.length ?? 0) * 24;
-  const nextY = () => layout.sections.reduce((m, s) => Math.max(m, s.y + sectionHeight(s)), 140) + 60;
+    s.kind === 'STANDING' ? (s.h ?? 100) : s.kind === 'TABLES' ? (s.tables ?? []).reduce((m, t) => Math.max(m, t.y + Math.ceil(reachOf(t.shape, t.places))), 0) : (s.rows?.length ?? 0) * 24;
+  const nextY = () => Math.ceil(layout.sections.reduce((m, s) => Math.max(m, s.y + sectionHeight(s)), 140)) + 60;
   const uniqueKey = (wanted: string) => {
     let k = wanted.trim().replace(/:/g, '') || `S${layout.sections.length + 1}`;
     const taken = new Set(layout.sections.map((s) => s.key));
@@ -177,6 +180,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
       l.sections.push({ key, name: ns.name.trim() || key, kind: 'SEATED', x: 120, y: nextY(), rows });
     });
     setActiveKey(key);
+    setFitSignal((n) => n + 1);
   };
   const addStanding = () => {
     const key = uniqueKey(nt.key);
@@ -208,6 +212,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     });
     setActiveKey(key);
     setPicked(null);
+    setFitSignal((n) => n + 1);
   };
   const editTable = (sec: string, ti: number, fn: (t: LayoutTable) => void) =>
     editSection(sec, (s) => {
@@ -455,8 +460,8 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
               <div className="field"><label>{L.smKey}</label><input value={active.key} onChange={(e) => setSectionKey(active.key, e.target.value)} /></div>
               <div className="field"><label>{L.smSectionName}</label><input value={active.name} onChange={(e) => editSection(active.key, (s) => { s.name = e.target.value; })} /></div>
               <div className="field"><label>{L.smSectionNameMy}</label><input value={active.nameMy ?? ''} onChange={(e) => editSection(active.key, (s) => { s.nameMy = e.target.value || undefined; })} /></div>
-              <div className="field"><label>X</label><input type="number" value={active.x} onChange={(e) => editSection(active.key, (s) => { s.x = numOr(e.target.value, 0)!; })} /></div>
-              <div className="field"><label>Y</label><input type="number" value={active.y} onChange={(e) => editSection(active.key, (s) => { s.y = numOr(e.target.value, 0)!; })} /></div>
+              <div className="field"><label>X</label><input type="number" value={Math.round(active.x * 100) / 100} onChange={(e) => editSection(active.key, (s) => { s.x = numOr(e.target.value, 0)!; })} /></div>
+              <div className="field"><label>Y</label><input type="number" value={Math.round(active.y * 100) / 100} onChange={(e) => editSection(active.key, (s) => { s.y = numOr(e.target.value, 0)!; })} /></div>
               <div className="field"><label>{L.smRotation}</label><input type="number" value={active.rotation ?? 0} onChange={(e) => editSection(active.key, (s) => { s.rotation = numOr(e.target.value, 0); })} /></div>
               {active.kind === 'SEATED' ? (
                 <div className="field"><label>{L.smCurve}</label><input type="number" step="0.01" value={active.curve ?? 0} onChange={(e) => editSection(active.key, (s) => { s.curve = numOr(e.target.value, 0); })} /></div>
@@ -559,7 +564,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
           </div>
           {problems.length > 0 && <div className="muted small" data-testid="stale-preview">{L.tbPreviewStale}</div>}
           {lastValid.current && (
-            <SeatMapView layout={lastValid.current} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            <SeatMapView layout={lastValid.current} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
           )}
         </div>
 

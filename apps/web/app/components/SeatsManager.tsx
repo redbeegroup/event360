@@ -56,6 +56,15 @@ type Target = { sectionKey: string; rowLabel?: string };
 
 const fill = (s: string, n: number) => s.replace('{n}', String(n));
 const tablesWord = (L: Record<string, string>, n: number) => fill(n === 1 ? L.tbNTable : L.tbNTables, n);
+const placesWord = (L: Record<string, string>, n: number) => fill(n === 1 ? L.tbNPlace : L.tbNPlaces, n);
+/** Natural order: "Seat 2" before "Seat 10", "Table 9" before "Table 11". */
+const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+/** One line of the guest list: one ticket, or every place of a table that was issued whole. */
+interface GuestLine {
+  key: string;
+  rows: GuestRow[];
+  whole: boolean;
+}
 
 /** Rules after setting (or clearing, with null) the ticket type of a whole section or one row. */
 export function applyRule(rules: SeatRule[], layout: Layout, target: Target, typeId: string | null): SeatRule[] {
@@ -99,8 +108,8 @@ export function SeatsManager({
   directSales,
   canEdit,
   canSeeSales,
-  eventStarted,
-  eventCancelled,
+  canCancel,
+  holdOnly,
 }: {
   orgId: string;
   eventId: string;
@@ -118,9 +127,10 @@ export function SeatsManager({
   canEdit: boolean;
   /** Finance members read the direct-sale list; only owners and managers (canEdit) record or cancel. */
   canSeeSales: boolean;
-  /** Started or completed: the API refuses to cancel a direct sale then. */
-  eventStarted: boolean;
-  eventCancelled: boolean;
+  /** The organizer may cancel a direct sale (before the start, or the event was cancelled before it); else only support can. */
+  canCancel: boolean;
+  /** Event cancelled: a cancelled sale's places can only stay on hold. */
+  holdOnly: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -221,12 +231,9 @@ export function SeatsManager({
   const openTarget = (t: Target) => {
     const sec = layout.sections.find((s) => s.key === t.sectionKey);
     setMsg(null);
-    if (!sec || sec.kind === 'STANDING') {
-      setTarget(null);
-      setStanding(true);
-      return;
-    }
-    setStanding(false);
+    if (!sec) return;
+    // A standing area is picked like any zone (it has no rows); its quota is still set on the event page
+    setStanding(sec.kind === 'STANDING');
     setTarget(t);
   };
   const assign = (typeId: string | null) => {
@@ -316,6 +323,30 @@ export function SeatsManager({
   };
 
   const printBase = `/organizer/${orgId}/events/${eventId}`;
+  const guestLines = useMemo(() => {
+    const sorted = [...guests].sort((a, b) => natural.compare(a.seatLabel ?? '', b.seatLabel ?? ''));
+    const lines: GuestLine[] = [];
+    const byGroup = new Map<string, GuestLine[]>();
+    for (const g of sorted) {
+      const whole = !!g.tableKey && !!g.seatKey && unitOf.get(bySeat.get(g.seatKey)?.ticketTypeId ?? '') === 'TABLE';
+      if (!whole) {
+        lines.push({ key: g.id, rows: [g], whole: false });
+        continue;
+      }
+      // One line per table and state; a table issued and revoked more than once has a line for each round (a place appears once per line)
+      const gk = `${g.tableKey}|${g.status}`;
+      const open = byGroup.get(gk) ?? [];
+      const hit = open.find((l) => !l.rows.some((r) => r.seatKey === g.seatKey));
+      if (hit) hit.rows.push(g);
+      else {
+        const line: GuestLine = { key: `${gk}|${g.id}`, rows: [g], whole: true };
+        open.push(line);
+        byGroup.set(gk, open);
+        lines.push(line);
+      }
+    }
+    return lines;
+  }, [guests, unitOf, bySeat]);
   const live = guests.filter((g) => g.status === 'VALID');
   const liveIds = new Set(live.map((g) => g.id));
   const pickedLive = [...picked].filter((x) => liveIds.has(x));
@@ -532,48 +563,65 @@ export function SeatsManager({
                 </tr>
               </thead>
               <tbody>
-                {guests.map((g) => (
-                  <tr key={g.id} className={g.status === 'VALID' || g.status === 'CHECKED_IN' ? undefined : 'dim'}>
-                    <td>
-                      {g.status === 'VALID' && (
-                        <input
-                          type="checkbox"
-                          aria-label={g.guestName ?? g.id}
-                          checked={picked.has(g.id)}
-                          onChange={(e) => setPicked((cur) => { const n = new Set(cur); if (e.target.checked) n.add(g.id); else n.delete(g.id); return n; })}
-                        />
-                      )}
-                    </td>
-                    <td>{g.guestName ?? '—'}</td>
-                    <td>{g.phone ?? '—'}</td>
-                    <td>{(lang === 'my' && g.seatLabelMy) || g.seatLabel}</td>
-                    <td>{g.label ?? ''}</td>
-                    <td>
-                      {g.checkedIn ? <span className="badge PUBLISHED">{L.stIn}</span> : g.status === 'VALID' ? <span className="badge">{L.stNotIn}</span> : <span className="badge CANCELLED">{L.stRevoked}</span>}
-                    </td>
-                    <td>
-                      {canEdit && g.status === 'VALID' && (
-                        <button
-                          type="button"
-                          className="danger"
-                          disabled={pending}
-                          onClick={() => {
-                            const whole = !!g.tableKey && !!g.seatKey && unitOf.get(bySeat.get(g.seatKey)?.ticketTypeId ?? '') === 'TABLE';
-                            if (window.confirm(whole ? L.tbRevokeWhole : L.stRevokeConfirm)) run(() => revokeCompAction(orgId, eventId, g.id, whole), L.stRevokedOk, () => setPicked((cur) => { const n = new Set(cur); n.delete(g.id); return n; }));
-                          }}
-                        >
-                          {L.stRevoke}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {guestLines.map((line) => {
+                  const g = line.rows[0];
+                  const place = (r: GuestRow) => (lang === 'my' && r.seatLabelMy) || r.seatLabel || '';
+                  const tableName = place(g).split(' · ').slice(0, -1).join(' · ') || place(g);
+                  const validIds = line.rows.filter((r) => r.status === 'VALID').map((r) => r.id);
+                  const inCount = line.rows.filter((r) => r.checkedIn).length;
+                  const everyIn = inCount === line.rows.length;
+                  return (
+                    <tr key={line.key} className={g.status === 'VALID' || g.status === 'CHECKED_IN' ? undefined : 'dim'}>
+                      <td>
+                        {validIds.length > 0 && (
+                          <input
+                            type="checkbox"
+                            aria-label={g.guestName ?? g.id}
+                            checked={validIds.every((id) => picked.has(id))}
+                            onChange={(e) => setPicked((cur) => { const n = new Set(cur); for (const id of validIds) { if (e.target.checked) n.add(id); else n.delete(id); } return n; })}
+                          />
+                        )}
+                      </td>
+                      <td>{g.guestName ?? '—'}</td>
+                      <td>{g.phone ?? '—'}</td>
+                      <td>
+                        {line.whole ? (
+                          <div data-testid="guest-table-group">
+                            <strong>{tableName}</strong> <span className="muted">· {L.tbWholeTable} · {placesWord(L, line.rows.length)}</span>
+                            <details>
+                              <summary className="muted small">{L.tbDsShowPlaces}</summary>
+                              <div className="small">{line.rows.map((r) => place(r).split(' · ').slice(-1)[0]).join(', ')}</div>
+                            </details>
+                          </div>
+                        ) : place(g)}
+                      </td>
+                      <td>{g.label ?? ''}</td>
+                      <td>
+                        {everyIn ? <span className="badge PUBLISHED">{L.stIn}</span> : g.status === 'VALID' ? <span className="badge">{inCount > 0 ? fill(L.tbNIn, inCount).replace('{total}', String(line.rows.length)) : L.stNotIn}</span> : <span className="badge CANCELLED">{L.stRevoked}</span>}
+                      </td>
+                      <td>
+                        {canEdit && g.status === 'VALID' && (
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={pending}
+                            onClick={() => {
+                              if (window.confirm(line.whole ? L.tbRevokeWhole : L.stRevokeConfirm)) run(() => revokeCompAction(orgId, eventId, g.id, line.whole), L.stRevokedOk, () => setPicked((cur) => { const n = new Set(cur); for (const id of validIds) n.delete(id); return n; }));
+                            }}
+                          >
+                            {line.whole ? L.tbRevokeWholeBtn : L.stRevoke}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </>
         )}
       </div>
-      {(canSeeSales || directSales.length > 0) && <DirectSaleList orgId={orgId} eventId={eventId} lang={lang} labels={L} rows={directSales} canEdit={canEdit} eventStarted={eventStarted} eventCancelled={eventCancelled} />}
+      {(canSeeSales || directSales.length > 0) && <DirectSaleList orgId={orgId} eventId={eventId} lang={lang} labels={L} rows={directSales} canEdit={canEdit} canCancel={canCancel} holdOnly={holdOnly} />}
     </>
   );
 }

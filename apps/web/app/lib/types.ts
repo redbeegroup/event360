@@ -36,6 +36,8 @@ export interface EventDto {
   minPriceMmk: number | null;
   startsAt: string;
   endsAt: string;
+  /** When the event was cancelled (a cancelled event only; may be missing on older ones). */
+  cancelledAt?: string | null;
   publishedAt: string | null;
   category: { id: string; slug: string; nameEn: string; nameMy: string | null };
   venue: {

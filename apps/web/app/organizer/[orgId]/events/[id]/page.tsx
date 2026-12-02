@@ -15,6 +15,7 @@ import { GroupFilter } from '../../../../components/GroupFilter';
 import { TicketGroupsControl } from '../../../../components/TicketGroupsControl';
 import { AttendanceLive, CrewCodeForm, type CrewLabels } from '../../../../components/CrewCheckin';
 import { LiveStudio } from '../../../../components/LiveStudio';
+import { TicketTypeAddFields } from '../../../../components/TicketTypeAddFields';
 import { fmtDate, fmtMmk, pick, t, toLocalInput } from '../../../../lib/i18n';
 import type { CategoryDto, EventDto } from '../../../../lib/types';
 import {
@@ -153,6 +154,12 @@ export default async function EventEditPage({ params, searchParams }: { params: 
     }),
     getMe(),
   ]);
+  // "Price per table" only makes sense when the event's map has tables, and never for a type already put on rows or a standing area
+  const seatingOv = e.seating ? await api<{ layout: { sections: { key: string; kind: string }[] } | null; rules: { sectionKey: string; ticketTypeId: string }[] }>(`/organizations/${orgId}/events/${id}/seating`).catch(() => null) : null;
+  const kindOf = new Map((seatingOv?.layout?.sections ?? []).map((x) => [x.key, x.kind]));
+  const mapHasTables = [...kindOf.values()].includes('TABLES');
+  const notTableTypes = new Set((seatingOv?.rules ?? []).filter((r) => kindOf.get(r.sectionKey) !== 'TABLES').map((r) => r.ticketTypeId));
+  const nTbl = (n: number) => (n === 1 ? tr.tbNTable : tr.tbNTables).replace('{n}', String(n));
   // Same roles the API allows for PUT /group-discounts (ORG_EDITORS, or a platform admin)
   const myRole = me.organizations.find((o) => o.id === orgId)?.role;
   const canEditTiers = myRole === 'ORG_OWNER' || myRole === 'ORG_MANAGER' || me.platformRoles.includes('PLATFORM_ADMIN');
@@ -382,7 +389,7 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                 <td>
                   {pick(tr.lang, tt.name, tt.nameMy)}
                   {tt.unit === 'TABLE' && <div className="muted small">{tr.tbPerTableShort}</div>}
-                  {!closed && (tt.sold ?? 0) === 0 && (
+                  {!closed && (tt.sold ?? 0) === 0 && (tt.unit === 'TABLE' || (mapHasTables && !notTableTypes.has(tt.id))) && (
                     <ActionForm action={setTicketTypeUnitAction} submitLabel={tr.save} variant="secondary" errorText={{ unitLocked: tr.tbErrUnitLocked }} okText={okText}>
                       {hidden}
                       <input type="hidden" name="ticketTypeId" value={tt.id} />
@@ -394,8 +401,11 @@ export default async function EventEditPage({ params, searchParams }: { params: 
                   {tt.priceMmk === 0 ? tr.free : fmtMmk(tt.priceMmk, tr.lang)}
                   {tt.nextPrice && <div className="muted small">{tr.risesTo(fmtMmk(tt.nextPrice.priceMmk, tr.lang), fmtDate(tt.nextPrice.startsAt, tr.lang))}</div>}
                 </td>
-                <td>{tt.sold ?? 0}{tt.unit === 'TABLE' && <span className="muted small"> {tr.tbTables}</span>}</td>
-                <td>{tt.quota}{tt.unit === 'TABLE' && <span className="muted small"> {tr.tbTables}</span>}</td>
+                <td>{tt.unit === 'TABLE' ? nTbl(tt.sold ?? 0) : (tt.sold ?? 0)}</td>
+                <td>
+                  {tt.unit === 'TABLE' ? nTbl(tt.quota) : tt.quota}
+                  {tt.unit === 'TABLE' && <div className="muted small">{tr.tbQuotaFromTables}</div>}
+                </td>
                 <td>{tt.maxPerOrder}</td>
                 <td>
                   {!closed && (tt.sold ?? 0) === 0 && (
@@ -452,15 +462,10 @@ export default async function EventEditPage({ params, searchParams }: { params: 
             <p className="muted">{tr.paidFeeNote}</p>
             <ActionForm action={addTicketTypeAction} submitLabel={tr.addTicketType} okText={okText}>
               {hidden}
-              <div className="grid">
-                <div className="field"><label>{tr.name} (EN)</label><input name="name" required /></div>
-                <div className="field"><label>{tr.name} (MY)</label><input name="nameMy" lang="my" /></div>
-                <div className="field"><label>{tr.price}</label><input name="priceMmk" type="number" min={0} step={100} defaultValue={0} required /></div>
-                <div className="field"><label>{tr.quota}</label><input name="quota" type="number" min={1} defaultValue={100} required /></div>
-                <div className="field"><label>{tr.maxPerOrder}</label><input name="maxPerOrder" type="number" min={1} max={50} defaultValue={4} required /></div>
-              </div>
-              <label className="check" htmlFor="pt-new"><input id="pt-new" type="checkbox" name="perTable" /> {tr.tbPerTable}</label>
-              <p className="muted small" style={{ marginTop: 0 }}>{tr.tbPerTableHint}</p>
+              <TicketTypeAddFields
+                canPerTable={mapHasTables}
+                labels={{ nameEn: `${tr.name} (EN)`, nameMy: `${tr.name} (MY)`, price: tr.price, quota: tr.quota, maxPerOrder: tr.maxPerOrder, perTable: tr.tbPerTable, perTableHint: tr.tbPerTableHint, quotaFromTables: tr.tbQuotaFromTables }}
+              />
             </ActionForm>
           </div>
         </>

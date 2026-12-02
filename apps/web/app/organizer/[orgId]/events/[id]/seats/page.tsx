@@ -9,6 +9,13 @@ import type { DirectSaleRow, SeatRule } from '../../../../actions';
 
 export const dynamic = 'force-dynamic';
 
+/** The server's rule: an organizer cancels a direct sale before the event starts, or when the event was cancelled before its start. */
+function organizerMayCancel(e: EventDto): boolean {
+  const starts = new Date(e.startsAt).getTime();
+  if (e.status !== 'COMPLETED' && starts > Date.now()) return true;
+  return e.status === 'CANCELLED' && !!e.cancelledAt && new Date(e.cancelledAt).getTime() < starts;
+}
+
 interface Overview {
   layout: Layout | null;
   versionId: string | null;
@@ -62,8 +69,8 @@ export default async function SeatsPage({ params, searchParams }: { params: Prom
             text: { amount: fmtMmk(r.amountMmk, tr.lang), fee: fmtMmk(r.feeMmk, tr.lang), listed: fmtMmk(r.listedPriceMmk, tr.lang), created: fmtDate(r.createdAt, tr.lang), cancelled: r.cancelledAt ? fmtDate(r.cancelledAt, tr.lang) : null },
           }))}
           canSeeSales={sales !== null}
-          eventStarted={e.status !== 'CANCELLED' && (e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now())}
-          eventCancelled={e.status === 'CANCELLED'}
+          canCancel={organizerMayCancel(e)}
+          holdOnly={e.status === 'CANCELLED'}
           canEdit={codes !== null}
         />
       )}

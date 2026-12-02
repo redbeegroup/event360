@@ -94,7 +94,7 @@ export default async function PayoutsPage({ params, searchParams }: { params: Pr
 
       <h2>{tr.pyHistory}</h2>
       <div className="table-card">
-        {s.payouts.length === 0 ? (
+        {s.payouts.length === 0 && (s.receivedMmk ?? 0) === 0 ? (
           <p className="muted">{tr.pyNone}</p>
         ) : (
           <table>
@@ -116,6 +116,15 @@ export default async function PayoutsPage({ params, searchParams }: { params: Pr
                   </td>
                 </tr>
               ))}
+              {(s.receivedMmk ?? 0) > 0 && (
+                <tr data-testid="received-row">
+                  <td>—</td>
+                  <td>{money(s.receivedMmk!)}</td>
+                  <td>{tr.tbPaymentToE360}</td>
+                  <td>—</td>
+                  <td className="muted">{tr.tbReceivedTotalNote}</td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}

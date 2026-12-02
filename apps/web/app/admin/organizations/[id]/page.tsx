@@ -6,6 +6,9 @@ import { api } from '../../../lib/api';
 import { fmtDate, fmtMmk, t, toLocalInput } from '../../../lib/i18n';
 import { payoutLabels } from '../../../lib/payoutLabels';
 import { PaymentReceivedForm } from '../../../components/PaymentReceivedForm';
+import { CancelSaleControl } from '../../../components/DirectSales';
+import { nPlaces, nTables } from '../../../lib/plural';
+import type { EventDto } from '../../../lib/types';
 import { adminInviteMemberAction, recordPayoutAction, setDirectSaleFeeAction, setKycAction } from '../../actions';
 
 interface OrgDetail {
@@ -47,6 +50,16 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const tr = await t();
   const [o, summary, sales] = await Promise.all([api<OrgDetail>(`/admin/organizations/${id}`), api<{ owedMmk: number; directSaleFeesMmk?: number; directSales?: { count: number; amountMmk: number; listedPriceMmk: number; feesMmk: number }; directSalesAboveListed?: number }>(`/admin/finance/organizations/${id}/summary`).catch(() => null), api<AdminDirectSale[]>(`/admin/finance/organizations/${id}/direct-sales`).catch(() => [] as AdminDirectSale[])]);
+  // Whether each sale's event has started or ended decides the choice offered when support cancels (a fetch that fails reads as "keep on hold")
+  const eventIds = [...new Set(sales.map((r) => r.event.id))];
+  const events = new Map(
+    await Promise.all(eventIds.map(async (eid) => [eid, await api<EventDto>(`/organizations/${id}/events/${eid}`).catch(() => null)] as const)),
+  );
+  const holdOnly = (eid: string) => {
+    const e = events.get(eid);
+    return !e || e.status === 'CANCELLED' || e.status === 'COMPLETED' || new Date(e.startsAt).getTime() <= Date.now();
+  };
+  const labels = Object.fromEntries(Object.entries(tr).filter(([k, v]) => typeof v === 'string' && /^(tb|st)[A-Z]/.test(k))) as Record<string, string>;
   return (
     <>
       <PageHeader
@@ -111,24 +124,30 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
           <div className="table-card" data-testid="admin-direct-sales">
             <table>
               <thead>
-                <tr><th>{tr.event}</th><th>{tr.tbDsColBuyer}</th><th>{tr.tbDsColSeats}</th><th>{tr.tbDsColAmount} ({tr.tbDsTyped})</th><th>{tr.tbDsListed}</th><th>{tr.tbDsFee}</th><th>{tr.tbDsColBy}</th></tr>
+                <tr><th>{tr.event}</th><th>{tr.tbDsColBuyer}</th><th>{tr.tbDsColSeats}</th><th>{tr.tbDsColAmount} ({tr.tbDsTyped})</th><th>{tr.tbDsListed}</th><th>{tr.tbDsFee}</th><th>{tr.tbDsColBy}</th><th /></tr>
               </thead>
               <tbody>
                 {sales.map((r) => (
                   <tr key={r.orderId} className={r.status === 'CANCELLED' ? 'dim' : undefined}>
                     <td>{(tr.lang === 'my' && r.event.titleMy) || r.event.title}</td>
                     <td>{r.buyer.name}<div className="muted small">{r.buyer.phone}</div></td>
-                    <td>{r.tables > 0 ? `${r.tables} ${tr.tbTables} · ` : ''}{r.places} {tr.tbDsColSeats}</td>
+                    <td>{r.tables > 0 ? `${nTables(r.tables, labels)} · ` : ''}{nPlaces(r.places, labels)}</td>
                     <td>
                       <strong>{fmtMmk(r.amountMmk, tr.lang)}</strong>
                       {r.aboveListed && <div><span className="badge REJECTED">{tr.tbAboveListed}</span></div>}
                     </td>
                     <td>{fmtMmk(r.listedPriceMmk, tr.lang)}</td>
-                    <td>{fmtMmk(r.feeMmk, tr.lang)} <span className="muted small">({(r.feeBp / 100).toString()}%)</span></td>
+                    <td>
+                      {fmtMmk(r.feeMmk, tr.lang)} <span className="muted small">({(r.feeBp / 100).toString()}%)</span>
+                      {r.status === 'CANCELLED' && r.feeMmk > 0 && <div className="muted small">{tr.tbDsFeeReturned.replace('{fee}', fmtMmk(r.feeMmk, tr.lang))}</div>}
+                    </td>
                     <td>
                       {r.recordedBy.name ?? '—'}
                       <div className="muted small">{fmtDate(r.createdAt, tr.lang)}</div>
                       {r.status === 'CANCELLED' && <div className="small"><span className="badge CANCELLED">{tr.tbDsCancelledBadge}</span>{r.cancelledAt ? ` ${fmtDate(r.cancelledAt, tr.lang)}` : ''}</div>}
+                    </td>
+                    <td style={{ minWidth: 200 }}>
+                      {r.status === 'CONFIRMED' && <CancelSaleControl orgId={id} eventId={r.event.id} orderId={r.orderId} labels={labels} holdOnly={holdOnly(r.event.id)} />}
                     </td>
                   </tr>
                 ))}

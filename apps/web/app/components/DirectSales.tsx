@@ -11,13 +11,13 @@ import {
   type DirectSaleRow,
   type SeatRes,
 } from '../organizer/actions';
+import { nPlaces, nTables } from '../lib/plural';
 import { cleanPhone, seatError, validPhone } from '../lib/seat-errors';
 
 type Labels = Record<string, string>;
 type Lang = 'en' | 'my';
 
 const fill = (s: string, vars: Record<string, string | number>) => Object.entries(vars).reduce((a, [k, v]) => a.replaceAll(`{${k}}`, String(v)), s);
-const nTables = (n: number, L: Labels) => fill(n === 1 ? L.tbNTable : L.tbNTables, { n });
 
 const METHODS = ['BANK_TRANSFER', 'CASH', 'OTHER'] as const;
 const methodName = (m: string, L: Labels) => (m === 'BANK_TRANSFER' ? L.tbDsBank : m === 'CASH' ? L.tbDsCash : L.tbDsOther);
@@ -131,7 +131,7 @@ export function DirectSaleForm({
       <p className="muted" style={{ margin: '6px 0' }}>{L.tbDsHint}</p>
       <p>
         <strong>
-          {L.stSelected}: {fill(L.tbNPlaces, { n: places })}
+          {L.stSelected}: {nPlaces(places, L)}
         </strong>
         {tables > 0 && <span className="muted"> · {nTables(tables, L)}</span>}
       </p>
@@ -164,7 +164,7 @@ export function DirectSaleForm({
               <tr><td>{L.tbDsFee}</td><td><strong>{p.text?.fee ?? p.feeMmk}</strong></td></tr>
             </tbody>
           </table>
-          <p className="muted small" style={{ margin: '6px 0 0' }}>{p.feeBp === 0 || p.feeMmk === 0 ? L.tbDsNoFee : L.tbDsFeeNote}</p>
+          <p className="muted small" style={{ margin: '6px 0 0' }}>{p.feeBp === 0 ? L.tbDsNoFee : L.tbDsFeeNote}</p>
           {!fresh && <p className="error" role="status">{L.tbDsStale}</p>}
         </div>
       )}
@@ -191,8 +191,8 @@ export function DirectSaleList({
   labels: L,
   rows,
   canEdit,
-  eventStarted,
-  eventCancelled,
+  canCancel,
+  holdOnly,
 }: {
   orgId: string;
   eventId: string;
@@ -200,35 +200,19 @@ export function DirectSaleList({
   labels: Labels;
   rows: DirectSaleRowView[];
   canEdit: boolean;
-  /** The event has started or is completed: a sale can no longer be cancelled. */
-  eventStarted: boolean;
+  /** The organizer may still cancel: before the start, or the event was cancelled before its start. Otherwise only support can. */
+  canCancel: boolean;
   /** A cancelled event sells nothing, so there is no "back on sale" choice: one neutral confirm. */
-  eventCancelled: boolean;
+  holdOnly: boolean;
 }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [asking, setAsking] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<'ON_SALE' | 'ON_HOLD'>('ON_SALE');
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
-
-  const cancel = (orderId: string) => {
-    setMsg(null);
-    start(async () => {
-      const r = await cancelDirectSaleAction(orgId, eventId, orderId, eventCancelled ? 'ON_HOLD' : outcome);
-      if (r.ok) {
-        setMsg({ kind: 'ok', text: L.tbDsCancelledOk });
-        setAsking(null);
-        router.refresh();
-      } else setMsg({ kind: 'error', text: directSaleError(r, L) });
-    });
-  };
 
   return (
     <>
       <h2>{L.tbDsList}</h2>
       <p className="muted">{L.tbDsListHint}</p>
       {!canEdit && rows.length > 0 && <p className="muted">{L.tbDsReadOnly}</p>}
-      {canEdit && eventStarted && rows.some((r) => r.status === 'CONFIRMED') && <p className="muted">{L.tbDsErrStarted}</p>}
+      {canEdit && !canCancel && rows.some((r) => r.status === 'CONFIRMED') && <p className="muted">{L.tbDsOnlySupport}</p>}
       {msg && <div className={msg.kind === 'error' ? 'error' : 'ok'} role="status">{msg.text}</div>}
       <div className="table-card">
         {rows.length === 0 ? (
@@ -246,7 +230,7 @@ export function DirectSaleList({
                   <tr key={r.orderId} className={cancelled ? 'dim' : undefined} data-testid="direct-sale-row">
                     <td>{r.buyer.name}<div className="muted small">{r.buyer.phone}</div></td>
                     <td>
-                      {r.tables > 0 ? `${nTables(r.tables, L)} · ` : ''}{fill(L.tbNPlaces, { n: r.places })}
+                      {r.tables > 0 ? `${nTables(r.tables, L)} · ` : ''}{nPlaces(r.places, L)}
                       <details>
                         <summary className="muted small">{L.tbDsShowPlaces}</summary>
                         <div className="small">{labelsOf.join(', ')}</div>
@@ -255,7 +239,7 @@ export function DirectSaleList({
                     <td>
                       <strong>{r.text.amount}</strong>
                       <div className="muted small">{L.tbDsTyped}</div>
-                      {r.feeMmk > 0 && <div className="muted small">{fill(L.tbDsFeeLine, { fee: r.text.fee, listed: r.text.listed })}</div>}
+                      {r.feeMmk > 0 && <div className="muted small">{cancelled ? fill(L.tbDsFeeReturned, { fee: r.text.fee }) : fill(L.tbDsFeeLine, { fee: r.text.fee, listed: r.text.listed })}</div>}
                     </td>
                     <td>{methodName(r.method, L)}</td>
                     <td>{r.note ?? ''}</td>
@@ -271,26 +255,7 @@ export function DirectSaleList({
                           {r.text.cancelled && <div className="muted">{r.text.cancelled}</div>}
                         </span>
                       ) : (
-                        canEdit &&
-                        !eventStarted &&
-                        (asking === r.orderId ? (
-                          <div role="group" aria-label={L.tbDsCancelAsk}>
-                            {!eventCancelled && (
-                              <>
-                                <strong className="small">{L.tbDsCancelAsk}</strong>
-                                <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_SALE'} onChange={() => setOutcome('ON_SALE')} /> {L.tbDsBackOnSale}</label>
-                                <label className="check"><input type="radio" name={`out-${r.orderId}`} checked={outcome === 'ON_HOLD'} onChange={() => setOutcome('ON_HOLD')} /> {L.tbDsKeepHold}</label>
-                              </>
-                            )}
-                            <p className="muted small">{L.tbDsCancelConfirm}</p>
-                            <div className="row">
-                              <button type="button" className="danger" disabled={pending} aria-busy={pending} onClick={() => cancel(r.orderId)}>{L.tbDsCancelDo}</button>
-                              <button type="button" className="secondary" disabled={pending} onClick={() => setAsking(null)}>{L.tbDsKeep}</button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button type="button" className="secondary" disabled={pending} onClick={() => { setMsg(null); setOutcome('ON_SALE'); setAsking(r.orderId); }}>{L.tbDsCancel}</button>
-                        ))
+                        canEdit && canCancel && <CancelSaleControl orgId={orgId} eventId={eventId} orderId={r.orderId} labels={L} holdOnly={holdOnly} onDone={() => setMsg({ kind: 'ok', text: L.tbDsCancelledOk })} />
                       )}
                     </td>
                   </tr>
@@ -301,5 +266,69 @@ export function DirectSaleList({
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * Cancel one direct sale: a button, then a confirm step with what happens to the places (back on sale or kept on hold;
+ * only "keep on hold" when the event is cancelled, started or over). Used by the organizer's list and the admin's.
+ */
+export function CancelSaleControl({
+  orgId,
+  eventId,
+  orderId,
+  labels: L,
+  holdOnly,
+  onDone,
+}: {
+  orgId: string;
+  eventId: string;
+  orderId: string;
+  labels: Labels;
+  holdOnly: boolean;
+  onDone?: () => void;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [asking, setAsking] = useState(false);
+  const [outcome, setOutcome] = useState<'ON_SALE' | 'ON_HOLD'>(holdOnly ? 'ON_HOLD' : 'ON_SALE');
+  const [err, setErr] = useState<string | null>(null);
+
+  const cancel = () => {
+    setErr(null);
+    start(async () => {
+      const r = await cancelDirectSaleAction(orgId, eventId, orderId, holdOnly ? 'ON_HOLD' : outcome);
+      if (r.ok) {
+        setAsking(false);
+        onDone?.();
+        router.refresh();
+      } else setErr(directSaleError(r, L));
+    });
+  };
+
+  if (!asking) {
+    return (
+      <>
+        <button type="button" className="secondary" disabled={pending} onClick={() => { setErr(null); setOutcome(holdOnly ? 'ON_HOLD' : 'ON_SALE'); setAsking(true); }}>{L.tbDsCancel}</button>
+        {err && <div className="error small" role="status">{err}</div>}
+      </>
+    );
+  }
+  return (
+    <div role="group" aria-label={L.tbDsCancelAsk}>
+      {!holdOnly && (
+        <>
+          <strong className="small">{L.tbDsCancelAsk}</strong>
+          <label className="check"><input type="radio" name={`out-${orderId}`} checked={outcome === 'ON_SALE'} onChange={() => setOutcome('ON_SALE')} /> {L.tbDsBackOnSale}</label>
+          <label className="check"><input type="radio" name={`out-${orderId}`} checked={outcome === 'ON_HOLD'} onChange={() => setOutcome('ON_HOLD')} /> {L.tbDsKeepHold}</label>
+        </>
+      )}
+      <p className="muted small">{L.tbDsCancelConfirm}</p>
+      {err && <div className="error small" role="status">{err}</div>}
+      <div className="row">
+        <button type="button" className="danger" disabled={pending} aria-busy={pending} onClick={cancel}>{L.tbDsCancelDo}</button>
+        <button type="button" className="secondary" disabled={pending} onClick={() => setAsking(false)}>{L.tbDsKeep}</button>
+      </div>
+    </div>
   );
 }

@@ -31,6 +31,10 @@ export interface SeatMapViewProps {
   onSelectMany?: (seatKeys: string[], add: boolean) => void;
   /** Zoom (+ / - / Fit, wheel, pinch) and drag-to-pan. Default true; false draws the plain static map. */
   zoomable?: boolean;
+  /** Start zoomed to the drawn content (the Fit control returns to it) instead of the whole canvas. */
+  fitContent?: boolean;
+  /** With fitContent: a change of this number zooms to the content again (e.g. after tables were added). */
+  fitSignal?: number;
   /** When a drag draws a selection box: 'shift' = with Shift held, 'always' = every drag (touch toggle), 'off' = never (drag pans). */
   boxSelect?: 'shift' | 'always' | 'off';
   /** Viewport height in px (default: follows the map's aspect ratio). */
@@ -61,6 +65,8 @@ export function SeatMapView({
   tableMarks,
   onSelectMany,
   zoomable = true,
+  fitContent = false,
+  fitSignal = 0,
   boxSelect = 'off',
   height,
   showRowLabels,
@@ -108,7 +114,37 @@ export function SeatMapView({
   // Zoom state: k = scale (1 = Fit), (x, y) = top-left of the visible window in layout coordinates.
   const W = layout.width;
   const H = layout.height;
-  const [view, setView] = useState({ k: 1, x: 0, y: 0 });
+  // The window that frames what is drawn (seats, tables, standing areas, stage) with a margin; k = 1 when it fills the canvas
+  const contentView = useMemo(() => {
+    if (!fitContent) return { k: 1, x: 0, y: 0 };
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const grow = (ax: number, ay: number, bx: number, by: number) => { x1 = Math.min(x1, ax); y1 = Math.min(y1, ay); x2 = Math.max(x2, bx); y2 = Math.max(y2, by); };
+    for (const s of seats) grow(s.x - 10, s.y - 10, s.x + 10, s.y + 10);
+    for (const t of tables) { const r = Math.hypot(t.w, t.h) / 2; grow(t.cx - r, t.cy - r, t.cx + r, t.cy + r); }
+    for (const sec of layout.sections) {
+      if (sec.kind === 'STANDING') grow(sec.x, sec.y, sec.x + (sec.w ?? 200), sec.y + (sec.h ?? 100));
+      else grow(sec.x, sec.y - 24, sec.x + 40, sec.y);
+    }
+    if (layout.stage) grow(layout.stage.x, layout.stage.y, layout.stage.x + layout.stage.w, layout.stage.y + layout.stage.h);
+    if (!Number.isFinite(x1)) return { k: 1, x: 0, y: 0 };
+    const pad = 24;
+    const bw = Math.max(1, x2 - x1 + 2 * pad);
+    const bh = Math.max(1, y2 - y1 + 2 * pad);
+    const k = Math.min(MAX_ZOOM, Math.max(1, Math.min(layout.width / bw, layout.height / bh)));
+    const vw = layout.width / k;
+    const vh = layout.height / k;
+    return {
+      k,
+      x: Math.min(Math.max(0, (x1 + x2) / 2 - vw / 2), layout.width - vw),
+      y: Math.min(Math.max(0, (y1 + y2) / 2 - vh / 2), layout.height - vh),
+    };
+  }, [fitContent, seats, tables, layout]);
+  const [view, setView] = useState(contentView);
+  const contentRef = useRef(contentView);
+  contentRef.current = contentView;
+  useEffect(() => {
+    if (fitSignal > 0) setView(contentRef.current);
+  }, [fitSignal]);
   const viewRef = useRef(view);
   viewRef.current = view;
   const dimsRef = useRef({ W, H });
@@ -420,7 +456,7 @@ export function SeatMapView({
       <div role="group" style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 4 }}>
         <button type="button" className="secondary" style={btn} aria-label={T.in} title={T.in} disabled={eff.k >= MAX_ZOOM} onClick={() => zoomAt(1.6)}>+</button>
         <button type="button" className="secondary" style={btn} aria-label={T.out} title={T.out} disabled={eff.k <= 1} onClick={() => zoomAt(1 / 1.6)}>−</button>
-        <button type="button" className="secondary" style={btn} aria-label={T.fit} title={T.fit} disabled={eff.k === 1} onClick={() => setView({ k: 1, x: 0, y: 0 })}>{T.fitText}</button>
+        <button type="button" className="secondary" style={btn} aria-label={T.fit} title={T.fit} disabled={Math.abs(eff.k - contentView.k) < 0.001 && Math.abs(eff.x - contentView.x) < 0.5 && Math.abs(eff.y - contentView.y) < 0.5} onClick={() => setView(contentView)}>{T.fitText}</button>
       </div>
     </div>
   );

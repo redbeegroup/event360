@@ -196,7 +196,7 @@ export function LiveStudio({ orgId, eventId, initial, labels, lang }: { orgId: s
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <strong>{title}</strong>{' '}
-                <span className="muted">{fmtTime(s.startsAt, lang)}</span>
+                <span className="muted" suppressHydrationWarning>{fmtTime(s.startsAt, lang)}</span>
               </div>
               {c && (
                 <span className={`badge ${c.status === 'LIVE' ? 'REJECTED' : 'DRAFT'}`}>
