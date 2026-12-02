@@ -1257,4 +1257,9 @@ class L10nMy extends L10n {
   @override
   String get directCancelAskPlain =>
       'ဤရောင်းချမှုကို ပယ်ဖျက်မလား။ လက်မှတ်များ သုံး၍မရတော့ပါ။';
+
+  @override
+  String shGuestOf(String host) {
+    return '$host ၏ ဧည့်သည်';
+  }
 }

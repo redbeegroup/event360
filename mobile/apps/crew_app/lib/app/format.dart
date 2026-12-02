@@ -1,4 +1,7 @@
+import 'package:event360_core/event360_core.dart';
 import 'package:intl/intl.dart';
+
+import '../l10n/app_localizations.dart';
 
 const _mmt = Duration(hours: 6, minutes: 30);
 
@@ -21,3 +24,21 @@ String? extractEventCode(String raw) {
   final code = (fromLink ?? s).toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
   return code.length == 8 ? '${code.substring(0, 4)}-${code.substring(4)}' : null;
 }
+
+/// A count in the language's own digits (Myanmar digits in Myanmar).
+String formatCount(int n, String lang) => NumberFormat.decimalPattern(_loc(lang)).format(n);
+
+/// "Table 12 · 4 of 10 here". [approximate]: counted from what this device knows, so it says "at least" and never claims the exact figure.
+String tableLine(L10n t, String lang, ({String key, String label, String? labelMy, int arrived, int places}) table, {bool approximate = false}) {
+  final raw = lang == 'my' && (table.labelMy ?? '').isNotEmpty ? table.labelMy! : table.label;
+  final n = int.tryParse(raw);
+  final label = n != null && n.toString() == raw ? formatCount(n, lang) : raw;
+  final arrived = formatCount(table.arrived, lang), places = formatCount(table.places, lang);
+  return approximate ? t.shTableArrivedAtLeast(label, arrived, places) : t.shTableArrived(label, arrived, places);
+}
+
+/// The ticket's table line and host line, for the result card and lookup rows (hosted: "Guest of <host>").
+({String? table, String? guestOf}) sharingLines(L10n t, String lang, CrewTicket tk, {bool approximate = false}) => (
+      table: tk.table == null ? null : tableLine(t, lang, tk.table!, approximate: approximate),
+      guestOf: tk.hostName == null || tk.hostName!.trim().isEmpty ? null : t.shGuestOf(tk.hostName!),
+    );

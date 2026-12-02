@@ -974,6 +974,8 @@ class _GuestTickets extends ConsumerWidget {
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (g.hostName != null && g.hostName!.isNotEmpty)
+                        Text(t.shGuestOf(g.hostName!), key: Key('guestTicketOf-${g.id}'), maxLines: 2, overflow: TextOverflow.ellipsis),
                       Text(
                         [
                           g.phone,

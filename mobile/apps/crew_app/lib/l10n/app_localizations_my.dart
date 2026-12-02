@@ -231,4 +231,19 @@ class L10nMy extends L10n {
 
   @override
   String get language => 'မြန်မာ / English';
+
+  @override
+  String shTableArrived(String label, String arrived, String places) {
+    return 'စားပွဲ $label · $places ဦးအနက် $arrived ဦး ရောက်ပြီး';
+  }
+
+  @override
+  String shTableArrivedAtLeast(String label, String arrived, String places) {
+    return 'စားပွဲ $label · $places ဦးအနက် အနည်းဆုံး $arrived ဦး ရောက်ပြီး';
+  }
+
+  @override
+  String shGuestOf(String host) {
+    return '$host ၏ ဧည့်သည်';
+  }
 }

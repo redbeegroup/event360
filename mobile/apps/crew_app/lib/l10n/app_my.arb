@@ -66,5 +66,8 @@
  "sessionEnded": "အချိန်ကုန်သွားပါပြီ။ ပြန်ဝင်ပါ။",
  "cancel": "မလုပ်တော့ပါ",
  "ok": "အိုကေ",
- "language": "မြန်မာ / English"
+ "language": "မြန်မာ / English",
+ "shTableArrived": "စားပွဲ {label} · {places} ဦးအနက် {arrived} ဦး ရောက်ပြီး",
+ "shTableArrivedAtLeast": "စားပွဲ {label} · {places} ဦးအနက် အနည်းဆုံး {arrived} ဦး ရောက်ပြီး",
+ "shGuestOf": "{host} ၏ ဧည့်သည်"
 }

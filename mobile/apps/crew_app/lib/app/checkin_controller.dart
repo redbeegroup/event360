@@ -18,6 +18,12 @@ final scanDebounceProvider = Provider<Duration>((ref) => const Duration(seconds:
 /// How long to wait for the server before deciding on the device.
 const scanTimeout = Duration(seconds: 4);
 
+/// How many places of a table this device knows have arrived: the saved list's checked-in marks, plus tickets this
+/// device checked in since (each counted once). It cannot see other doors' scans since the list was saved, so it is a
+/// floor, never the exact count.
+int offlineArrived(CrewManifest m, Map<String, DateTime> localChecked, String tableKey) =>
+    m.tickets.where((t) => t.tableKey == tableKey && (t.status == 'CHECKED_IN' || (t.status == 'VALID' && localChecked.containsKey(t.id)))).length;
+
 @immutable
 class CheckinState {
   const CheckinState({
@@ -103,7 +109,7 @@ class CheckinController extends Notifier<CheckinState> {
     );
     if (ref.read(autoSyncProvider)) {
       _timers.add(Timer.periodic(const Duration(seconds: 20), (_) => refresh()));
-      _timers.add(Timer.periodic(const Duration(minutes: 2), (_) => refreshManifest()));
+      _timers.add(Timer.periodic(const Duration(minutes: 1), (_) => refreshManifest()));
       Future.microtask(() async {
         await refreshManifest();
         await refresh();
@@ -243,6 +249,8 @@ class CheckinController extends Notifier<CheckinState> {
   CrewTicket _ticketFromManifest(ManifestTicket t, {DateTime? checkedAt}) {
     final tt = state.manifest?.ticketTypes[t.ticketTypeId];
     final at = checkedAt ?? t.checkedInAt;
+    final m = state.manifest;
+    final tbl = t.tableKey == null ? null : m?.tables[t.tableKey];
     return CrewTicket(
       id: t.id,
       code: t.code,
@@ -254,6 +262,7 @@ class CheckinController extends Notifier<CheckinState> {
       seat: t.seat,
       seatMy: t.seatMy,
       groups: state.manifest?.groupsOf(t) ?? const [],
+      table: tbl == null ? null : (key: t.tableKey!, label: tbl.label, labelMy: tbl.labelMy, arrived: offlineArrived(m!, state.localChecked, t.tableKey!), places: tbl.places),
       checkedIn: at == null ? null : CheckedInInfo(at: at, gate: checkedAt != null ? _session.gate : null),
     );
   }

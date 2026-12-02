@@ -66,12 +66,25 @@ String attendeeStatusLabel(L10n t, Attendee a) => a.isIn
         ? t.statusNotIn
         : t.statusCancelled;
 
+/// A place a host sent to this person (the server adds "guest of").
+bool isHostedGuest(Attendee a) => a.guestOf != null && a.guestOf!.isNotEmpty;
+
+/// The name on a row: a hosted guest's profile name, else the name the host typed, else the masked number; everyone else as before.
+String shownName(Attendee a) {
+  if (!isHostedGuest(a)) return a.displayName;
+  for (final v in [a.holderName, a.shareName, a.phone]) {
+    if (v != null && v.isNotEmpty) return v;
+  }
+  return '';
+}
+
 /// An attendee with its search text worked out once, so typing in the search box stays quick with thousands of rows.
 class _Row {
   _Row(this.a)
-      : text = [a.displayName, a.guestName, a.seatLabel, a.seatLabelMy].whereType<String>().join('\n').toLowerCase(),
-        digits = (a.phone ?? '').replaceAll(RegExp(r'\D'), ''),
-        nameKey = a.displayName.toLowerCase(),
+      : text = [shownName(a), a.shareName, a.guestName, a.seatLabel, a.seatLabelMy].whereType<String>().join('\n').toLowerCase(),
+        // a masked number's few digits would match the wrong people
+        digits = a.phoneMasked ? '' : (a.phone ?? '').replaceAll(RegExp(r'\D'), ''),
+        nameKey = shownName(a).toLowerCase(),
         group = a.isValid ? 0 : (a.isIn ? 1 : 2);
   final Attendee a;
   final String text, digits, nameKey;
@@ -409,7 +422,7 @@ String typeAndSeat(String type, String seat) {
 
 String _seat(String lang, Attendee a) => a.seatLabel == null ? '' : pickLang(lang, a.seatLabel!, a.seatLabelMy);
 
-String _name(L10n t, Attendee a) => a.displayName.isEmpty ? t.guestBadge : a.displayName;
+String _name(L10n t, Attendee a) => shownName(a).isEmpty ? t.guestBadge : shownName(a);
 
 E360BadgeKind _statusKind(Attendee a) => a.isIn ? E360BadgeKind.success : E360BadgeKind.neutral;
 
@@ -432,6 +445,7 @@ class _GuestTile extends StatelessWidget {
       onTap: onTap,
       title: Text(_name(t, a), maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (isHostedGuest(a)) Text(t.shGuestOf(a.guestOf!), key: Key('guestRowOf-${a.id}'), maxLines: 2, overflow: TextOverflow.ellipsis),
         Text(typeAndSeat(a.ticketTypeName, seat), maxLines: 2, overflow: TextOverflow.ellipsis),
         const SizedBox(height: 4),
         Wrap(spacing: 6, runSpacing: 4, children: [
@@ -601,6 +615,7 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Text(_name(t, a), style: theme.textTheme.titleLarge),
+          if (isHostedGuest(a)) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.shGuestOf(a.guestOf!), key: const Key('guestOf'), style: theme.textTheme.bodyLarge)),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 4, children: [
             E360Badge(attendeeStatusLabel(t, a), kind: _statusKind(a)),
@@ -609,7 +624,8 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet> {
           const SizedBox(height: 12),
           if (phone.isNotEmpty) ...[
             SelectableText(phone, key: const Key('guestPhone'), style: theme.textTheme.titleMedium),
-            if (!kIsWeb)
+            // a number a host typed is shown masked: there is nothing to call
+            if (!kIsWeb && !a.phoneMasked)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(key: const Key('guestCall'), onPressed: () => _call(phone), icon: const Icon(Icons.call_outlined), label: Text(t.call)),

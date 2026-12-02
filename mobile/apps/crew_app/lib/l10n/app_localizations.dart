@@ -498,6 +498,24 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'မြန်မာ / English'**
   String get language;
+
+  /// No description provided for @shTableArrived.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label} · {arrived} of {places} here'**
+  String shTableArrived(String label, String arrived, String places);
+
+  /// No description provided for @shTableArrivedAtLeast.
+  ///
+  /// In en, this message translates to:
+  /// **'Table {label} · at least {arrived} of {places} here'**
+  String shTableArrivedAtLeast(String label, String arrived, String places);
+
+  /// No description provided for @shGuestOf.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest of {host}'**
+  String shGuestOf(String host);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

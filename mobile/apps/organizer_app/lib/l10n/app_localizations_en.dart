@@ -1323,4 +1323,9 @@ class L10nEn extends L10n {
   @override
   String get directCancelAskPlain =>
       'Cancel this sale? Its tickets stop working.';
+
+  @override
+  String shGuestOf(String host) {
+    return 'Guest of $host';
+  }
 }

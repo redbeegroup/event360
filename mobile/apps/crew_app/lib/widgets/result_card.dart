@@ -60,6 +60,7 @@ class _ResultCardState extends State<ResultCard> {
     final duplicate = outcome.result == 'ALREADY_CHECKED_IN' && ci != null
         ? [t.checkedInAt(formatTime(ci.at, lang)), if (ci.gate != null && ci.gate!.isNotEmpty) t.atGate(ci.gate!), if (ci.by != null) t.byWho(ci.by!)].join(' ')
         : null;
+    final sharing = tk == null ? null : sharingLines(t, lang, tk, approximate: outcome.offline);
     final details = <String>[
       if (outcome.otherEventTitle != null) t.otherEvent(outcome.otherEventTitle!),
       if (outcome.reason == 'not_in_list') t.notInList,
@@ -122,6 +123,8 @@ class _ResultCardState extends State<ResultCard> {
                     if (tk != null) ...[
                       if (large && seat != null) Padding(padding: const EdgeInsets.only(top: 6), child: seat),
                       Text('${pickLang(lang, tk.ticketTypeName, tk.ticketTypeNameMy)} · #${tk.code}', style: TextStyle(fontSize: 15, color: ink)),
+                      if (sharing?.table != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(sharing!.table!, key: const Key('resultTable'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ink))),
+                      if (sharing?.guestOf != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(sharing!.guestOf!, key: const Key('resultGuestOf'), style: TextStyle(fontSize: 15, color: ink))),
                       if (tk.groups.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),

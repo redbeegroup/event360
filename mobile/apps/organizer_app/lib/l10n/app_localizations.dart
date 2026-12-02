@@ -2265,6 +2265,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Cancel this sale? Its tickets stop working.'**
   String get directCancelAskPlain;
+
+  /// No description provided for @shGuestOf.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest of {host}'**
+  String shGuestOf(String host);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

@@ -132,5 +132,11 @@
  "sessionEnded": "Your session ended. Sign in again.",
  "cancel": "Cancel",
  "ok": "OK",
- "language": "မြန်မာ / English"
+ "language": "မြန်မာ / English",
+ "shTableArrived": "Table {label} · {arrived} of {places} here",
+ "@shTableArrived": {"placeholders": {"label": {"type": "String"}, "arrived": {"type": "String"}, "places": {"type": "String"}}},
+ "shTableArrivedAtLeast": "Table {label} · at least {arrived} of {places} here",
+ "@shTableArrivedAtLeast": {"placeholders": {"label": {"type": "String"}, "arrived": {"type": "String"}, "places": {"type": "String"}}},
+ "shGuestOf": "Guest of {host}",
+ "@shGuestOf": {"placeholders": {"host": {"type": "String"}}}
 }

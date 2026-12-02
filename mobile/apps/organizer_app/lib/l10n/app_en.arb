@@ -791,5 +791,7 @@
   "reasonDirectCancelled": "This sale was already cancelled.",
   "reasonSeatHasNoType": "Some of those seats have no ticket type yet.",
   "tableNotAvailable": "This table isn't fully available",
-  "directCancelAskPlain": "Cancel this sale? Its tickets stop working."
+  "directCancelAskPlain": "Cancel this sale? Its tickets stop working.",
+ "shGuestOf": "Guest of {host}",
+ "@shGuestOf": {"placeholders": {"host": {"type": "String"}}}
 }

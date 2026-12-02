@@ -87,6 +87,7 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
     final local = ref.watch(checkinProvider.select((s) => s.localChecked));
+    final online = ref.watch(checkinProvider.select((s) => s.online));
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final okBg = dark ? E360DarkColors.successBadgeBg : E360Colors.successBadgeBg;
@@ -133,6 +134,11 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
                           if (tk.phoneLast4 != null && !tk.holderName.contains(tk.phoneLast4!)) '••${tk.phoneLast4}',
                           if (inside && ci != null) t.checkedInAt(formatTime(ci.at, lang)),
                         ].join(' · ');
+                        final sharing = sharingLines(t, lang, tk, approximate: !online);
+                        final lines = [
+                          if (sharing.table != null) Text(sharing.table!, key: Key('lookupTable-${tk.id}')),
+                          if (sharing.guestOf != null) Text(sharing.guestOf!, key: Key('lookupGuestOf-${tk.id}')),
+                        ];
                         final groups = tk.groups.isEmpty ? null : GroupLabels(key: Key('lookupGroups-${tk.id}'), labels: [for (final g in tk.groups) g.label(lang)]);
                         return ListTile(
                           leading: CircleAvatar(
@@ -141,10 +147,10 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
                           ),
                           title: Text(tk.holderName, style: theme.textTheme.titleSmall),
                           subtitle: large
-                              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), if (groups != null) ...[const SizedBox(height: 6), groups], const SizedBox(height: 8), action])
-                              : groups == null
+                              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), ...lines, if (groups != null) ...[const SizedBox(height: 6), groups], const SizedBox(height: 8), action])
+                              : groups == null && lines.isEmpty
                                   ? Text(details)
-                                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), const SizedBox(height: 6), groups]),
+                                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), ...lines, if (groups != null) ...[const SizedBox(height: 6), groups]]),
                           trailing: large ? null : action,
                         );
                       },
