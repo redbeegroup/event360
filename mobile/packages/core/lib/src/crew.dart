@@ -1,6 +1,8 @@
 /// Models for the Crew (door check-in) app.
 library;
 
+import 'models.dart' show EventGroup, pickLang;
+
 DateTime _dt(Object? v) => DateTime.parse(v as String).toUtc();
 DateTime? _dtOrNull(Object? v) => v == null ? null : _dt(v);
 
@@ -79,6 +81,7 @@ class CrewTicket {
     this.checkedIn,
     this.seat,
     this.seatMy,
+    this.groups = const [],
   });
 
   final String id;
@@ -93,6 +96,9 @@ class CrewTicket {
   /// Seat label ("Balcony · Row C · Seat 12") for seated events, English and Myanmar.
   final String? seat;
   final String? seatMy;
+
+  /// The holder's groups, as labels only (empty when the event's conference guide is off or the server predates groups).
+  final List<EventGroup> groups;
 
   bool get isCheckedIn => status == 'CHECKED_IN';
 
@@ -109,8 +115,16 @@ class CrewTicket {
       checkedIn: j['checkedIn'] == null ? null : CheckedInInfo.fromJson(j['checkedIn'] as Map<String, dynamic>),
       seat: j['seat'] as String?,
       seatMy: j['seatMy'] as String?,
+      groups: _groups(j['groups']),
     );
   }
+}
+
+List<EventGroup> _groups(Object? v) => ((v as List?) ?? const []).map((x) => EventGroup.fromJson(x as Map<String, dynamic>)).toList();
+
+/// A group as the `GroupLabels` widget of `event360_ui` takes it (same record shape as ui's `GroupLabel`).
+extension EventGroupLabel on EventGroup {
+  ({String id, String text, String? color}) label(String lang) => (id: id, text: pickLang(lang, name, nameMy), color: color);
 }
 
 /// Outcome of a scan or manual check-in. [result] is one of ACCEPTED, ALREADY_CHECKED_IN, WRONG_EVENT,
@@ -139,7 +153,7 @@ class ScanOutcome {
 }
 
 class ManifestTicket {
-  ManifestTicket({required this.id, required this.code, required this.ticketTypeId, required this.version, required this.status, required this.holderName, this.phoneLast4, this.checkedInAt, this.seat, this.seatMy});
+  ManifestTicket({required this.id, required this.code, required this.ticketTypeId, required this.version, required this.status, required this.holderName, this.phoneLast4, this.checkedInAt, this.seat, this.seatMy, this.groupIds = const []});
 
   final String id;
   final String code;
@@ -152,6 +166,9 @@ class ManifestTicket {
   final String? seat;
   final String? seatMy;
 
+  /// Ids into [CrewManifest.groups]; absent in manifests saved by older versions.
+  final List<String> groupIds;
+
   factory ManifestTicket.fromJson(Map<String, dynamic> j) => ManifestTicket(
         id: j['id'] as String,
         code: j['code'] as String,
@@ -163,6 +180,7 @@ class ManifestTicket {
         checkedInAt: _dtOrNull(j['checkedInAt']),
         seat: j['seat'] as String?,
         seatMy: j['seatMy'] as String?,
+        groupIds: ((j['groupIds'] as List?) ?? const []).map((x) => x as String).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -176,18 +194,25 @@ class ManifestTicket {
         'checkedInAt': checkedInAt?.toIso8601String(),
         'seat': seat,
         'seatMy': seatMy,
+        'groupIds': groupIds,
       };
 }
 
 /// Offline copy of an event's tickets plus the QR public key.
 class CrewManifest {
-  CrewManifest({required this.eventId, required this.generatedAt, required this.publicKey, required this.ticketTypes, required this.tickets});
+  CrewManifest({required this.eventId, required this.generatedAt, required this.publicKey, required this.ticketTypes, required this.tickets, this.groups = const []});
 
   final String eventId;
   final DateTime generatedAt;
   final String publicKey; // base64 raw Ed25519
   final Map<String, ({String name, String? nameMy})> ticketTypes;
   final List<ManifestTicket> tickets;
+
+  /// The event's groups, once; tickets point at them by id.
+  final List<EventGroup> groups;
+
+  /// A ticket's groups in the manifest's order; ids the manifest does not list are skipped.
+  List<EventGroup> groupsOf(ManifestTicket t) => groups.where((g) => t.groupIds.contains(g.id)).toList();
 
   factory CrewManifest.fromJson(Map<String, dynamic> j) => CrewManifest(
         eventId: j['eventId'] as String,
@@ -197,6 +222,7 @@ class CrewManifest {
           for (final t in (j['ticketTypes'] as List).cast<Map<String, dynamic>>()) t['id'] as String: (name: t['name'] as String, nameMy: t['nameMy'] as String?),
         },
         tickets: (j['tickets'] as List).map((t) => ManifestTicket.fromJson(t as Map<String, dynamic>)).toList(),
+        groups: _groups(j['groups']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -206,6 +232,7 @@ class CrewManifest {
         'ticketTypes': [
           for (final e in ticketTypes.entries) {'id': e.key, 'name': e.value.name, 'nameMy': e.value.nameMy},
         ],
+        'groups': [for (final g in groups) g.toJson()],
         'tickets': tickets.map((t) => t.toJson()).toList(),
       };
 }

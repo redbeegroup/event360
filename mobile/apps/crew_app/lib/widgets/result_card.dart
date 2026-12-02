@@ -77,6 +77,11 @@ class ResultCard extends StatelessWidget {
                   ),
                 Text(tk.holderName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
                 Text('${pickLang(lang, tk.ticketTypeName, tk.ticketTypeNameMy)} · #${tk.code}', style: TextStyle(fontSize: 15, color: ink)),
+                if (tk.groups.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: GroupLabels(key: const Key('resultGroups'), labels: [for (final g in tk.groups) g.label(lang)], textColor: ink),
+                  ),
               ],
               for (final d in details) Padding(padding: const EdgeInsets.only(top: 4), child: Text(d, style: TextStyle(color: ink))),
               if (onUndo != null)

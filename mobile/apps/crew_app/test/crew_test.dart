@@ -37,11 +37,19 @@ Map<String, dynamic> ticketJson(String id, {String status = 'CHECKED_IN', Map<St
       'checkedIn': checkedIn,
     };
 
+const crewGroupsJson = [
+  {'id': 'g-speakers', 'name': 'Speakers', 'nameMy': 'ဟောပြောသူများ', 'color': '#c0392b'},
+  {'id': 'g-press', 'name': 'Press', 'nameMy': null, 'color': null},
+];
+
 /// Canned crew API. Set [offline] to make every call fail like a dropped connection.
 class FakeCrewApi extends Event360Api {
   FakeCrewApi(this.store) : super(const AppConfig(app: Event360App.crew, apiBaseUrl: 'http://fake'), store);
   final MemoryTokenStore store;
   bool offline = false;
+
+  /// The event's conference guide is on: scan, search and the manifest carry groups.
+  bool withGroups = false;
   String publicKey = '';
   final scans = <String>[];
   final synced = <Map<String, dynamic>>[];
@@ -75,8 +83,9 @@ class FakeCrewApi extends Event360Api {
       'ticketTypes': [
         {'id': ttId, 'name': 'General', 'nameMy': null},
       ],
+      if (withGroups) 'groups': crewGroupsJson,
       'tickets': [
-        {'id': 'aaaaaaaa-0000-0000-0000-000000000001', 'code': 'AAAAAAAA', 'tt': ttId, 'v': 1, 'status': 'VALID', 'holderName': 'Su Su', 'phoneLast4': '5678', 'checkedInAt': null, 'seat': 'Balcony · Row C · Seat 12', 'seatMy': 'ဝရန်တာ · အတန်း C · ခုံ 12'},
+        {'id': 'aaaaaaaa-0000-0000-0000-000000000001', 'code': 'AAAAAAAA', 'tt': ttId, 'v': 1, 'status': 'VALID', 'holderName': 'Su Su', 'phoneLast4': '5678', 'checkedInAt': null, 'seat': 'Balcony · Row C · Seat 12', 'seatMy': 'ဝရန်တာ · အတန်း C · ခုံ 12', if (withGroups) 'groupIds': ['g-press', 'g-speakers']},
       ],
     });
   }
@@ -97,7 +106,7 @@ class FakeCrewApi extends Event360Api {
     if (qr == 'refunded.qr') return ScanOutcome.fromJson({'result': 'REFUNDED', 'ticket': ticketJson('ffffffff-0000-0000-0000-000000000007', status: 'REFUNDED')});
     return ScanOutcome.fromJson({
       'result': 'ACCEPTED',
-      'ticket': {...ticketJson('cccccccc-0000-0000-0000-000000000003'), 'seat': 'Stalls · Row A · Seat 5', 'seatMy': 'ကြမ်းခင်း · အတန်း A · ခုံ 5'},
+      'ticket': {...ticketJson('cccccccc-0000-0000-0000-000000000003'), if (withGroups) 'groups': crewGroupsJson, 'seat': 'Stalls · Row A · Seat 5', 'seatMy': 'ကြမ်းခင်း · အတန်း A · ခုံ 5'},
     });
   }
 
@@ -111,7 +120,7 @@ class FakeCrewApi extends Event360Api {
   @override
   Future<List<CrewTicket>> crewSearch(String eventId, String q) async {
     _net();
-    return [CrewTicket.fromJson(ticketJson('dddddddd-0000-0000-0000-000000000004', status: 'VALID'))];
+    return [CrewTicket.fromJson({...ticketJson('dddddddd-0000-0000-0000-000000000004', status: 'VALID'), if (withGroups) 'groups': crewGroupsJson})];
   }
 
   @override
@@ -498,6 +507,10 @@ void main() {
     'scanner, wrong event': (prefs: readySession(), then: (t, a) async => typeScan(t, 'wrong.qr')),
     'scanner, void': (prefs: readySession(), then: (t, a) async => typeScan(t, 'void.qr')),
     'scanner, refunded': (prefs: readySession(), then: (t, a) async => typeScan(t, 'refunded.qr')),
+    'scanner, accepted with groups': (prefs: readySession(), then: (t, a) async {
+      a.withGroups = true;
+      await typeScan(t, 'good.qr');
+    }),
     'scanner, offline with a queued scan': (prefs: readySession(), then: (t, a) async {
       final container = ProviderScope.containerOf(t.element(find.byType(CrewApp)));
       a.offline = true;
@@ -519,6 +532,14 @@ void main() {
       await t.testTextInput.receiveAction(TextInputAction.search);
       await t.pumpAndSettle();
       await t.tap(find.byType(FilledButton).first);
+      await t.pumpAndSettle();
+    }),
+    'manual lookup with groups': (prefs: readySession(), then: (t, a) async {
+      a.withGroups = true;
+      await t.tap(find.byIcon(Icons.person_search));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('lookupInput')), 'Aung');
+      await t.testTextInput.receiveAction(TextInputAction.search);
       await t.pumpAndSettle();
     }),
     'manual lookup, result dialog': (prefs: readySession(), then: (t, a) async {

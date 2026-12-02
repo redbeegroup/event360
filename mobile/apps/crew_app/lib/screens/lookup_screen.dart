@@ -130,6 +130,7 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
                           if (tk.phoneLast4 != null && !tk.holderName.contains(tk.phoneLast4!)) '••${tk.phoneLast4}',
                           if (inside && ci != null) t.checkedInAt(formatTime(ci.at, lang)),
                         ].join(' · ');
+                        final groups = tk.groups.isEmpty ? null : GroupLabels(key: Key('lookupGroups-${tk.id}'), labels: [for (final g in tk.groups) g.label(lang)]);
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor: inside ? okBg : theme.colorScheme.surfaceContainerHighest,
@@ -137,8 +138,10 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
                           ),
                           title: Text(tk.holderName, style: theme.textTheme.titleSmall),
                           subtitle: large
-                              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), const SizedBox(height: 8), action])
-                              : Text(details),
+                              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), if (groups != null) ...[const SizedBox(height: 6), groups], const SizedBox(height: 8), action])
+                              : groups == null
+                                  ? Text(details)
+                                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(details), const SizedBox(height: 6), groups]),
                           trailing: large ? null : action,
                         );
                       },

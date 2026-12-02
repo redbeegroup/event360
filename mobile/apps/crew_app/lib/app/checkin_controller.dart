@@ -252,6 +252,7 @@ class CheckinController extends Notifier<CheckinState> {
       ticketTypeNameMy: tt?.nameMy,
       seat: t.seat,
       seatMy: t.seatMy,
+      groups: state.manifest?.groupsOf(t) ?? const [],
       checkedIn: at == null ? null : CheckedInInfo(at: at, gate: checkedAt != null ? _session.gate : null),
     );
   }
