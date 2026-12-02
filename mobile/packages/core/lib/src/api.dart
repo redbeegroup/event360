@@ -107,14 +107,23 @@ class Event360Api {
         try {
           final rt = await tokens.refreshToken();
           if (rt == null) return _Refresh.rejected();
-          final r = await _dio.post<Map<String, dynamic>>('/auth/refresh',
-              data: {'refreshToken': rt}, options: Options(extra: {'auth': false}));
-          await tokens.save(r.data!['accessToken'] as String, r.data!['refreshToken'] as String);
-          return _Refresh.ok();
-        } on DioException catch (e) {
-          if (_neverSent(e)) return _Refresh.notSent(e);
-          await tokens.clear();
-          return _Refresh.rejected();
+          try {
+            return await _presentRefresh(rt);
+          } on DioException catch (e) {
+            if (_neverSent(e)) return _Refresh.notSent(e);
+            // The reply may have been lost after the server rotated the token. The server accepts that same token exactly
+            // once more for a short grace period, so present it once, at once. That second answer is final: never a third.
+            if (_answered4xx(e)) {
+              await tokens.clear();
+              return _Refresh.rejected();
+            }
+            try {
+              return await _presentRefresh(rt);
+            } catch (_) {
+              await tokens.clear();
+              return _Refresh.rejected();
+            }
+          }
         } catch (_) {
           await tokens.clear();
           return _Refresh.rejected();
@@ -122,6 +131,26 @@ class Event360Api {
           _refreshing = null;
         }
       }();
+
+  Future<_Refresh> _presentRefresh(String rt) async {
+    final r = await _dio.post<Map<String, dynamic>>('/auth/refresh',
+        data: {'refreshToken': rt}, options: Options(extra: {'auth': false}));
+    final access = r.data!['accessToken'] as String;
+    final refresh = r.data!['refreshToken'] as String;
+    try {
+      await tokens.save(access, refresh);
+    } catch (_) {
+      // Saving failed after the server rotated the token: the token cannot be presented again, so this is not retried.
+      await tokens.clear();
+      return _Refresh.rejected();
+    }
+    return _Refresh.ok();
+  }
+
+  static bool _answered4xx(DioException e) {
+    final c = e.response?.statusCode;
+    return c != null && c >= 400 && c < 500;
+  }
 
   static bool _neverSent(DioException e) {
     if (kIsWeb) return false;
@@ -362,6 +391,12 @@ class Event360Api {
       );
 
   Future<MyProfile> deleteProfilePhoto() => _call(() => _dio.delete('/me/profile/photo'), (d) => MyProfile.fromJson(d as Map<String, dynamic>));
+
+  /// The signed-in person's own events with the community on, one request. An older server (404) does not know the route.
+  Future<List<EventListing>> myListings() => _call(
+        () => _dio.get('/me/listings'),
+        (d) => [for (final x in ((d as Map<String, dynamic>)['items'] as List? ?? const [])) EventListing.fromJson(x as Map<String, dynamic>)],
+      );
 
   String _community(String eventId) => '/me/events/${Uri.encodeComponent(eventId)}';
 

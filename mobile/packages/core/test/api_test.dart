@@ -197,6 +197,64 @@ void main() {
       }
     });
 
+    test('a lost refresh reply is retried once with the same token, never twice', () async {
+      final sent = <Object?>[];
+      var calls = 0;
+      final h = setup((o) {
+        sent.add((o.data as Map)['refreshToken']);
+        calls++;
+        if (calls == 1) throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20));
+        return ok;
+      });
+      await h.api.myOrganizations();
+      expect(sent, ['rt', 'rt']);
+      expect(h.ended, isEmpty);
+      expect(await h.store.accessToken(), 'new');
+      expect(await h.store.refreshToken(), 'rt2');
+    });
+
+    test('a refresh reply lost twice signs out once after exactly two requests', () async {
+      final h = setup((o) => throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20)));
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(h.ended.length, 1);
+      expect(await h.store.refreshToken(), isNull);
+    });
+
+    test('a lost reply then a 401 on the retry signs out; a 401 answer is never retried', () async {
+      var calls = 0;
+      final h = setup((o) {
+        if (++calls == 1) throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20));
+        return (401, '{"message":"no"}');
+      });
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isUnauthorized, '401', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(h.ended.length, 1);
+      final h2 = setup((o) => (401, '{"message":"no"}'));
+      await expectLater(h2.api.myOrganizations(), throwsA(isA<ApiException>()));
+      expect(h2.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h2.ended.length, 1);
+    });
+
+    test('a refresh that never left the phone is not retried and keeps the tokens', () async {
+      final h = setup((o) => throw DioException.connectionError(requestOptions: o, reason: 'offline'));
+      await expectLater(h.api.myOrganizations(), throwsA(isA<ApiException>().having((e) => e.isNetwork, 'network', true)));
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h.ended, isEmpty);
+      expect(await h.store.refreshToken(), 'rt');
+    });
+
+    test('parallel 401s share the one retry', () async {
+      var calls = 0;
+      final h = setup((o) {
+        if (++calls == 1) throw DioException.receiveTimeout(requestOptions: o, timeout: const Duration(seconds: 20));
+        return ok;
+      });
+      await Future.wait([h.api.myOrganizations(), h.api.myOrganizations(), h.api.myOrganizations()]);
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
+      expect(h.ended, isEmpty);
+    });
+
     test('parallel 401s share one refresh when it was not sent', () async {
       final h = setup((o) => throw DioException.connectionError(requestOptions: o, reason: 'offline'));
       final rs = await Future.wait([for (var i = 0; i < 3; i++) h.api.myOrganizations().then<Object?>((_) => null, onError: (Object e) => e)]);
@@ -210,7 +268,7 @@ void main() {
       final h = setup((o) => (503, '{"message":"down"}'));
       final rs = await Future.wait([for (var i = 0; i < 3; i++) h.api.myOrganizations().then<Object?>((_) => null, onError: (Object e) => e)]);
       expect(rs.every((e) => e is ApiException && e.isUnauthorized), isTrue);
-      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 1);
+      expect(h.ad.paths.where((p) => p == '/auth/refresh').length, 2);
       expect(h.ended.length, 1);
       expect(await h.store.accessToken(), isNull);
     });
@@ -375,6 +433,16 @@ void main() {
       ]);
       expect(t.seen[1].data, {'listed': true});
       expect(t.seen[3].queryParameters, {'q': 'ko', 'cursor': 'c1'});
+    });
+
+    test('myListings reads items, with the Myanmar title and optional fields', () async {
+      final t = setup((o) => (200, '{"items":[{"eventId":"e1","title":"Gala","titleMy":"ပွဲ","startsAt":"2027-01-15T03:00:00Z","endsAt":"2027-01-15T10:00:00Z","state":"LISTED","source":"DEFAULT"},'
+          '{"eventId":"e2","title":"Fair","startsAt":"2027-02-15T03:00:00Z","endsAt":"2027-02-15T10:00:00Z","state":"HIDDEN"}]}'));
+      final l = await t.api.myListings();
+      expect(t.seen.single.path, '/me/listings');
+      expect(l.map((e) => (e.eventId, e.title, e.titleMy, e.state, e.source)), [('e1', 'Gala', 'ပွဲ', 'LISTED', 'DEFAULT'), ('e2', 'Fair', null, 'HIDDEN', null)]);
+      expect(l.first.startsAt, DateTime.utc(2027, 1, 15, 3));
+      expect(l.first.endsAt, DateTime.utc(2027, 1, 15, 10));
     });
 
     test('posts', () async {
