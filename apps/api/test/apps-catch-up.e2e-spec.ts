@@ -306,7 +306,7 @@ run('Apps catch-up: door staff groups and the post-reported link', () => {
       expect(n.link).toBe(`/event/${e.id}?org=${e.organizationId}&tab=community&view=posts`);
       expect(n.title).toBe('A post was reported');
       expect(n.body).toBe(`Someone reported a post in ${e.title}. Open Community to review it.`);
-      expect(n.bodyMy).toContain('Community');
+      expect(n.bodyMy).toContain('အသိုင်းအဝိုင်း');
       expect(n.bodyMy).not.toContain('Portal');
     }
     const ok = await prisma.notification.findMany({ where: { eventId: e.id, kind: 'org_event_approved' } });
