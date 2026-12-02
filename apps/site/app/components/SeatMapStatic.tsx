@@ -1,7 +1,7 @@
 // Server-only static seat map: a plain SVG, no client JS. Server-side copy of the drawing in
 // apps/web/app/components/SeatMapView.tsx (seat circles, stage, section titles), reduced to what a read-only overview needs.
 // The layout maths it relies on (lib/seat-layout.ts) is a copy of the API's layout.ts and must stay in sync with it.
-import { expandSeats } from '../lib/seat-layout';
+import { expandSeats, expandTables } from '../lib/seat-layout';
 import type { PublicSeats } from '../lib/api';
 import { fmtMmk, pick, type Dict, type Lang } from '../lib/i18n';
 
@@ -18,6 +18,7 @@ const safeColor = (c: string) => (/^#[0-9a-fA-F]{3,8}$/.test(c) ? c : '#6c2bd9')
 export function SeatMapStatic({ seats, lang, t }: { seats: PublicSeats; lang: Lang; t: Dict }) {
   const { layout, types } = seats;
   const list = expandSeats(layout);
+  const tables = expandTables(layout);
   // Labels of seated sections in the right half end at the section's right edge, so long names grow inward
   // instead of running off the picture.
   const rightEdge = new Map<string, number>();
@@ -36,6 +37,18 @@ export function SeatMapStatic({ seats, lang, t }: { seats: PublicSeats; lang: La
             </text>
           </g>
         )}
+        {tables.map((tb) => (
+          <g key={`table-${tb.key}`}>
+            {tb.shape === 'ROUND' ? (
+              <circle cx={tb.cx} cy={tb.cy} r={tb.w / 2} fill="#f3f1fa" stroke="#8b86a3" strokeWidth={1.5} />
+            ) : (
+              <rect x={tb.cx - tb.w / 2} y={tb.cy - tb.h / 2} width={tb.w} height={tb.h} rx={4} transform={tb.rotation ? `rotate(${tb.rotation} ${tb.cx} ${tb.cy})` : undefined} fill="#f3f1fa" stroke="#8b86a3" strokeWidth={1.5} />
+            )}
+            <text x={tb.cx} y={tb.cy} textAnchor="middle" dominantBaseline="middle" fontSize={12} fontWeight={600} fill="#3a3550">
+              {tb.label}
+            </text>
+          </g>
+        ))}
         {layout.sections.map((sec) => (
           <g key={sec.key}>
             {sec.kind === 'STANDING' && (
@@ -65,7 +78,7 @@ export function SeatMapStatic({ seats, lang, t }: { seats: PublicSeats; lang: La
           <li key={ty.id}>
             <span className="swatch" style={{ background: safeColor(ty.color) }} aria-hidden="true" />
             <span>{pick(lang, ty.name, ty.nameMy)}</span>
-            <strong>{ty.priceMmk === 0 ? t.free : fmtMmk(ty.priceMmk, lang)}</strong>
+            <strong>{ty.priceMmk === 0 ? t.free : ty.unit === 'TABLE' ? t.pricePerTable(fmtMmk(ty.priceMmk, lang)) : fmtMmk(ty.priceMmk, lang)}</strong>
           </li>
         ))}
         <li>

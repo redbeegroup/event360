@@ -11,6 +11,8 @@ export interface TicketType {
   nextPrice?: { priceMmk: number; startsAt: string } | null;
   remaining: number;
   color?: string | null;
+  /** Present only when 'TABLE': the price is per whole table. */
+  unit?: 'TABLE';
 }
 
 export interface EventCard {
@@ -40,6 +42,8 @@ export interface SeatsType {
   nameMy: string | null;
   priceMmk: number;
   color: string;
+  /** Present only when 'TABLE': the price is per whole table. */
+  unit?: 'TABLE';
 }
 /** GET /v1/events/:id/seats (seated events only). */
 export interface PublicSeats {

@@ -1183,3 +1183,6 @@
 "TERM:direct-sale fee","direct-sale fee","တိုက်ရိုက်ရောင်းချမှု ကြေး","all"
 "TERM:payment received","payment received","လက်ခံရရှိငွေ","all"
 "TERM:listed price","listed price","သတ်မှတ်ဈေး","all"
+"perTable","per table","စားပွဲတစ်လုံးလျှင်","site"
+"pricePerTable","{p} per table","စားပွဲတစ်လုံးလျှင် {p}","site"
+"tablesFrom","Tables from {p}","စားပွဲ {p} မှ","site"

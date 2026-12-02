@@ -1,15 +1,19 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as api from '../src/modules/seating/layout';
-import * as web from '../../web/app/lib/seat-layout';
+import * as webCopy from '../../web/app/lib/seat-layout';
+import * as siteCopy from '../../site/app/lib/seat-layout';
 
 const fx = (n: string) => JSON.parse(readFileSync(join(__dirname, '../src/modules/seating/__fixtures__', n), 'utf8'));
 
-describe('portal seat-layout copy', () => {
+describe.each([
+  ['portal', webCopy],
+  ['public site', siteCopy],
+])('%s seat-layout copy', (_name, web) => {
   it.each([
     ['ballroom.json', 'ballroom.expanded.json'],
     ['theatre.json', 'theatre.expanded.json'],
-  ])('portal layout matches the API on both fixtures (%s)', (layoutFile, expandedFile) => {
+  ])('layout matches the API on both fixtures (%s)', (layoutFile, expandedFile) => {
     const layout = fx(layoutFile);
     const ref = fx(expandedFile);
     const seats = web.expandSeats(layout);
@@ -36,13 +40,7 @@ describe('portal seat-layout copy', () => {
     expect(tables).toEqual(api.expandTables(layout));
   });
 
-  it.each(['theatre.json', 'ballroom.json', 'ballroom.expanded.json'])('Flutter ui fixture copy of %s is byte-identical', (n) => {
-    const src = readFileSync(join(__dirname, '../src/modules/seating/__fixtures__', n));
-    const copy = readFileSync(join(__dirname, '../../../mobile/packages/ui/test/fixtures', n));
-    expect(copy.equals(src)).toBe(true);
-  });
-
-  it('portal validateLayout gives the same problems as the API for bad table layouts', () => {
+  it('validateLayout gives the same problems as the API for bad table layouts', () => {
     const withTables = (tables: unknown, extra: Record<string, unknown> = {}) => ({
       width: 1000,
       height: 800,
@@ -72,5 +70,13 @@ describe('portal seat-layout copy', () => {
     for (const f of ['ballroom.json', 'theatre.json']) {
       expect(web.validateLayout(fx(f)).ok).toBe(true);
     }
+  });
+});
+
+describe('fixture copies', () => {
+  it.each(['theatre.json', 'ballroom.json', 'ballroom.expanded.json'])('Flutter ui fixture copy of %s is byte-identical', (n) => {
+    const src = readFileSync(join(__dirname, '../src/modules/seating/__fixtures__', n));
+    const copy = readFileSync(join(__dirname, '../../../mobile/packages/ui/test/fixtures', n));
+    expect(copy.equals(src)).toBe(true);
   });
 });

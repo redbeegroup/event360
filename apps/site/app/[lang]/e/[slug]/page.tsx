@@ -70,7 +70,9 @@ export default async function EventPage({ params }: P) {
     organizer: { '@type': 'Organization', name: e.organization.name, url: `${SITE_URL}/o/${e.organization.slug}` },
     offers: e.ticketTypes.map((tt) => ({
       '@type': 'Offer',
-      name: tt.name,
+      // A table type is priced per whole table; schema.org has no unit for that on Offer, so say it in the name and description.
+      name: tt.unit === 'TABLE' ? `${tt.name} (${dict('en').perTable})` : tt.name,
+      ...(tt.unit === 'TABLE' ? { description: dict('en').pricePerTable(`${tt.priceMmk} MMK`) } : {}),
       price: tt.priceMmk,
       priceCurrency: 'MMK',
       availability: tt.remaining > 0 ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
@@ -78,9 +80,19 @@ export default async function EventPage({ params }: P) {
     })),
   };
 
-  const mixedFree = !e.isFree && e.minPriceMmk === 0;
-  const minPrice = e.isFree || mixedFree ? t.free : e.minPriceMmk != null ? fmtMmk(e.minPriceMmk, lang) : null;
-  const lowestPaid = mixedFree ? Math.min(...e.ticketTypes.filter((tt) => tt.priceMmk > 0).map((tt) => tt.priceMmk)) : null;
+  // Per-table prices never stand in for a per-seat price: the headline "from" line uses the per-seat types when
+  // there are any, and tables get their own "Tables from" line.
+  const seatTypes = e.ticketTypes.filter((tt) => tt.unit !== 'TABLE');
+  const tableTypes = e.ticketTypes.filter((tt) => tt.unit === 'TABLE');
+  const onlyTables = seatTypes.length === 0 && tableTypes.length > 0;
+  const headTypes = onlyTables ? tableTypes : seatTypes;
+  const headMin = headTypes.length ? Math.min(...headTypes.map((tt) => tt.priceMmk)) : null;
+  const mixedFree = !e.isFree && headMin === 0;
+  const headPrice = headMin == null ? null : fmtMmk(headMin, lang);
+  const minPrice = e.isFree || mixedFree ? t.free : headPrice == null ? null : onlyTables ? t.pricePerTable(headPrice) : headPrice;
+  const lowestPaid = mixedFree ? Math.min(...headTypes.filter((tt) => tt.priceMmk > 0).map((tt) => tt.priceMmk)) : null;
+  const tableMin = tableTypes.length ? Math.min(...tableTypes.map((tt) => tt.priceMmk)) : null;
+  const tablesFromPrice = !onlyTables && tableMin != null && tableMin > 0 ? t.tablesFrom(fmtMmk(tableMin, lang)) : null;
   // Seated events: dot colours match the seat-map legend (the API's resolved colour, else the type's own, else the same palette by price order).
   const PALETTE = ['#f2b632', '#1f8a70', '#3b6fd8', '#c2410c', '#7c3aed', '#0891b2', '#be185d', '#4d7c0f'];
   const hex = (c: string | null | undefined) => (c && /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : null);
@@ -122,7 +134,8 @@ export default async function EventPage({ params }: P) {
                 <div className="from">
                   <span>{t.ticketsFrom}</span>
                   <span className={`price-big${e.isFree || mixedFree ? ' free' : ''}`}>{minPrice}</span>
-                  {lowestPaid != null && Number.isFinite(lowestPaid) && <span className="paid-from">{t.paidFrom(fmtMmk(lowestPaid, lang))}</span>}
+                  {lowestPaid != null && Number.isFinite(lowestPaid) && <span className="paid-from">{t.paidFrom(onlyTables ? t.pricePerTable(fmtMmk(lowestPaid, lang)) : fmtMmk(lowestPaid, lang))}</span>}
+                  {tablesFromPrice && <span className="paid-from">{tablesFromPrice}</span>}
                 </div>
               )}
               <div className="tt-list">
@@ -136,7 +149,7 @@ export default async function EventPage({ params }: P) {
                         <div className="left">{t.priceRises(fmtMmk(tt.nextPrice.priceMmk, lang), `${fmtDay(tt.nextPrice.startsAt, lang)}, ${fmtTime(tt.nextPrice.startsAt, lang)}`)}</div>
                       )}
                     </div>
-                    <span className={`price${tt.priceMmk === 0 ? ' free' : ''}`}>{tt.priceMmk === 0 ? t.free : fmtMmk(tt.priceMmk, lang)}</span>
+                    <span className={`price${tt.priceMmk === 0 ? ' free' : ''}`}>{tt.priceMmk === 0 ? t.free : tt.unit === 'TABLE' ? t.pricePerTable(fmtMmk(tt.priceMmk, lang)) : fmtMmk(tt.priceMmk, lang)}</span>
                   </div>
                 ))}
               </div>
