@@ -22,6 +22,8 @@ export function toSmsPohNumber(phone: string): string {
 }
 
 const mask = (n: string) => (n.length > 7 ? `${n.slice(0, 3)}•••••${n.slice(-4)}` : '•••');
+/** A number as the SMS log stores it (masked): what a check for SMS sent to `phone` compares the log with. */
+export const loggedSmsNumber = (phone: string) => mask(toSmsPohNumber(phone));
 
 /** Sends SMS through the provider configured in the admin portal (SMSPoh v3 REST). */
 @Injectable()

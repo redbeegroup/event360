@@ -8,7 +8,7 @@ import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { returnSeatsToSale, SEATED_TX, shareLockEvent } from '../seating/seat-claims';
 import { assertWholeTables } from '../seating/table-rule';
-import { tableKeyOf, TableInfo } from '../seating/tables';
+import { tableKeyOf, tableKeyOfSeatKey, TableInfo } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { listByDefaultIfDue } from '../community/listing';
 import { TicketTokenService } from './ticket-token.service';
@@ -123,10 +123,10 @@ export class TicketsService {
         const eventId = t.ticketType.eventId;
         if (!byEvent.has(eventId)) byEvent.set(eventId, await seating.tablesOfEvent(eventId));
         const s = seatOf.get(t.id);
-        const key = s ? tableKeyOf(s) : t.seatKey!.slice(0, t.seatKey!.lastIndexOf(':'));
+        const key = s ? tableKeyOf(s) : tableKeyOfSeatKey(t.seatKey!);
         const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
         // Without the table in the layout: its places on the order line, as the order view counts them
-        const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => k.startsWith(`${key}:`)).length || 1 };
+        const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => tableKeyOfSeatKey(k) === key).length || 1 };
         wholeTables.set(t.id, { ...info, priceMmk: t.order.channel === 'DIRECT' ? null : mmk(line?.unitPriceMmk ?? 0n) });
       }
     }

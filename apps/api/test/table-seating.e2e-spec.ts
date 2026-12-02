@@ -381,6 +381,44 @@ run('Table seating: ticket types, assignments, counters', () => {
     expect(t).toEqual({ soldPlaces: 10 + 7, capacityPlaces: 134 + 50 + 1 });
   });
 
+  describe('a TABLE type on no table yet', () => {
+    it('is left out of place totals', async () => {
+      const ev = await ballroomEvent('Unassigned totals');
+      await prisma.ticketType.update({ where: { id: ev.x }, data: { quota: 5 } });
+      await assign(ev.id, [{ sectionKey: 'S', ticketTypeId: ev.r }]).expect(200);
+      const t = await prisma.$transaction((tx) => placeTotals(tx, ev.id));
+      // seated: S (20); Seat type (y) unseated, quota 1; the table type X (quota 5, no seats) counts nothing
+      expect(t).toEqual({ soldPlaces: 0, capacityPlaces: 20 + 1 });
+    });
+
+    it('reads remaining 0 in the event body, so the event can read sold out', async () => {
+      const ev = await ballroomEvent('Unassigned body');
+      await prisma.ticketType.update({ where: { id: ev.x }, data: { quota: 5 } });
+      await assign(ev.id, [{ sectionKey: 'S', ticketTypeId: ev.r }, { sectionKey: 'V', ticketTypeId: ev.y }]).expect(200);
+      await publish(ev.id);
+      let body = (await http.get(`/v1/events/${ev.id}`).expect(200)).body;
+      let byId = new Map<string, any>(body.ticketTypes.map((t: any) => [t.id, t]));
+      expect(byId.get(ev.x)).toMatchObject({ unit: 'TABLE', quota: 5, remaining: 0, seated: false });
+      expect(byId.get(ev.r).remaining).toBeGreaterThan(0);
+      expect(body.soldOut).toBe(false);
+      // every seat sold: sold out, though the table type still has quota
+      await claim(ev.id, 'S', '1', 'SOLD');
+      await claim(ev.id, 'S', '2', 'SOLD');
+      await prisma.eventSeat.updateMany({ where: { eventId: ev.id, sectionKey: 'V' }, data: { status: 'SOLD' } });
+      await recount(ev.id);
+      body = (await http.get(`/v1/events/${ev.id}`).expect(200)).body;
+      byId = new Map<string, any>(body.ticketTypes.map((t: any) => [t.id, t]));
+      expect(byId.get(ev.r).remaining).toBe(0);
+      expect(byId.get(ev.y).remaining).toBe(0);
+      expect(body.soldOut).toBe(true);
+      // once on tables it counts its tables again
+      await assign(ev.id, [{ sectionKey: 'S', ticketTypeId: ev.r }, { sectionKey: 'V', ticketTypeId: ev.y }, { sectionKey: 'T', ticketTypeId: ev.x }]).expect(200);
+      body = (await http.get(`/v1/events/${ev.id}`).expect(200)).body;
+      expect(body.ticketTypes.find((t: any) => t.id === ev.x)).toMatchObject({ quota: 12, remaining: 12, seated: true });
+      expect(body.soldOut).toBe(false);
+    });
+  });
+
   describe('no route moves part of a whole table', () => {
     /** Every seat of the event and its types' counters: a refusal must leave both exactly as they were. */
     const snapshot = async (eventId: string) => ({
@@ -910,6 +948,26 @@ run('Table seating: ticket types, assignments, counters', () => {
       expect(pv.body).toMatchObject({ valid: true, subtotalMmk: 320_000, discountMmk: 32_000, totalMmk: 288_000, discountSource: 'PROMO' });
       const o = await buy(ev.id, B, { seats, promoCode: 'TBL10' }).expect(201);
       expect(o.body).toMatchObject({ subtotalMmk: pv.body.subtotalMmk, discountMmk: pv.body.discountMmk, totalMmk: pv.body.totalMmk });
+    });
+
+    it('promo preview refuses part of a whole table, as checkout does', async () => {
+      const ev = await tablesEvent('Preview part');
+      await http.post(`${base(ev.id)}/promo-codes`).set(O).send({ code: 'PART10', kind: 'PERCENT', value: 10 }).expect(201);
+      const B = await login();
+      const part = (await keysOf(ev.id, 'T', '12')).slice(0, 3);
+      const pv = await http.post(`/v1/events/${ev.id}/promo-check`).set(B).send({ code: 'PART10', seats: part }).expect(409);
+      expect(pv.body).toMatchObject({ reasonCode: 'WHOLE_TABLE', tables: ['T:12'] });
+      const o = await buy(ev.id, B, { seats: part, promoCode: 'PART10' }).expect(409);
+      expect(o.body).toMatchObject({ reasonCode: 'WHOLE_TABLE', tables: ['T:12'] });
+    });
+
+    it('the per-person table limit refusal carries TABLE_LIMIT and the limit', async () => {
+      const ev = await tablesEvent('Table limit');
+      const B = await login();
+      await buy(ev.id, B, { seats: [...(await keysOf(ev.id, 'T', '11')), ...(await keysOf(ev.id, 'T', '12'))] }).expect(201);
+      const r = await buy(ev.id, B, { seats: await keysOf(ev.id, 'T', '10') }).expect(409);
+      expect(r.body).toMatchObject({ reasonCode: 'TABLE_LIMIT', limit: 2 });
+      expect(r.body.message).toBe('You already have 2 Table table(s); the limit is 2 per person');
     });
 
     it('best available offers whole tables nearest the stage', async () => {

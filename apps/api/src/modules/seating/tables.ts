@@ -8,6 +8,8 @@ import type { SeatState } from './best-available';
 import type { Layout, TableOutline } from './layout';
 
 export const tableKeyOf = (s: { sectionKey: string; rowLabel: string }) => `${s.sectionKey}:${s.rowLabel}`;
+/** The table key of a table place's seat key ("<section>:<label>:<n>"), for when its seat row is not at hand. */
+export const tableKeyOfSeatKey = (seatKey: string) => seatKey.slice(0, seatKey.lastIndexOf(':'));
 
 export type UnitSeat = { seatKey: string; sectionKey: string; rowLabel: string; unit: 'SEAT' | 'TABLE' | null };
 
@@ -100,7 +102,7 @@ export function tableInfo(layout: Layout): Map<string, TableInfo> {
   for (const sec of layout.sections) {
     if (sec.kind !== 'TABLES' || !sec.tables) continue;
     for (const t of sec.tables) {
-      const key = `${sec.key}:${t.label}`;
+      const key = tableKeyOf({ sectionKey: sec.key, rowLabel: t.label });
       out.set(key, { key, label: `${sec.name} · Table ${t.label}`, labelMy: `${sec.nameMy || sec.name} · စားပွဲ ${t.label}`, places: t.places });
     }
   }

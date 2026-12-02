@@ -135,7 +135,9 @@ export class EventsService implements OnModuleDestroy {
       basePriceMmk: mmk(t.priceMmk),
       nextPrice: next ? { priceMmk: mmk(next.priceMmk), startsAt: next.startsAt } : null,
       quota: t.quota,
-      remaining: Math.max(0, t.quota - t.sold - t.held - t.offered), // stock reserved for the waitlist is not for sale
+      // Stock reserved for the waitlist is not for sale; nor is a TABLE type on no table yet (it is sold only through
+      // the seat map, so an older app must not offer it by quantity, and the event can read sold out without it)
+      remaining: t.unit === 'TABLE' && t._count.eventSeats === 0 ? 0 : Math.max(0, t.quota - t.sold - t.held - t.offered),
       maxPerOrder: t.maxPerOrder,
       deliveryMode: t.deliveryMode,
       salesStartAt: t.salesStartAt,
@@ -605,7 +607,7 @@ export class EventsService implements OnModuleDestroy {
     const e = await this.prisma.event.findFirst({ where: { id, organizationId } });
     if (!e) throw new NotFoundException('Event not found');
     if (['CANCELLED', 'COMPLETED'].includes(e.status)) throw new ConflictException(`Event is already ${e.status}`);
-    const updated = await this.prisma.event.update({ where: { id }, data: { status: 'CANCELLED' }, include: staffInclude });
+    const updated = await this.prisma.event.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date() }, include: staffInclude });
     if (['PUBLISHED', 'ONGOING'].includes(e.status)) void this.notify.eventCancelled({ id, title: e.title, titleMy: e.titleMy, startsAt: e.startsAt });
     return this.toDto(updated, { full: true, staff: true });
   }

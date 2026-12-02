@@ -343,6 +343,8 @@ model Event {
   startsAt                 DateTime         @map("starts_at")
   endsAt                   DateTime         @map("ends_at")
   publishedAt              DateTime?        @map("published_at")
+  /// When the event was cancelled (null before this was recorded): a direct sale of an event cancelled before its start stays cancellable by the organizer.
+  cancelledAt              DateTime?        @map("cancelled_at") @db.Timestamptz(3)
   reminderSentAt           DateTime?        @map("reminder_sent_at") // day-before reminder sent
   salesMilestone           Int              @default(0) @map("sales_milestone") // organizer told: 1 = first paid order, 50 = half sold, 100 = sold out
   createdAt                DateTime         @default(now()) @map("created_at")
@@ -1213,6 +1215,7 @@ model EventSeat {
 
   @@unique([eventId, seatKey])
   @@index([eventId, status])
+  @@index([eventId, sectionKey, rowLabel]) // a table's places: the whole-table check and the table recount
   @@index([ticketTypeId])
   @@index([orderId])
   // waitlist_entry_id has a partial index (WHERE waitlist_entry_id IS NOT NULL) in migration

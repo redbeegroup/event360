@@ -282,7 +282,8 @@ export class DirectSalesController {
     @CurrentUser() u: AuthUser,
   ) {
     await this.access.assert(u, orgId, ORG_EDITORS);
-    return this.sales.cancel(orgId, id, orderId, dto.outcome, u.sub);
+    // The platform admin may cancel after the start too (a genuine mistake after the event); organizers may not
+    return this.sales.cancel(orgId, id, orderId, dto.outcome, u.sub, !!u.roles?.includes('PLATFORM_ADMIN'));
   }
 }
 

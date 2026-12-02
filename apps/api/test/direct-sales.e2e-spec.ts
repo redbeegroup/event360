@@ -5,7 +5,7 @@
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { randomBytes, randomInt } from 'crypto';
+import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import request from 'supertest';
@@ -13,9 +13,10 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
 import { NotifyService } from '../src/modules/notifications/notify.service';
-import { SmsService } from '../src/modules/notifications/sms.service';
+import { loggedSmsNumber, SmsService } from '../src/modules/notifications/sms.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { TicketTokenService } from '../src/modules/tickets/ticket-token.service';
+import { uniquePhone } from './unique-phone';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(120_000);
@@ -38,7 +39,7 @@ run('Direct sales', () => {
     const r = await http.post(`/v1/auth/invitations/${url.split('/invite/')[1]}/accept`).send({ password: 'password-12345', displayName }).expect(200);
     return bearer(r.body.accessToken as string);
   }
-  const newPhone = () => `09${randomInt(700_000_000, 799_999_999)}`;
+  const newPhone = uniquePhone;
   async function login(phone = newPhone()): Promise<H> {
     const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.devCode }).expect(200);
@@ -383,7 +384,7 @@ run('Direct sales', () => {
         expect(inbox[0].body).toContain('5 tickets');
         expect(inbox[0].bodyMy).toBeTruthy();
         expect(send.mock.calls.filter(([to]) => to === buyer.phone)).toHaveLength(0);
-        expect(await prisma.smsLog.count({ where: { createdAt: { gte: t0 }, to: { endsWith: buyer.phone!.slice(-4) } } })).toBe(0);
+        expect(await prisma.smsLog.count({ where: { createdAt: { gte: t0 }, to: loggedSmsNumber(buyer.phone!) } })).toBe(0);
       } finally {
         toUsers.mockRestore();
         send.mockRestore();
@@ -873,8 +874,9 @@ run('Direct sales', () => {
       expect((await cancel(ev, a.body.orderId, 'ON_HOLD').expect(409)).body.reasonCode).toBe('EVENT_STARTED');
       expect(await prisma.ticket.count({ where: { orderId: a.body.orderId, status: 'VALID' } })).toBe(1);
       expect((await ledgerOf(a.body.orderId)).filter((l) => l.refType === 'direct_sale_fee_void')).toHaveLength(0);
-      // cancelled (even after its start): still cancellable; back on sale means freed, never kept for the waiting list
-      await prisma.event.update({ where: { id: ev.id }, data: { status: 'CANCELLED', startsAt: new Date(Date.now() - 60_000) } });
+      // cancelled before its start (the start has passed since): still cancellable; back on sale means freed, never
+      // kept for the waiting list
+      await prisma.event.update({ where: { id: ev.id }, data: { status: 'CANCELLED', cancelledAt: new Date(Date.now() - 120_000), startsAt: new Date(Date.now() - 60_000) } });
       const W = await login();
       await prisma.waitlistEntry.create({ data: { ticketTypeId: ev.r, userId: (await userOf(W.phone)).id, quantity: 2 } });
       await cancel(ev, a.body.orderId, 'ON_SALE').expect(200);
@@ -1001,6 +1003,80 @@ run('Direct sales', () => {
       // another direct sale
       await record(ev, sale(['S:1:3'])).expect(201);
       expect(await statuses(ev.id, ['S:1:3'])).toEqual(['SOLD']);
+    });
+  });
+
+  describe('after the event', () => {
+    const cancelEvent = (ev: Ev) => http.post(`/v1/organizations/${ev.org.orgId}/events/${ev.id}/cancel`).set(ev.org.O).expect(200);
+    const voids = async (orderId: string) => (await ledgerOf(orderId)).filter((l) => l.refType === 'direct_sale_fee_void');
+    async function feeSale(title: string) {
+      const org = await makeOrg();
+      await setRate(org, 500);
+      const ev = await ballroomEvent(org, title);
+      const r = await record(ev, sale(['S:1:1'], { expectedFeeMmk: 500 })).expect(201);
+      return { ev, orderId: r.body.orderId as string };
+    }
+
+    it('cancelling the event after its start does not let the organizer undo a sale (and its fee)', async () => {
+      const { ev, orderId } = await feeSale('Late cancel');
+      await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
+      await cancelEvent(ev);
+      const e = await prisma.event.findUniqueOrThrow({ where: { id: ev.id } });
+      expect(e.status).toBe('CANCELLED');
+      expect(e.cancelledAt!.getTime()).toBeGreaterThan(e.startsAt.getTime());
+      for (const h of [ev.org.O, ev.org.M]) expect((await cancel(ev, orderId, 'ON_SALE', h).expect(409)).body.reasonCode).toBe('EVENT_STARTED');
+      expect(await voids(orderId)).toHaveLength(0);
+      expect(await prisma.ticket.count({ where: { orderId, status: 'VALID' } })).toBe(1);
+      // a cancelled event with no recorded cancel time counts as cancelled after its start
+      await prisma.event.update({ where: { id: ev.id }, data: { cancelledAt: null } });
+      expect((await cancel(ev, orderId, 'ON_HOLD').expect(409)).body.reasonCode).toBe('EVENT_STARTED');
+      expect(await voids(orderId)).toHaveLength(0);
+    });
+
+    it('an event cancelled before its start: the organizer can still cancel its sales after the start, the fee comes back once', async () => {
+      const { ev, orderId } = await feeSale('Early cancel');
+      await cancelEvent(ev);
+      // time passes: the start (and the cancel before it) move into the past together
+      const e = await prisma.event.findUniqueOrThrow({ where: { id: ev.id } });
+      const shift = e.startsAt.getTime() - (Date.now() - 60_000);
+      await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(e.startsAt.getTime() - shift), cancelledAt: new Date(e.cancelledAt!.getTime() - shift) } });
+      const [a, b] = await Promise.all([cancel(ev, orderId, 'ON_SALE'), cancel(ev, orderId, 'ON_SALE')]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      expect(await voids(orderId)).toHaveLength(2);
+      const net = (await ledgerOf(orderId)).filter((l) => l.account === `organizer_payable:${ev.org.orgId}`).reduce((s, l) => s + l.creditMmk - l.debitMmk, 0n);
+      expect(net).toBe(0n);
+    });
+
+    it('the platform admin can cancel a direct sale after the start; the audit row says so', async () => {
+      const { ev, orderId } = await feeSale('Admin cancel');
+      await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
+      expect((await cancel(ev, orderId, 'ON_SALE').expect(409)).body.reasonCode).toBe('EVENT_STARTED');
+      const r = await cancel(ev, orderId, 'ON_HOLD', A).expect(200);
+      expect(r.body).toMatchObject({ status: 'CANCELLED', cancelOutcome: 'ON_HOLD' });
+      expect(await voids(orderId)).toHaveLength(2);
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: orderId, action: 'direct_sale.cancel' } });
+      expect(audit.actorId).toBe(adminId);
+      expect(audit.data).toMatchObject({ byPlatformAdmin: true, outcome: 'ON_HOLD' });
+      // and on a completed or cancelled-after-start event too
+      const other = await feeSale('Admin cancel 2');
+      await prisma.event.update({ where: { id: other.ev.id }, data: { startsAt: new Date(Date.now() - 60_000), status: 'COMPLETED' } });
+      await cancel(other.ev, other.orderId, 'ON_SALE', A).expect(200);
+      // an organizer's cancel row has no such key
+      const own = await feeSale('Own cancel');
+      await cancel(own.ev, own.orderId, 'ON_SALE').expect(200);
+      const ownAudit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: own.orderId, action: 'direct_sale.cancel' } });
+      expect(ownAudit.data).not.toHaveProperty('byPlatformAdmin');
+    });
+
+    it('recording a direct sale once the event has ended is refused', async () => {
+      const ev = await ballroomEvent(main, 'Ended');
+      await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 3 * 3600e3), endsAt: new Date(Date.now() - 60_000) } });
+      expect((await record(ev, sale(['S:1:1'])).expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+      expect((await preview(ev, sale(['S:1:1'])).expect(409)).body.reasonCode).toBe('EVENT_ENDED');
+      expect(await statuses(ev.id, ['S:1:1'])).toEqual(['AVAILABLE']);
+      // started but not ended: still recorded
+      await prisma.event.update({ where: { id: ev.id }, data: { endsAt: new Date(Date.now() + 3600e3) } });
+      await record(ev, sale(['S:1:1'])).expect(201);
     });
   });
 });

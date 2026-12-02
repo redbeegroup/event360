@@ -22,7 +22,7 @@ import { listByDefaultIfDue } from '../community/listing';
 import { EventSeatsService } from '../seating/event-seats.service';
 import { claimSeats, SEATED_TX, shareLockEvent, refundSeats, releaseSeats, sellSeats, unclaimSeats } from '../seating/seat-claims';
 import { assertWholeTables, wholeTableGaps } from '../seating/table-rule';
-import { groupSeatLines, MAX_ORDER_PLACES, MAX_ROW_PLACES, SeatLine, tableKeyOf, TableInfo } from '../seating/tables';
+import { groupSeatLines, MAX_ORDER_PLACES, MAX_ROW_PLACES, SeatLine, tableKeyOf, tableKeyOfSeatKey, TableInfo } from '../seating/tables';
 import { commission, pickRule } from './fee';
 import { chooseDiscount, currentPrice, priceView } from './pricing';
 import { applyPromo, normalizeCode } from './promo';
@@ -425,7 +425,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         // Per person: tables bought for a whole-table line, tickets held otherwise
         const already = wholeTable ? await tablesBoughtOrPending(tx, userId, tt.id, now) : await ownedOrPending(tx, userId, tt.id, now);
         if (already + quantity > tt.maxPerOrder) {
-          throw new ConflictException(`You already have ${already} ${tt.name} ${wholeTable ? 'table' : 'ticket'}(s); the limit is ${tt.maxPerOrder} per person`);
+          const message = `You already have ${already} ${tt.name} ${wholeTable ? 'table' : 'ticket'}(s); the limit is ${tt.maxPerOrder} per person`;
+          throw new ConflictException(wholeTable ? { message, reasonCode: 'TABLE_LIMIT', limit: tt.maxPerOrder } : message);
         }
         if (seatKeys.length) continue; // seats are claimed below; their counters follow event_seats
         // An offer's line moves its quantity from `offered` (reserved for it) to held/sold; others take public stock
@@ -489,12 +490,18 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   /** What a code would take off (checkout preview; nothing is reserved). */
   async previewPromo(eventId: string, code: string, items: OrderItemInput[], seats: string[] = []) {
     if (!items.length && !seats.length) throw new BadRequestException('Choose at least one ticket');
-    // Seats are read and grouped exactly as at checkout (same caps): one ticket each of the type assigned to them, a
-    // whole table per table; a TABLE type is never priced by quantity
+    // Seats are read and grouped exactly as at checkout (same caps, and part of a whole table refused the same way,
+    // 409 WHOLE_TABLE): one ticket each of the type assigned to them, a whole table per table; a TABLE type is never
+    // priced by quantity
     const types = await this.prisma.ticketType.findMany({ where: { eventId }, include: { priceSteps: true } });
     refuseTableItems(types, new Set(items.map((i) => i.ticketTypeId)));
     const keys = [...new Set(seats)];
-    const { seatLines } = keys.length ? await readSeatLines(this.prisma, eventId, keys, new Map(types.map((t) => [t.id, t.unit]))) : { seatLines: [] as SeatLine[] };
+    const hasTables = types.some((t) => t.unit === 'TABLE');
+    const { seatLines } = keys.length
+      ? await readSeatLines(this.prisma, eventId, keys, new Map(types.map((t) => [t.id, t.unit])), async () => {
+          if (hasTables) await assertWholeTables(this.prisma, eventId, keys);
+        })
+      : { seatLines: [] as SeatLine[] };
     const wanted = [...items.map((i) => ({ ...i, wholeTable: false })), ...seatLines];
     const now = new Date();
     const lines = wanted.map((i) => {
@@ -600,8 +607,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       const out = new Map<string, TableInfo>();
       for (const k of seatKeys) {
         const s = labels.get(k);
-        const key = s ? tableKeyOf(s) : k.slice(0, k.lastIndexOf(':'));
-        if (!out.has(key)) out.set(key, tables.get(key) ?? { key, label: key, labelMy: key, places: seatKeys.filter((x) => x.startsWith(`${key}:`)).length });
+        const key = s ? tableKeyOf(s) : tableKeyOfSeatKey(k);
+        if (!out.has(key)) out.set(key, tables.get(key) ?? { key, label: key, labelMy: key, places: seatKeys.filter((x) => tableKeyOfSeatKey(x) === key).length });
       }
       return [...out.values()];
     };

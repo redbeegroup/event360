@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { reserveAvailableSeats } from '../waitlist/waitlist-stock';
 import { aisleKeys, bestAvailable, stageCentre } from './best-available';
 import { expandSeats, ExpandedSeat, expandTables, Layout, TableOutline } from './layout';
-import { bestTables, TableInfo, tableInfo } from './tables';
+import { bestTables, TableInfo, tableInfo, tableKeyOf } from './tables';
 import { SeatMapsService } from './seat-maps.service';
 
 export interface AssignmentRule {
@@ -230,7 +230,7 @@ export class EventSeatsService {
       if (sec.kind !== 'TABLES') continue;
       const whole = rules.find((r) => r.sectionKey === sec.key && r.rowLabel == null)?.ticketTypeId ?? null;
       for (const t of sec.tables ?? []) {
-        out.set(`${sec.key}:${t.label}`, rules.find((r) => r.sectionKey === sec.key && r.rowLabel === t.label)?.ticketTypeId ?? whole);
+        out.set(tableKeyOf({ sectionKey: sec.key, rowLabel: t.label }), rules.find((r) => r.sectionKey === sec.key && r.rowLabel === t.label)?.ticketTypeId ?? whole);
       }
     }
     return out;
@@ -248,7 +248,7 @@ export class EventSeatsService {
       where: { eventId, sectionKey: { in: layout.sections.filter((s) => s.kind === 'TABLES').map((s) => s.key) }, status: { in: ['CHECKOUT_HOLD', 'GUEST_HOLD', 'WAITLIST_HOLD', 'SOLD'] } },
       select: { sectionKey: true, rowLabel: true },
     });
-    const tables = [...new Set(busy.map((b) => `${b.sectionKey}:${b.rowLabel}`).filter((k) => changed.has(k)))].sort();
+    const tables = [...new Set(busy.map(tableKeyOf).filter((k) => changed.has(k)))].sort();
     if (tables.length) throw new ConflictException({ message: 'A table that is held or sold keeps its ticket type', reasonCode: 'TABLE_IN_USE', tables });
   }
 

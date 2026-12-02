@@ -1,15 +1,16 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { DirectSaleMethod } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { maskPhone, mmk } from '../../common/util';
-import { normalizeMyanmarPhone, upsertUserByPhone } from '../auth/phone';
+import { normalizeMyanmarPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { directSaleFee } from '../payments/fee';
 import { ACC, journal } from '../payments/ledger';
 import { currentPrice } from '../payments/pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventSeatsService } from './event-seats.service';
-import { CURRENT_RULE_TYPE, returnSeatsToSale, SEATED_TX } from './seat-claims';
+import { CURRENT_RULE_TYPE, returnSeatsToSale, SEATED_TX, sellSeats } from './seat-claims';
 import { assertWholeTables } from './table-rule';
 import { groupSeatLines, SeatLine } from './tables';
 
@@ -86,22 +87,32 @@ export class DirectSalesService {
   /**
    * The event, this organization's (404), with a seat map. `lock`: FOR UPDATE (the writes); without it a plain read
    * (the checks a request passes before anything is written, and the dry run).
-   * `for: 'record'`: refused once CANCELLED or COMPLETED (EVENT_ENDED). `for: 'cancel'`: refused once the event has
-   * started or is COMPLETED (EVENT_STARTED: people may already be inside on those tickets); a CANCELLED event stays
-   * cancellable, so the organizer can undo sales (and their fees) after cancelling it.
+   * `for: 'record'`: refused once CANCELLED or COMPLETED, or once it has ended (EVENT_ENDED; nothing marks an event
+   * COMPLETED on its own). `for: 'cancel'` (EVENT_STARTED, people may already be inside on those tickets): the
+   * organizer may cancel only before the start, or on an event that was cancelled before its start (so cancelling
+   * the event afterwards does not undo a fee); an event cancelled with no recorded time counts as cancelled after.
+   * The platform admin (`asAdmin`) may cancel at any time: the way out for a genuine mistake after the event.
    */
-  private async eventFor(tx: Tx, orgId: string, eventId: string, use: 'record' | 'cancel', lock: boolean) {
+  private async eventFor(tx: Tx, orgId: string, eventId: string, use: 'record' | 'cancel', lock: boolean, asAdmin = false) {
     const rows = lock
       ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${eventId}::uuid AND organization_id = ${orgId}::uuid FOR UPDATE`
       : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${eventId}::uuid AND organization_id = ${orgId}::uuid`;
     if (!rows.length) throw new NotFoundException('Event not found');
     const e = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
     if (!e.seatMapVersionId) throw new ConflictException({ message: 'This event has no seat map', reasonCode: 'NO_SEAT_MAP' });
+    const now = new Date();
     if (use === 'record' && ['CANCELLED', 'COMPLETED'].includes(e.status)) throw new ConflictException({ message: `Event is already ${e.status}`, reasonCode: 'EVENT_ENDED' });
-    if (use === 'cancel' && e.status !== 'CANCELLED' && (e.status === 'COMPLETED' || e.startsAt <= new Date())) {
+    if (use === 'record' && e.endsAt <= now) throw new ConflictException({ message: 'The event has ended', reasonCode: 'EVENT_ENDED' });
+    if (use === 'cancel' && !asAdmin && !DirectSalesService.organizerMayCancel(e, now)) {
       throw new ConflictException({ message: 'The event has started; a direct sale can no longer be cancelled', reasonCode: 'EVENT_STARTED' });
     }
     return e;
+  }
+
+  /** Before the start (never once COMPLETED), or the event was cancelled before its start (a recorded time; none counts as after). */
+  private static organizerMayCancel(e: { status: string; startsAt: Date; cancelledAt: Date | null }, now: Date): boolean {
+    if (e.status !== 'COMPLETED' && e.startsAt > now) return true;
+    return e.status === 'CANCELLED' && !!e.cancelledAt && e.cancelledAt < e.startsAt;
   }
 
   /** Event, seats, listed price and fee of a sale; then the previewed-fee check (unless a dry run). Writes nothing. */
@@ -212,14 +223,19 @@ export class DirectSalesService {
         const got = new Set(claimed.map((r) => r.seat_key));
         throw taken('Some seats are not available', keys.filter((k) => !got.has(k)), 'SEATS_NOT_AVAILABLE');
       }
-      for (const l of lines) {
-        for (const k of l.seatKeys) {
-          const s = found.get(k)!;
-          const t = await tx.ticket.create({ data: { orderId: order.id, ticketTypeId: l.ticketTypeId, holderUserId: buyerId!, seatKey: k, seatLabel: s.label, seatLabelMy: s.labelMy } });
-          const n = await tx.eventSeat.updateMany({ where: { id: s.id, orderId: order.id, status: 'SOLD', ticketId: null }, data: { ticketId: t.id } });
-          if (n.count !== 1) throw taken('Some seats are not available', [k], 'SEATS_NOT_AVAILABLE');
-        }
-      }
+      // One ticket per place, written at once (as checkout's issueTickets), then each seat gets its ticket in one update
+      const ticketIds = new Map<string, string>();
+      await tx.ticket.createMany({
+        data: lines.flatMap((l) =>
+          l.seatKeys.map((k) => {
+            const s = found.get(k)!;
+            const id = randomUUID();
+            ticketIds.set(k, id);
+            return { id, orderId: order.id, ticketTypeId: l.ticketTypeId, holderUserId: buyerId, seatKey: k, seatLabel: s.label, seatLabelMy: s.labelMy };
+          }),
+        ),
+      });
+      await sellSeats(tx, order.id, ticketIds);
       // Direct-sale places count as sold (they are taken), never as revenue
       await this.seats.recountTicketTypes(tx, eventId, [...new Set(lines.map((l) => l.ticketTypeId))]);
       await tx.directSale.create({
@@ -247,9 +263,10 @@ export class DirectSalesService {
     return this.view(out.orderId);
   }
 
-  async cancel(orgId: string, eventId: string, orderId: string, outcome: DirectSaleOutcome, actorId: string): Promise<DirectSaleView> {
+  /** `asAdmin`: the platform admin, who may cancel at any time (eventFor); the audit row then says so. */
+  async cancel(orgId: string, eventId: string, orderId: string, outcome: DirectSaleOutcome, actorId: string, asAdmin = false): Promise<DirectSaleView> {
     const holders = await this.prisma.$transaction(async (tx) => {
-      const e = await this.eventFor(tx, orgId, eventId, 'cancel', true);
+      const e = await this.eventFor(tx, orgId, eventId, 'cancel', true, asAdmin);
       const ds = await tx.directSale.findFirst({ where: { orderId, eventId } });
       if (!ds) throw new NotFoundException({ message: 'Direct sale not found', reasonCode: 'DIRECT_SALE_NOT_FOUND' });
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
@@ -296,7 +313,7 @@ export class DirectSalesService {
       // The frozen fee comes back, once (the order row lock and the status check above)
       if (ds.feeMmk > 0n) await journal(tx, 'direct_sale_fee_void', orderId, [{ account: ACC.commission, debit: ds.feeMmk }, { account: ACC.payable(orgId), credit: ds.feeMmk }]);
       await tx.auditLog.create({
-        data: { actorId, action: 'direct_sale.cancel', entityType: 'order', entityId: orderId, data: { organizationId: orgId, eventId, outcome, feeMmk: mmk(ds.feeMmk), places: keys.length } },
+        data: { actorId, action: 'direct_sale.cancel', entityType: 'order', entityId: orderId, data: { organizationId: orgId, eventId, outcome, feeMmk: mmk(ds.feeMmk), places: keys.length, ...(asAdmin ? { byPlatformAdmin: true } : {}) } },
       });
       return [...new Set(voided.map((t) => t.holder))];
     }, SEATED_TX);

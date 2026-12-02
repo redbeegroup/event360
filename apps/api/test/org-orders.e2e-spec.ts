@@ -4,11 +4,13 @@
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { randomBytes, randomInt, randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/modules/auth/auth.service';
+import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { uniquePhone } from './unique-phone';
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(120_000);
@@ -32,7 +34,7 @@ run('Organizer orders', () => {
     return bearer(r.body.accessToken as string);
   }
   async function makeUser(displayName: string | null) {
-    const phone = `+959${randomInt(700_000_000, 799_999_999)}`;
+    const phone = normalizeMyanmarPhone(uniquePhone())!;
     const u = await prisma.user.create({ data: { phone, displayName } });
     return { id: u.id, phone };
   }

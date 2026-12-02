@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { PrismaService } from '../prisma/prisma.service';
 import { placeTotals } from '../seating/place-totals';
 import { FcmClient } from './fcm';
@@ -456,14 +457,14 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   async dailyFigures(day: string): Promise<Map<string, { orders: number; tickets: number; revenue: bigint }>> {
     const from = new Date(`${day}T00:00:00.000Z`).getTime() - MMT_MS;
     const orders = await this.prisma.order.findMany({
-      where: { status: { in: ['PAID', 'CONFIRMED'] }, channel: { notIn: ['COMP', 'DIRECT'] }, createdAt: { gte: new Date(from), lt: new Date(from + 86400e3) } },
+      where: { status: { in: ['PAID', 'CONFIRMED'] }, channel: { notIn: NOT_REVENUE }, createdAt: { gte: new Date(from), lt: new Date(from + 86400e3) } },
       select: { totalMmk: true, event: { select: { organizationId: true } }, items: { select: { quantity: true, seatKeys: true } } },
     });
     const byOrg = new Map<string, { orders: number; tickets: number; revenue: bigint }>();
     for (const o of orders) {
       const a = byOrg.get(o.event.organizationId) ?? { orders: 0, tickets: 0, revenue: 0n };
       a.orders++;
-      a.tickets += o.items.reduce((s, i) => s + (i.seatKeys.length || i.quantity), 0);
+      a.tickets += o.items.reduce((s, i) => s + linePlaces(i), 0);
       a.revenue += o.totalMmk;
       byOrg.set(o.event.organizationId, a);
     }

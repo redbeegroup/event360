@@ -4,6 +4,7 @@ import type { PayoutMethod } from '@prisma/client';
 import { mmk } from '../../common/util';
 import { PrismaService } from '../prisma/prisma.service';
 import { ACC, journal } from './ledger';
+import { NOT_REVENUE } from './revenue';
 
 export const PAYOUT_METHODS: PayoutMethod[] = ['BANK', 'KBZPAY', 'WAVEPAY', 'CASH', 'OTHER'];
 const PAYOUT_REFS = ['payout', 'payout_void'];
@@ -100,7 +101,7 @@ export async function orgFigures(prisma: PrismaService | Prisma.TransactionClien
   const evWhere: Prisma.EventWhereInput = orgId ? { organizationId: orgId } : { organizationId: { in: [...out.keys()] } };
   const events = await prisma.event.findMany({ where: evWhere, select: { id: true, title: true, titleMy: true, organizationId: true } });
   const eventIds = events.map((e) => e.id);
-  const base = { eventId: { in: eventIds }, totalMmk: { gt: 0n }, channel: { notIn: ['COMP', 'DIRECT'] } } satisfies Prisma.OrderWhereInput;
+  const base = { eventId: { in: eventIds }, totalMmk: { gt: 0n }, channel: { notIn: NOT_REVENUE } } satisfies Prisma.OrderWhereInput;
   const sales = await prisma.order.groupBy({
     by: ['eventId'],
     where: { ...base, status: { in: ['PAID', 'REFUNDED'] } },
