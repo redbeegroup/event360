@@ -588,7 +588,10 @@ run('Sharing: sending', () => {
     const before = await ticket(t1.id);
     const tr = await ctx.http.post(`/v1/me/tickets/${t1.id}/transfer`).set(G1.h).send({ phone: uniquePhone() }).expect(409);
     expect(tr.body.reasonCode).toBe('HOSTED_PLACE');
-    expect((await ctx.http.post(`/v1/me/tickets/${t1.id}/cancel`).set(G1.h).expect(409)).body.reasonCode).toBe('HOSTED_PLACE');
+    expect(tr.body.message).toBe("This place was sent to you by a host. You can't pass it on.");
+    const cn = await ctx.http.post(`/v1/me/tickets/${t1.id}/cancel`).set(G1.h).expect(409);
+    expect(cn.body.reasonCode).toBe('HOSTED_PLACE');
+    expect(cn.body.message).toBe('This place was sent to you by a host. Only they can take it back.');
     expect((await send(G1, ev.eventId, [{ ticketId: t1.id, phone: uniquePhone() }]).expect(409)).body.reasonCode).toBe('PLACE_NOT_SENDABLE');
     // The host does not hold it any more: the ordinary routes do not know it for them
     await ctx.http.post(`/v1/me/tickets/${t1.id}/transfer`).set(B.h).send({ phone: uniquePhone() }).expect(404);
@@ -1103,6 +1106,27 @@ run('Sharing: views', () => {
     const one = (await ctx.http.get(`/v1/me/tickets/${T.places[0]}`).set(G1.h).expect(200)).body;
     expect(one.host.name).toBe(maskPhone(T.host.user.phone));
     expect(one.wholeTable.priceMmk).toBeNull();
+  });
+
+  it("the table's price is shown only to the person who bought it", async () => {
+    const T = await ctx.tableEvent();
+    const [G1, G2] = [await ctx.login(), await ctx.login()];
+    const orderId = (await ticket(T.places[0])).orderId;
+    await ctx.prisma.order.update({ where: { id: orderId }, data: { channel: 'APP' } });
+    await ctx.prisma.orderItem.updateMany({ where: { orderId }, data: { unitPriceMmk: 300_000n } });
+    const price = async (u: H, id: string) => (await mine(u)).find((x) => x.id === id).wholeTable.priceMmk;
+    expect(await price(T.host, T.places[0])).toBe(300_000);
+    // a guest holding a hosted place
+    await sendOne(T.host, T.eventId, T.places[0], G1);
+    expect(await price(G1, T.places[0])).toBeNull();
+    // the receiver after giving the place away fully
+    await act(T.host, T.eventId, T.places[0], 'release').expect(200);
+    expect(await price(G1, T.places[0])).toBeNull();
+    // the receiver of an ordinary transfer of a table place
+    await ctx.http.post(`/v1/me/tickets/${T.places[1]}/transfer`).set(T.host.h).send({ phone: G2.user.phone }).expect(200);
+    expect(await price(G2, T.places[1])).toBeNull();
+    // the buyer's own places that were not passed on still show it
+    expect(await price(T.host, T.places[2])).toBe(300_000);
   });
 
   it("responses without sharing keep today's keys", async () => {

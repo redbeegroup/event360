@@ -92,7 +92,7 @@ export class TicketsService {
       orderBy: { createdAt: 'desc' },
       include: {
         host: { select: { displayName: true, phone: true } },
-        order: { select: { totalMmk: true, channel: true, items: { select: { ticketTypeId: true, unitPriceMmk: true, seatKeys: true } } } },
+        order: { select: { userId: true, totalMmk: true, channel: true, items: { select: { ticketTypeId: true, unitPriceMmk: true, seatKeys: true } } } },
         ticketType: {
           include: { event: { include: { venue: true, organization: { select: { name: true } } } } },
         },
@@ -130,7 +130,8 @@ export class TicketsService {
         const line = t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId && i.seatKeys.includes(t.seatKey!)) ?? t.order.items.find((i) => i.ticketTypeId === t.ticketTypeId);
         // Without the table in the layout: its places on the order line, as the order view counts them
         const info = byEvent.get(eventId)!.get(key) ?? { key, label: key, labelMy: key, places: (line?.seatKeys ?? []).filter((k) => tableKeyOfSeatKey(k) === key).length || 1 };
-        wholeTables.set(t.id, { ...info, priceMmk: t.order.channel === 'DIRECT' || t.hostUserId ? null : mmk(line?.unitPriceMmk ?? 0n) });
+        wholeTables.set(t.id, { ...info, // The table's price is the buyer's: nobody who received the place (hosted, given away, passed on) sees it
+        priceMmk: t.order.channel === 'DIRECT' || t.holderUserId !== t.order.userId ? null : mmk(line?.unitPriceMmk ?? 0n) });
       }
     }
     return rows.map((t) => {
@@ -195,8 +196,9 @@ export class TicketsService {
   static readonly MAX_TRANSFERS = 3;
 
   /** The refusal of a ticket held from a host, on the ordinary transfer and cancel routes. */
-  private static hostedPlace() {
-    return new ConflictException({ message: 'This place was sent to you by its host; only the host can pass it on', reasonCode: 'HOSTED_PLACE' });
+  private static hostedPlace(route: 'transfer' | 'cancel') {
+    const message = route === 'cancel' ? 'This place was sent to you by a host. Only they can take it back.' : "This place was sent to you by a host. You can't pass it on.";
+    return new ConflictException({ message, reasonCode: 'HOSTED_PLACE' });
   }
 
   /**
@@ -245,7 +247,7 @@ export class TicketsService {
   async cancel(userId: string, ticketId: string) {
     const t = await this.prisma.ticket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, totalMmk: true, channel: true, promoCodeId: true } }, ticketType: { include: { event: true } } } });
     if (!t || t.holderUserId !== userId) throw new NotFoundException('Ticket not found');
-    if (t.hostUserId) throw TicketsService.hostedPlace();
+    if (t.hostUserId) throw TicketsService.hostedPlace('cancel');
     const e = t.ticketType.event;
     const why = TicketsService.cancelBlock(t, t.order, e, t.ticketType.unit);
     if (why) throw new ConflictException(why);
@@ -295,7 +297,7 @@ export class TicketsService {
       include: { ticketType: { include: { event: true } }, holder: { select: { phone: true, displayName: true } } },
     });
     if (!t || t.holderUserId !== userId) throw new NotFoundException('Ticket not found');
-    if (t.hostUserId) throw TicketsService.hostedPlace();
+    if (t.hostUserId) throw TicketsService.hostedPlace('transfer');
     const e = t.ticketType.event;
     if (t.isComplimentary) throw new ConflictException("Guest tickets can't be transferred");
     if (t.status !== 'VALID') throw new ConflictException(t.status === 'CHECKED_IN' ? 'This ticket has already been used' : 'This ticket can no longer be transferred');
