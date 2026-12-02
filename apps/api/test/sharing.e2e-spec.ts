@@ -10,6 +10,7 @@ import { maskPhone } from '../src/common/util';
 import { expandTables } from '../src/modules/seating/layout';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { SmsService } from '../src/modules/notifications/sms.service';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
 import { uniquePhone } from './unique-phone';
 
@@ -691,20 +692,36 @@ run('Sharing: sending', () => {
     await act(T.host, T.eventId, p1, 'release').expect(200);
   });
 
-  it('send-to the same guest is a no-op refusal', async () => {
+  // Task 5 (named change): a different name for the same guest is now a rename; the same name stays SAME_GUEST
+  it('send-to the same guest: the same name is a no-op refusal, a new name renames', async () => {
     const T = await ctx.tableEvent();
     const G1 = await ctx.login();
     const p = T.places[0];
     await sendOne(T.host, T.eventId, p, G1, 'Ko Aung');
+    await ctx.notify.idle();
     const before = await ticket(p);
     const rowsBefore = await ctx.prisma.ticketTransfer.count({ where: { ticketId: p } });
-    // typed another way (Myanmar digits, +95) it is still the same number
+    const noticesBefore = await ctx.prisma.notification.count({ where: { userId: G1.user.id } });
+    const daily = async () => [await counter(`places_sent:all:${T.host.user.id}`), await counter(`place_changes:all:${T.host.user.id}`)];
+    const dailyBefore = await daily();
+    // typed another way (Myanmar digits, +95) it is still the same number; the same name, or no name: nothing to do
     for (const phone of [G1.phone, myanmar(G1.phone), G1.user.phone!]) {
-      const r = await act(T.host, T.eventId, p, 'send-to', { phone, name: 'Someone' }).expect(409);
+      const r = await act(T.host, T.eventId, p, 'send-to', { phone, name: ' Ko Aung ' }).expect(409);
       expect(r.body.reasonCode).toBe('SAME_GUEST');
     }
+    expect((await act(T.host, T.eventId, p, 'send-to', { phone: G1.phone }).expect(409)).body.reasonCode).toBe('SAME_GUEST');
     expect(await ticket(p)).toEqual(before);
+    // another name: only the typed name changes (no QR change, no history row, no notice, not counted today)
+    const r = await act(T.host, T.eventId, p, 'send-to', { phone: myanmar(G1.phone), name: 'Someone', alsoText: true }).expect(200);
+    expect(r.body).toEqual({ ok: true });
+    await ctx.notify.idle();
+    expect(await ticket(p)).toEqual({ ...before, shareName: 'Someone' });
     expect(await ctx.prisma.ticketTransfer.count({ where: { ticketId: p } })).toBe(rowsBefore);
+    expect(await ctx.prisma.notification.count({ where: { userId: G1.user.id } })).toBe(noticesBefore);
+    expect(await daily()).toEqual(dailyBefore);
+    // an empty name clears it
+    await act(T.host, T.eventId, p, 'send-to', { phone: G1.phone, name: '' }).expect(200);
+    expect(await ticket(p)).toEqual({ ...before, shareName: null });
   });
 
   it('take-back and send-to are refused once the event has ended', async () => {
@@ -817,7 +834,10 @@ run('Sharing: views', () => {
     await sendOne(T.host, T.eventId, gone, G4, 'Ma Hla');
     await act(T.host, T.eventId, gone, 'release').expect(200);
 
+    // Task 5 (named change): texts are off here (SMS not configured), so the text fields are 0 by rule, not a stub
+    const sms = jest.spyOn(ctx.app.get(SmsService), 'settingsConfig').mockResolvedValue(null);
     const r = (await view(T.host, T.eventId).expect(200)).body;
+    sms.mockRestore();
     expect(Object.keys(r).sort()).toEqual(['event', 'places', 'tables', 'textsLeftToday', 'textsPerPlace']);
     expect(r.event).toMatchObject({ id: T.eventId });
     expect(Object.keys(r.event).sort()).toEqual(['endsAt', 'id', 'slug', 'startsAt', 'status', 'title', 'titleMy']);
@@ -953,6 +973,21 @@ run('Sharing: views', () => {
     await ctx.prisma.event.update({ where: { id: B.eventId }, data: { startsAt: new Date(Date.now() + 2 * 86400e3), endsAt: new Date(Date.now() + 2 * 86400e3 + 3600e3) } });
     const ids = ((await ctx.http.get('/v1/me/places').set(host.h).expect(200)).body as any[]).map((x) => x.eventId);
     expect(ids).toEqual([B.eventId, A.eventId]);
+  });
+
+  it('events: upcoming and live first (soonest first), then recently ended (latest first)', async () => {
+    const all = [await ctx.tableEvent(), await ctx.tableEvent(), await ctx.tableEvent(), await ctx.tableEvent(), await ctx.tableEvent()];
+    const host = all[0].host;
+    await ctx.prisma.ticket.updateMany({ where: { id: { in: all.slice(1).flatMap((e) => e.places) } }, data: { holderUserId: host.user.id } });
+    const at = (startH: number, endH: number) => ({ startsAt: new Date(Date.now() + startH * 3600e3), endsAt: new Date(Date.now() + endH * 3600e3) });
+    const [endedLongAgo, live, later, endedRecently, soon] = all.map((e) => e.eventId);
+    await ctx.prisma.event.update({ where: { id: endedLongAgo }, data: at(-5 * 24, -4 * 24) });
+    await ctx.prisma.event.update({ where: { id: live }, data: at(-1, 2) });
+    await ctx.prisma.event.update({ where: { id: later }, data: at(48, 51) });
+    await ctx.prisma.event.update({ where: { id: endedRecently }, data: at(-6, -3) });
+    await ctx.prisma.event.update({ where: { id: soon }, data: at(3, 6) });
+    const ids = ((await ctx.http.get('/v1/me/places').set(host.h).expect(200)).body as any[]).map((x) => x.eventId);
+    expect(ids).toEqual([live, soon, later, endedRecently, endedLongAgo]);
   });
 
   it('opened', async () => {

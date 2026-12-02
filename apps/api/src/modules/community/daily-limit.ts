@@ -28,5 +28,11 @@ export async function countToday(db: Db, key: string, by = 1): Promise<number> {
   return r[0].count;
 }
 
+/** Today's count for `key` (0 when nothing was counted today), without counting. */
+export async function countSoFar(db: Pick<Prisma.TransactionClient, '$queryRaw'>, key: string): Promise<number> {
+  const r = await db.$queryRaw<{ count: number }[]>`SELECT count FROM community_daily_counters WHERE key = ${key} AND day = ${mmtDay()}::date`;
+  return r[0]?.count ?? 0;
+}
+
 /** 429 with a reason code, e.g. VIEW_LIMIT or POST_LIMIT_DAY. */
 export const dailyLimit = (reasonCode: string, message: string) => new HttpException({ message, reasonCode }, HttpStatus.TOO_MANY_REQUESTS);

@@ -1,11 +1,11 @@
 import { BadRequestException, Body, Controller, Get, Global, HttpCode, Module, Post, Put, Query, ServiceUnavailableException } from '@nestjs/common';
 import { ApiPropertyOptional, ApiProperty, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { normalizeMyanmarPhone } from '../auth/phone';
 import { AdminPushController, AnnouncementsController, InboxController } from './inbox.controller';
 import { NotifyService } from './notify.service';
-import { PaymentSettingsService, PushSettingsService, SettingsService } from './settings.service';
+import { MAX_SHARE_PLACE_TEXTS, PaymentSettingsService, PushSettingsService, SettingsService } from './settings.service';
 import { SmsError, SmsService } from './sms.service';
 
 export { SmsService } from './sms.service';
@@ -19,6 +19,12 @@ class SmsSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() testMode?: boolean;
   @ApiPropertyOptional({ description: 'Send waitlist offers by SMS too (one per offer, while SMS is enabled). Default on.' }) @IsOptional() @IsBoolean() waitlistSms?: boolean;
+  @ApiPropertyOptional({ description: 'Texts a host may ask Event 360 to send per shared place (0 hides the option). Default 2.', minimum: 0, maximum: MAX_SHARE_PLACE_TEXTS })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_SHARE_PLACE_TEXTS)
+  sharePlaceTexts?: number;
   @ApiPropertyOptional({ example: 'Your Event 360 code is {code}. Valid {minutes} minutes.' })
   @IsOptional()
   @IsString()

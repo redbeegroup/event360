@@ -5,6 +5,7 @@ import { linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { PrismaService } from '../prisma/prisma.service';
 import { placeTotals } from '../seating/place-totals';
 import { LIVE_SQL } from '../tickets/hosting';
+import { appUrl, firstName, placeText } from '../tickets/place-texts';
 import { FcmClient } from './fcm';
 import { PushSettingsService } from './settings.service';
 import { SmsService } from './sms.service';
@@ -313,6 +314,38 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           : undefined,
       ),
     );
+  }
+
+  /**
+   * The host's opt-in text (plan decision 12), after the send committed: for the places a text was asked for
+   * (`PlacesService.askTexts`), each guest without the buyer app's push (no `user_app` device with a token, or the
+   * platform's push switched off) gets one text, however many of the places are theirs. Only while SMS is enabled;
+   * a place that changed hands meanwhile is skipped; never to the host. Logged like every notice text (number
+   * masked, no body); a provider failure is only logged.
+   */
+  placeTexts(ticketIds: string[]) {
+    return this.background(this.sendPlaceTexts(ticketIds));
+  }
+
+  private async sendPlaceTexts(ticketIds: string[]) {
+    if (!ticketIds.length) return;
+    const cfg = await this.sms.settingsConfig();
+    if (!cfg?.enabled) return;
+    const places = await this.prisma.ticket.findMany({
+      where: { id: { in: ticketIds }, status: 'VALID', hostUserId: { not: null } },
+      select: { holderUserId: true, hostUserId: true, holder: { select: { phone: true } }, host: { select: { displayName: true } }, ticketType: { select: { event: { select: { title: true } } } } },
+    });
+    const guests = new Map(places.filter((t) => t.holderUserId !== t.hostUserId && t.holder.phone).map((t) => [t.holderUserId, t]));
+    if (!guests.size) return;
+    const push = await this.push.config();
+    const withPush = new Set(
+      push?.enabled ? (await this.prisma.device.findMany({ where: { userId: { in: [...guests.keys()] }, appId: 'user_app', pushToken: { not: null } }, select: { userId: true } })).map((d) => d.userId) : [],
+    );
+    for (const [guestId, t] of guests) {
+      if (withPush.has(guestId)) continue;
+      const text = placeText(firstName(t.host?.displayName), t.ticketType.event.title, appUrl());
+      await this.sms.send(t.holder.phone!, text, 'notify', cfg).catch(() => undefined);
+    }
   }
 
   /** A direct sale's buyer: inbox and push only (never SMS), like guest tickets. */

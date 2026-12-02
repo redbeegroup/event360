@@ -2,8 +2,10 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { ModuleRef } from '@nestjs/core';
 import type { Event, Prisma, Ticket } from '@prisma/client';
 import { lockUserByPhone, normalizeMyanmarPhone, toLatinDigits } from '../auth/phone';
-import { countToday } from '../community/daily-limit';
+import { countSoFar, countToday } from '../community/daily-limit';
 import { NotifyService } from '../notifications/notify.service';
+import { DEFAULT_SHARE_PLACE_TEXTS, MAX_SHARE_PLACE_TEXTS } from '../notifications/settings.service';
+import { SmsService } from '../notifications/sms.service';
 import { maskPhone } from '../../common/util';
 import { MediaService } from '../media/media.module';
 import { EventSeatsService } from '../seating/event-seats.service';
@@ -11,7 +13,7 @@ import type { TableOutline } from '../seating/layout';
 import { tableKeyOfSeatKey } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { SEATED_TX, shareLockEvent } from '../seating/seat-claims';
-import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACES_SENT, placeChanged, PlaceRead, placeState, PlaceState } from './hosting';
+import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, placeChanged, PlaceRead, placeState, PlaceState } from './hosting';
 import { SendPlacesDto, SendPlaceToDto } from './places.dto';
 import { TicketsService } from './tickets.service';
 
@@ -87,6 +89,7 @@ export class PlacesService {
     private readonly notify: NotifyService,
     private readonly media: MediaService,
     private readonly moduleRef: ModuleRef,
+    private readonly sms: SmsService,
   ) {}
 
   /** Latin or Myanmar digits, normalised; 400 INVALID_PHONE. */
@@ -183,15 +186,37 @@ export class PlacesService {
   }
 
   /**
-   * Texts to guests without the app, when the host asks (Task 5). Returns the ticket ids a text was asked for;
-   * nothing yet.
+   * The host's "also text guests who don't have the app" (plan decision 12), inside the send / send-to transaction
+   * after the places changed hands (so their rows are locked). Only when asked, texts are on (`textsPerPlace` > 0)
+   * and the place has texts left: each such place is "asked" — its `shareSmsCount` goes up by one and it counts one
+   * against the host's 30 a day — whether or not its guest turns out to need a text (one with the app's push gets
+   * none). So the count, the place's texts left and today's texts left never tell the host who has the app; only
+   * requested texts are counted, never sent ones. Past 30 a day: 429 DAILY_TEXTS_LIMIT and the whole request rolls
+   * back. Returns the asked places; the texts go out after the commit (`NotifyService.placeTexts`).
    */
   async askTexts(tx: Tx, userId: string, ticketIds: string[], alsoText: boolean): Promise<string[]> {
-    void tx;
-    void userId;
-    void ticketIds;
-    void alsoText;
-    return [];
+    if (!alsoText || !ticketIds.length) return [];
+    const perPlace = await this.textsPerPlace();
+    if (!perPlace) return [];
+    const asked = (await tx.ticket.findMany({ where: { id: { in: ticketIds }, shareSmsCount: { lt: perPlace } }, select: { id: true }, orderBy: { id: 'asc' } })).map((t) => t.id);
+    if (!asked.length) return [];
+    if ((await countToday(tx, PlacesService.textsKey(userId), asked.length)) > DAILY_PLACE_TEXTS) {
+      throw new HttpException({ message: `At most ${DAILY_PLACE_TEXTS} texts can be sent in a day`, reasonCode: 'DAILY_TEXTS_LIMIT' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    await tx.ticket.updateMany({ where: { id: { in: asked } }, data: { shareSmsCount: { increment: 1 } } });
+    return asked;
+  }
+
+  private static textsKey(userId: string) {
+    return `place_texts:all:${userId}`;
+  }
+
+  /** Texts a host may ask for per place: the admin's setting (0–3), 0 while SMS is not configured and enabled. */
+  async textsPerPlace(): Promise<number> {
+    const c = await this.sms.settingsConfig();
+    if (!c?.enabled) return 0;
+    const n = c.sharePlaceTexts ?? DEFAULT_SHARE_PLACE_TEXTS;
+    return Number.isInteger(n) ? Math.min(Math.max(n, 0), MAX_SHARE_PLACE_TEXTS) : DEFAULT_SHARE_PLACE_TEXTS;
   }
 
   /** Sends up to 24 places, all or nothing. Every check runs before anything is written. */
@@ -214,7 +239,7 @@ export class PlacesService {
     if (rows.some((t) => t.status !== 'VALID' || t.holderUserId !== userId || t.hostUserId !== null)) throw notSendable();
     const readById = new Map(rows.map((t) => [t.id, readOf(t)]));
 
-    const guests = await this.prisma.$transaction(async (tx) => {
+    const { guests, texts } = await this.prisma.$transaction(async (tx) => {
       const { ids, event } = await this.lock(
         tx,
         userId,
@@ -229,15 +254,16 @@ export class PlacesService {
       for (const p of [...wanted].sort((a, b) => (a.ticketId < b.ticketId ? -1 : 1))) {
         await PlacesService.sendOne(tx, userId, readById.get(p.ticketId)!, ids.get(p.phone)!, p.name, now);
       }
-      await this.askTexts(
+      const texts = await this.askTexts(
         tx,
         userId,
         wanted.map((p) => p.ticketId),
         !!dto.alsoText,
       );
-      return [...new Set(wanted.map((p) => ids.get(p.phone)!))];
+      return { guests: [...new Set(wanted.map((p) => ids.get(p.phone)!))], texts };
     }, SEATED_TX);
     void this.notify.placeReceived(guests, userId, eventId);
+    if (texts.length) void this.notify.placeTexts(texts);
     return { ok: true, places: wanted.length };
   }
 
@@ -264,10 +290,9 @@ export class PlacesService {
     PlacesService.notOwn([phone], own);
     const t = await this.hosted(userId, eventId, ticketId, true);
     if (ended(t.ticketType.event)) throw eventEnded();
-    // The same guest again changes nothing (the QR version does not move, no history row, no notice)
     const holder = await this.prisma.user.findUnique({ where: { id: t.holderUserId }, select: { phone: true } });
-    if (holder?.phone === phone) throw new ConflictException({ message: 'This place is already with that guest', reasonCode: 'SAME_GUEST' });
-    const newGuest = await this.prisma.$transaction(async (tx) => {
+    if (holder?.phone === phone) return this.rename(t, dto.name);
+    const { newGuest, texts } = await this.prisma.$transaction(async (tx) => {
       const { ids, event } = await this.lock(tx, userId, own, [phone], eventId, [t.orderId]);
       if (ended(event)) throw eventEnded();
       if (await PlacesService.everIn(tx, ticketId)) throw checkedIn();
@@ -276,11 +301,28 @@ export class PlacesService {
       const back = await PlacesService.takeBackOne(tx, readOf(t));
       const guestId = ids.get(phone)!;
       await PlacesService.sendOne(tx, userId, back, guestId, PlacesService.typedName(dto.name), new Date());
-      await this.askTexts(tx, userId, [ticketId], !!dto.alsoText);
-      return guestId;
+      return { newGuest: guestId, texts: await this.askTexts(tx, userId, [ticketId], !!dto.alsoText) };
     }, SEATED_TX);
     if (newGuest !== t.holderUserId) void this.notify.placeTakenBack([t.holderUserId], userId, eventId);
     void this.notify.placeReceived([newGuest], userId, eventId);
+    if (texts.length) void this.notify.placeTexts(texts);
+    return { ok: true };
+  }
+
+  /**
+   * Send-to the guest who already has the place: with another name (an empty one clears it) only the typed name
+   * changes — same holder, same QR code, no history row (nothing changed hands), no notice, no text, not counted
+   * today. The same name, or none given: 409 SAME_GUEST, nothing written. The update is conditional on the place
+   * being as read (still VALID, same guest, same host, same QR version), else 409 PLACE_CHANGED.
+   */
+  private async rename(t: Loaded, raw: string | undefined): Promise<{ ok: true }> {
+    const name = PlacesService.typedName(raw);
+    if (raw === undefined || name === t.shareName) throw new ConflictException({ message: 'This place is already with that guest', reasonCode: 'SAME_GUEST' });
+    const r = await this.prisma.ticket.updateMany({
+      where: { id: t.id, status: 'VALID', holderUserId: t.holderUserId, hostUserId: t.hostUserId, qrVersion: t.qrVersion },
+      data: { shareName: name },
+    });
+    if (!r.count) throw placeChanged();
     return { ok: true };
   }
 
@@ -334,6 +376,8 @@ export class PlacesService {
     const seating = this.moduleRef.get(EventSeatsService, { strict: false });
     const outlines = new Map((await seating.tableOutlinesOfEvent(eventId)).map((o) => [o.key, o]));
     const isEnded = ended(event);
+    const perPlace = await this.textsPerPlace();
+    const textsLeftToday = perPlace ? Math.max(0, DAILY_PLACE_TEXTS - (await countSoFar(this.prisma, PlacesService.textsKey(userId)))) : 0;
 
     type Row = { label: string | null; id: string; place: PlaceView; outline: TableOutline | undefined };
     const out: Row[] = [];
@@ -370,7 +414,7 @@ export class PlacesService {
           canTakeBack: hosted && state !== 'ARRIVED' && !isEnded && !everIn.has(t.id),
           canRelease: hosted && block === null,
           releaseBlock: block,
-          textsLeft: Math.max(0, this.textsPerPlace() - t.shareSmsCount),
+          textsLeft: Math.max(0, perPlace - t.shareSmsCount),
           isComplimentary: t.isComplimentary,
         },
       });
@@ -391,19 +435,16 @@ export class PlacesService {
       event: { id: event.id, slug: event.slug, title: event.title, titleMy: event.titleMy, startsAt: event.startsAt, endsAt: event.endsAt, status: event.status },
       places: out.map((r) => r.place),
       tables: [...outlines.values()].filter((o) => keys.has(o.key)),
-      textsPerPlace: this.textsPerPlace(),
-      textsLeftToday: 0,
+      textsPerPlace: perPlace,
+      textsLeftToday,
     };
-  }
-
-  /** Texts a host may ask for per place: 0 until the text step (Task 5) fills it from the platform setting. */
-  private textsPerPlace(): number {
-    return 0;
   }
 
   /**
    * The events the caller has places to share at: not ended more than 7 days ago, where they host any place or hold
-   * two or more outright; soonest first. A host who sent every place is still listed (their way back into the event).
+   * two or more outright. Upcoming and live events first (soonest start first), then the ended ones (latest end
+   * first; cancelled or completed count as ended). A host who sent every place is still listed (their way back
+   * into the event).
    */
   async events(userId: string): Promise<PlacesEvent[]> {
     const rows = await this.prisma.ticket.findMany({
@@ -420,7 +461,9 @@ export class PlacesService {
     }
     const listed = [...by.entries()].filter(([, c]) => c.sent > 0 || c.outright >= 2);
     if (!listed.length) return [];
-    const events = await this.prisma.event.findMany({ where: { id: { in: listed.map(([id]) => id) } }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+    const all = await this.prisma.event.findMany({ where: { id: { in: listed.map(([id]) => id) } }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+    const past = all.filter((e) => ended(e)).sort((a, b) => b.endsAt.getTime() - a.endsAt.getTime() || (a.id < b.id ? -1 : 1));
+    const events = [...all.filter((e) => !ended(e)), ...past];
     return events.map((e) => ({
       eventId: e.id,
       slug: e.slug,

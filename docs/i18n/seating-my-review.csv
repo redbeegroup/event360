@@ -1216,3 +1216,8 @@
 "placesStoppedTitle","Ticket cancelled","လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ","api_inbox"
 "placesStoppedRefundBody","A place at {event} was cancelled: its order was refunded. It no longer works; contact the organizer with any questions.","{event} ရှိ နေရာတစ်ခု၏ အော်ဒါကို ငွေပြန်အမ်းလိုက်သဖြင့် ၎င်းကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
 "placesStoppedRemovedBody","{org} cancelled a guest ticket at {event}. It no longer works; contact the organizer with any questions.","{org} က {event} ရှိ ဧည့်သည်လက်မှတ်တစ်စောင်ကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
+"smsPlaceText","Event 360: {first} sent you a place for {event}. Open: {appUrl}/#/tickets","Event 360: {first} က {event} အတွက် နေရာတစ်ခု ပေးပို့ထားပါသည်။ ဖွင့်ရန်: {appUrl}/#/tickets (SMS ကို အင်္ဂလိပ်လို သာ ပို့ပါသည်)","sms"
+"smsPlaceTextNoTitle","Event 360: {first} sent you a place. Open: {appUrl}/#/tickets","Event 360: {first} က နေရာတစ်ခု ပေးပို့ထားပါသည်။ ဖွင့်ရန်: {appUrl}/#/tickets (SMS ကို အင်္ဂလိပ်လို သာ ပို့ပါသည်)","sms"
+"smsPlaceTextNoName","Event 360: You were sent a place for {event}. Open: {appUrl}/#/tickets","Event 360: {event} အတွက် သင့်ထံ နေရာတစ်ခု ပေးပို့ထားပါသည်။ ဖွင့်ရန်: {appUrl}/#/tickets (SMS ကို အင်္ဂလိပ်လို သာ ပို့ပါသည်)","sms"
+"smsPlaceTextGeneric","Event 360: You were sent a place. Open: {appUrl}/#/tickets","Event 360: သင့်ထံ နေရာတစ်ခု ပေးပို့ထားပါသည်။ ဖွင့်ရန်: {appUrl}/#/tickets (SMS ကို အင်္ဂလိပ်လို သာ ပို့ပါသည်)","sms"
+"smsPlaceTextNoLink","Event 360: You were sent a place. Open the Event 360 app to see it.","Event 360: သင့်ထံ နေရာတစ်ခု ပေးပို့ထားပါသည်။ ကြည့်ရန် Event 360 App ကို ဖွင့်ပါ။ (SMS ကို အင်္ဂလိပ်လို သာ ပို့ပါသည်)","sms"
