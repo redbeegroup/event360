@@ -1,6 +1,53 @@
 # Sharing a table's tickets — design (project 2 of 3)
 
-Date: 2026-12-02. Status: approved by the owner; build in progress.
+Date: 2026-12-02. Status: approved and built.
+
+Changes during the build:
+- **The text from Event 360** carries no host name and no event title: "Event 360: You were sent a place. Open:
+  <link>". A host's display name and a draft event's title are free text that would have gone out in Event 360's
+  name. Limits added: at most 2 texts a day to any one number across all hosts, and a platform-wide ceiling of
+  500 a day (beyond it texts stop silently; sending places still works). A text goes only to the guest it was
+  asked for, even if the place is re-sent in the same instant.
+- **Taking a place back ends that guest's live viewing** of the event at once (a host could otherwise rotate one
+  place between many viewers). The same on refunds, cancelled direct sales and removed guest tickets.
+- **A host-typed number stays masked for the organizer after the place is given away fully**, and door search
+  cannot be used to work out the hidden digits (for such guests it matches only the full number or the last 4).
+  Organizer data sends no phone for these rows in the old field and the masked number in a new one, so older
+  organizer apps show no number instead of dialling a wrong one.
+- **A typed guest name cannot contain a phone number**; guests can be renamed ("Change name", the host retypes
+  the number to confirm).
+- **The host's own place is protected:** the send screen opens with nothing ticked, hints to keep one, and asks
+  before sending every place.
+- **Only the buyer of a table sees its price.** A guest sees their place and whose it is from, with no price.
+- **Limits beyond the design:** the four actions share 10 a minute per person; take-backs and re-sends are capped
+  at 100 a day per host; re-sending to the same guest is refused; take-back is refused on ended or cancelled
+  events and when the guest's check-in was undone at the door.
+- **Door:** a scan checks a ticket in only on the code that was scanned; the "N of M here" line is worked out
+  after the check-in and can never fail it; an offline manual check-in dated before the place last changed hands
+  is not applied; the door app shows staff any scan it accepted offline that the server then rejected; an
+  out-of-date code says the place may have been given to someone else and shows "Now held by <name>". The door
+  app's saved list stays on its two-minute refresh (one minute doubled mobile data), now with guards so an older
+  list never replaces a newer one.
+- **Notices:** when a refund, a cancelled direct sale or a removed guest ticket stops places working, every holder
+  and host of them is told (inbox and push). The receiver of an ordinary passed-on ticket and the holder of a
+  removed guest ticket are now told too.
+- **A leftover attendee-list entry** from an earlier ticket does not reappear when a host sends that number a
+  place.
+- **Giving away a place the host has not sent yet** stays the ordinary "Send to someone" on the ticket; "Give away
+  fully" on My places is for sent places.
+- Two database changes: the host fields, and an index on sign-in records. The first has no lock timeout.
+- Run-through on a local copy only, on the build from before the last fix rounds; screenshots in
+  `docs/design/table-ticket-sharing/` show the earlier send screen and messages.
+
+Known and left for later: at an offline door an old code can still be accepted and the place then used twice
+(reported to staff after sync, not prevented); once places have been sent, the server cannot be rolled back to
+the version before this one; the 500-a-day text ceiling can be used up by about 17 accounts; a host's display
+name appears in the in-app notice to a typed number; guests on older apps never show as "opened"; a host on an
+older app cannot manage places; the organizer's two "Guest of" lists order names differently for guest tickets;
+earlier duplicate rows on the wording sheet (other features); Myanmar wording written during the build awaits
+review; one server test failed once in a loaded run and could not be reproduced; not walked by hand: push
+notices, offline door behaviour, notices to hosts on event cancel and refund, large-text screens, the final
+send screen.
 
 Project 1 put tables on the map and sold them. Whoever holds a table (bought in the app, received through a direct
 sale, or given as a guest table) has every ticket on one phone, while the guests arrive separately. Today a ticket
