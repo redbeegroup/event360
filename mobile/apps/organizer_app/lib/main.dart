@@ -56,7 +56,7 @@ class _OrganizerAppState extends ConsumerState<OrganizerApp> {
 
   void _open(String link) {
     ref.invalidate(inboxProvider);
-    ref.read(routerProvider).push(link);
+    openNoticeLink(ref.read(routerProvider), ref.read(currentOrgProvider)?.id, link);
   }
 
   @override

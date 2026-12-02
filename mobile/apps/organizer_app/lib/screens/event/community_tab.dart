@@ -12,6 +12,7 @@ import '../../app/providers.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/lang_button.dart' show compactFilled;
 import 'common.dart';
+import 'key_guard.dart';
 import 'person_sheet.dart';
 
 enum CommunityView { people, posts }
@@ -75,25 +76,47 @@ class _BodyState extends ConsumerState<_Body> with AutomaticKeepAliveClientMixin
     });
   }
 
+  /// Still the key this tab (and every sheet or dialog it opened) belongs to.
+  bool get _same => ref.read(communityKeyProvider(_ck.eventId)) == _ck;
+
+  /// Pulling down fetches the shown list's first page again and also the event's settings: when the community was switched off in the
+  /// portal, or the organizer may not see it any more, the tab leaves with a short message instead of staying for good.
   Future<void> _refresh() async {
     final t = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final ek = (orgId: _ck.orgId, eventId: _ck.eventId);
+    Object? detailError;
+    OrgEventDetail? detail;
+    try {
+      detail = await ref.refresh(orgEventDetailProvider(ek).future);
+    } catch (e) {
+      detailError = e;
+    }
+    final refused = detailError is ApiException && (detailError.status == 403 || detailError.status == 404);
+    if (refused || (detail != null && !detail.community)) {
+      say(messenger, t.communityUnavailable);
+      return;
+    }
+    if (!mounted || !_same) return;
     final err = _view == CommunityView.people ? await ref.read(staffPeopleProvider(_ck).notifier).refresh() : await ref.read(staffPostsProvider(_ck).notifier).refresh();
     if (err != null) say(messenger, communityErrorText(t, err));
   }
 
   Future<void> _restore(StaffPerson p) async {
-    if (_restoring.contains(p.userId)) return;
+    if (_restoring.contains(p.userId) || !_same) return;
     final t = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final api = ref.read(apiProvider);
     final people = ref.read(staffPeopleProvider(_ck).notifier);
+    final posts = ref.exists(staffPostsProvider(_ck)) ? ref.read(staffPostsProvider(_ck).notifier) : null;
     setState(() => _restoring.add(p.userId));
     try {
       await api.staffRestorePerson(_ck.orgId, _ck.eventId, p.userId);
+      // Worked: the row leaves, and the pages and the place the organizer reached stay (nothing is fetched again).
       people.dropRestored(p.userId);
-      unawaited(people.refresh());
+      posts?.setAuthorState(p.userId, 'HIDDEN');
     } catch (e) {
+      // A refusal: what is on screen may be wrong, so the list is fetched again.
       if (isCommunityGone(e)) unawaited(people.refresh());
       say(messenger, communityErrorText(t, e));
     } finally {
@@ -102,7 +125,7 @@ class _BodyState extends ConsumerState<_Body> with AutomaticKeepAliveClientMixin
   }
 
   Future<void> _removePost(StaffPost post) async {
-    if (_removingPost.contains(post.id) || _dialogOpen) return;
+    if (_removingPost.contains(post.id) || _dialogOpen || !_same) return;
     final t = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
     _dialogOpen = true;
@@ -110,25 +133,27 @@ class _BodyState extends ConsumerState<_Body> with AutomaticKeepAliveClientMixin
     try {
       ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(t.communityRemovePostConfirm),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(t.cancel)),
-            FilledButton(key: const Key('communityPostRemoveConfirm'), style: compactFilled, onPressed: () => Navigator.of(ctx).pop(true), child: Text(t.communityRemove)),
-          ],
+        builder: (ctx) => CommunityKeyGuard(
+          k: _ck,
+          child: AlertDialog(
+            content: Text(t.communityRemovePostConfirm),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(t.cancel)),
+              FilledButton(key: const Key('communityPostRemoveConfirm'), style: compactFilled, onPressed: () => Navigator.of(ctx).pop(true), child: Text(t.communityRemove)),
+            ],
+          ),
         ),
       );
     } finally {
       _dialogOpen = false;
     }
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || !_same) return;
     final api = ref.read(apiProvider);
     final posts = ref.read(staffPostsProvider(_ck).notifier);
     setState(() => _removingPost.add(post.id));
     try {
       final done = await api.staffRemovePost(_ck.orgId, _ck.eventId, post.id);
-      posts.replace(done);
-      unawaited(posts.refresh());
+      posts.replace(done); // worked: the post shows as removed, the pages stay as they are
     } catch (e) {
       if (isCommunityGone(e)) unawaited(posts.refresh());
       say(messenger, communityErrorText(t, e));

@@ -1441,7 +1441,7 @@ void main() {
       expect(find.byKey(const Key('personError')), findsOneWidget);
     }),
     'community tab, person sheet, remove refused': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
-      await openPersonSheet(t, (a) => a.staffActionError = ApiException(404, 'x'));
+      await openPersonSheet(t, (a) => a.staffActionError = ApiException(429, 'x'));
       await t.ensureVisible(find.byKey(const Key('personRemove')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('personRemove')));

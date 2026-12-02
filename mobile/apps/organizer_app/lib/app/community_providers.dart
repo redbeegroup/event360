@@ -307,6 +307,18 @@ class StaffPostsNotifier extends AsyncNotifier<StaffPostsState> {
     }
   }
 
+  /// A person was just removed or restored: their posts show the author as such at once (a bare author: only the name).
+  void setAuthorState(String userId, String authorState) {
+    final cur = ownedValue(state, k);
+    if (cur == null) return;
+    _set(cur.copyWith(items: [
+      for (final p in cur.items)
+        p.author.userId == userId
+            ? StaffPost(id: p.id, kind: p.kind, body: p.body, createdAt: p.createdAt, author: StaffPostAuthor(userId: userId, name: p.author.name, state: authorState), removedAt: p.removedAt, deletedByAuthor: p.deletedByAuthor, reportCount: p.reportCount)
+            : p,
+    ]));
+  }
+
   /// A post as the server answered after a change (removed): it replaces the one shown.
   void replace(StaffPost p) {
     final cur = ownedValue(state, k);

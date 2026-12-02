@@ -10,6 +10,8 @@ import '../../app/errors.dart';
 import '../../app/providers.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/lang_button.dart' show compactFilled;
+import 'common.dart' show say;
+import 'key_guard.dart';
 
 /// Opens one person's page. The request is made here, once, because the organizer asked for this person: it costs one of the
 /// day's views and is audited on the server. Nothing is fetched ahead of time and nothing is asked for again by itself.
@@ -18,7 +20,7 @@ Future<void> showStaffPersonSheet(BuildContext context, CommunityKey k, String u
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false, // a swipe could close the sheet while a request is in flight
-      builder: (_) => StaffPersonSheet(k: k, userId: userId),
+      builder: (_) => CommunityKeyGuard(k: k, child: StaffPersonSheet(k: k, userId: userId)),
     );
 
 /// What the person shows (name, company, job title, short line, photo, the contact details they chose to show), and Remove (after a
@@ -35,45 +37,69 @@ class StaffPersonSheet extends ConsumerStatefulWidget {
 
 class _StaffPersonSheetState extends ConsumerState<StaffPersonSheet> {
   bool _busy = false;
+  bool _dialogOpen = false;
   String? _error;
 
   ({CommunityKey k, String userId}) get _key => (k: widget.k, userId: widget.userId);
 
-  /// The lists behind this sheet are fetched again (when they are on screen at all), whatever came back. Takes the container so it
-  /// works after an await, when the sheet may be gone.
-  void _refreshLists(ProviderContainer c, {bool removed = false, bool restored = false}) {
+  /// Still the key this sheet was opened under (nothing changed in the session or the organization since).
+  /// Takes the container, so it is safe after an await, when the sheet may be gone.
+  bool _same(ProviderContainer c) => c.read(communityKeyProvider(widget.k.eventId)) == widget.k;
+
+  /// The lists behind this sheet show what was just done, where they are on screen at all, and keep the pages and the place the
+  /// organizer had reached: nothing is fetched again after an action that worked. Takes the container so it works after an await.
+  void _showDone(ProviderContainer c, {required bool remove}) {
     final k = widget.k;
     if (c.exists(staffPeopleProvider(k))) {
       final n = c.read(staffPeopleProvider(k).notifier);
-      if (removed) n.markRemoved(widget.userId);
-      if (restored) n.dropRestored(widget.userId);
-      unawaited(n.refresh());
+      if (remove) {
+        n.markRemoved(widget.userId);
+      } else {
+        n.dropRestored(widget.userId);
+      }
     }
+    if (c.exists(staffPostsProvider(k))) c.read(staffPostsProvider(k).notifier).setAuthorState(widget.userId, remove ? 'REMOVED' : 'HIDDEN');
+  }
+
+  /// After a refusal (the person is gone, say) the lists are fetched again, once: that is what is true now.
+  void _refetchLists(ProviderContainer c) {
+    final k = widget.k;
+    if (c.exists(staffPeopleProvider(k))) unawaited(c.read(staffPeopleProvider(k).notifier).refresh());
     if (c.exists(staffPostsProvider(k))) unawaited(c.read(staffPostsProvider(k).notifier).refresh());
   }
 
   Future<void> _act({required bool remove}) async {
-    if (_busy) return;
+    final c = ProviderScope.containerOf(context, listen: false);
+    if (_busy || _dialogOpen || !_same(c)) return;
     final t = L10n.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     if (remove) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(t.personRemoveConfirm, key: const Key('personRemoveConfirmText')),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(t.cancel)),
-            FilledButton(key: const Key('personRemoveConfirm'), style: compactFilled, onPressed: () => Navigator.of(ctx).pop(true), child: Text(t.communityRemove)),
-          ],
-        ),
-      );
-      if (ok != true || !mounted || _busy) return;
+      _dialogOpen = true;
+      bool? ok;
+      try {
+        ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => CommunityKeyGuard(
+            k: widget.k,
+            child: AlertDialog(
+              content: Text(t.personRemoveConfirm, key: const Key('personRemoveConfirmText')),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(t.cancel)),
+                FilledButton(key: const Key('personRemoveConfirm'), style: compactFilled, onPressed: () => Navigator.of(ctx).pop(true), child: Text(t.communityRemove)),
+              ],
+            ),
+          ),
+        );
+      } finally {
+        _dialogOpen = false;
+      }
+      if (ok != true || !mounted || _busy || !_same(c)) return;
     }
     setState(() {
       _busy = true;
       _error = null;
     });
     final api = ref.read(apiProvider);
-    final c = ProviderScope.containerOf(context, listen: false);
     final k = widget.k;
     try {
       if (remove) {
@@ -81,10 +107,19 @@ class _StaffPersonSheetState extends ConsumerState<StaffPersonSheet> {
       } else {
         await api.staffRestorePerson(k.orgId, k.eventId, widget.userId);
       }
-      _refreshLists(c, removed: remove, restored: !remove);
+      if (!_same(c)) return; // the organization or the session changed meanwhile: nothing of it is touched
+      _showDone(c, remove: remove);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      if (isCommunityGone(e)) _refreshLists(c);
+      if (!_same(c)) return;
+      if (isCommunityGone(e)) {
+        // The person is not there any more: the lists are fetched again, the neutral message is said, and the sheet closes (its
+        // Remove would act on someone who is gone).
+        _refetchLists(c);
+        say(messenger, communityErrorText(t, e));
+        if (mounted) removeOwnRoute(context);
+        return;
+      }
       if (mounted) {
         setState(() {
           _busy = false;
@@ -99,16 +134,16 @@ class _StaffPersonSheetState extends ConsumerState<StaffPersonSheet> {
     final t = L10n.of(context);
     final theme = Theme.of(context);
     final k = widget.k;
-    // The organization or the session changed behind the sheet: it closes, and nothing of the person stays.
-    ref.listen<CommunityKey?>(communityKeyProvider(k.eventId), (prev, next) {
-      if (next != k && mounted) Navigator.of(context).maybePop();
-    });
+    // Read through the CURRENT key: what was fetched for any other key is nothing here (the guard around the sheet also removes the
+    // sheet's own route the moment the key changes, so this is the second lock).
+    final now = ref.watch(communityKeyProvider(k.eventId));
+    if (now != k) return const SizedBox.shrink();
     // A person who is no longer there: the list they came from is fetched again (once, when the answer arrives).
     ref.listen<AsyncValue<StaffPerson>>(staffPersonProvider(_key), (prev, next) {
-      if (next is AsyncError && isCommunityGone(next.error)) _refreshLists(ProviderScope.containerOf(context, listen: false));
+      if (next is AsyncError && isCommunityGone(next.error)) _refetchLists(ProviderScope.containerOf(context, listen: false));
     });
     final async = ref.watch(staffPersonProvider(_key));
-    final p = ownedValue(async, k);
+    final p = ownedValue(async, now);
     final Widget body;
     if (p != null) {
       body = _person(t, theme, p);
@@ -221,9 +256,12 @@ class _Photo extends ConsumerWidget {
       foregroundColor: theme.colorScheme.primary,
       child: Text(initial, style: theme.textTheme.titleLarge),
     );
+    // Through the current key: another key's picture (or person) is not shown
+    final now = ref.watch(communityKeyProvider(k.eventId));
+    if (now != k) return const SizedBox.shrink();
     final path = person.removed ? null : person.photoUrl;
     if (path == null) return fallback;
-    final photo = ownedValue(ref.watch(staffPhotoProvider((k: k, path: path))), k);
+    final photo = ownedValue(ref.watch(staffPhotoProvider((k: k, path: path))), now);
     if (photo == null) return fallback;
     return ClipOval(
       child: Image.memory(photo.bytes, key: const Key('personPhoto'), width: _size, height: _size, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => fallback),

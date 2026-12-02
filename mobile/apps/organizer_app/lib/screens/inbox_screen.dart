@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../app/format.dart';
 import '../app/providers.dart';
+import '../app/router.dart' show openNoticeLink;
 import '../l10n/app_localizations.dart';
 import 'event/common.dart';
 
@@ -49,7 +50,7 @@ class InboxScreen extends ConsumerWidget {
         await ref.read(apiProvider).markOrganizerNotificationsRead([n.id]).catchError((_) {});
         ref.invalidate(inboxProvider);
       }
-      if (n.link != null && n.link!.startsWith('/') && n.link != '/' && context.mounted) await context.push(n.link!);
+      if (n.link != null && n.link!.startsWith('/') && n.link != '/' && context.mounted) await openNoticeLink(GoRouter.of(context), ref.read(currentOrgProvider)?.id, n.link!);
     }
 
     return Scaffold(

@@ -1,8 +1,9 @@
 import 'package:event360_core/event360_core.dart';
-import 'package:event360_ui/event360_ui.dart' show MessageView;
+import 'package:event360_ui/event360_ui.dart' show E360Buttons, MessageView;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
@@ -54,6 +55,10 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
   late String? _pendingTab = widget.initialTab;
   // The organization a link asked for is the selected one (or the screen says it is not available).
   bool _orgReady = false, _switching = false;
+  // The organization this screen was opened under (a link's, else the selected one at the first build). If the selected organization
+  // is another one later (a notice switched it while this screen waited underneath), the screen is not available: it is never
+  // re-pointed at the new organization.
+  String? _pinned;
 
   @override
   void dispose() {
@@ -110,6 +115,18 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     c.animateTo(i);
   }
 
+  /// The whole screen says it is not available (nothing is fetched, no tab is built), with a way back to the events list.
+  Widget _notAvailable(BuildContext context, L10n t) => Scaffold(
+        appBar: AppBar(),
+        body: Column(children: [
+          Expanded(child: MessageView(icon: Icons.info_outline, message: t.notAvailable)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            child: OutlinedButton(key: const Key('eventBackToEvents'), style: E360Buttons.outline, onPressed: () => context.go('/'), child: Text(t.events)),
+          ),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = L10n.of(context);
@@ -119,6 +136,10 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     final event = ref.watch(orgEventsProvider).value?.where((e) => e.id == eventId).firstOrNull;
     if (org == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     final wanted = widget.orgId;
+    _pinned ??= wanted ?? org.id;
+    if (_orgReady || wanted == null) {
+      if (org.id != _pinned) return _notAvailable(context, t);
+    }
     if (wanted != null && !_orgReady) {
       if (org.id == wanted) {
         _orgReady = true;
@@ -133,7 +154,7 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       } else {
         // Not a member of that organization: nothing is shown, and nothing is fetched, for it.
-        return Scaffold(appBar: AppBar(), body: MessageView(icon: Icons.info_outline, message: t.notAvailable));
+        return _notAvailable(context, t);
       }
     }
     final k = (orgId: org.id, eventId: eventId);
@@ -143,7 +164,9 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     // The Community tab is for owners and managers (the staff routes refuse finance) and only while the event's community is on. While
     // the event's settings load, or when they fail, it reads as off.
     final detail = ref.watch(orgEventDetailProvider(k));
-    final communityOn = org.canEdit && detail.value?.community == true;
+    // A refused refresh of the settings (the member may not see the event's community any more) reads as off, like a switched-off one.
+    final detailRefused = detail.hasError && !detail.isLoading && detail.error is ApiException && ((detail.error as ApiException).status == 403 || (detail.error as ApiException).status == 404);
+    final communityOn = org.canEdit && !detailRefused && detail.value?.community == true;
     final ids = ['overview', 'guests', if (communityOn) 'community', if (hasSeats) 'seats', 'sales', 'door', 'announce', 'promos'];
     final controller = _controllerFor(ids);
     if (_pendingTab == 'community' && !communityOn && (!org.canEdit || detail.hasValue || detail.hasError)) {
@@ -154,6 +177,8 @@ class _EventScreenState extends ConsumerState<EventScreen> with TickerProviderSt
     }
     return Scaffold(
       appBar: AppBar(
+        // Opened by a notice that replaced the stack: nothing to go back to, so the events list is one tap away
+        leading: Navigator.canPop(context) ? null : IconButton(key: const Key('eventHome'), tooltip: t.events, icon: const Icon(Icons.arrow_back), onPressed: () => context.go('/')),
         title: Text(event == null ? '' : pickLang(lang, event.title, event.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis),
         bottom: TabBar(controller: controller, isScrollable: true, tabAlignment: TabAlignment.start, tabs: [
           Tab(key: const Key('tabOverview'), text: t.tabOverview),

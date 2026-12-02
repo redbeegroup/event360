@@ -42,3 +42,15 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(currentOrgProvider, (_, __) => router.refresh());
   return router;
 });
+
+/// Opens the link of a notice. A notice of another organization than the selected one (the event screen selects it) replaces the whole
+/// stack, so nothing of the organization that was open stays underneath to be re-pointed at the new one; any other link is pushed, so
+/// back returns to where the organizer was.
+Future<void> openNoticeLink(GoRouter router, String? selectedOrgId, String link) async {
+  final org = Uri.tryParse(link)?.queryParameters['org'];
+  if (org != null && org != selectedOrgId) {
+    router.go(link);
+  } else {
+    await router.push<Object?>(link);
+  }
+}

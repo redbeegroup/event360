@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:organizer_app/app/community_providers.dart';
 import 'package:organizer_app/app/providers.dart';
+import 'package:organizer_app/app/router.dart';
 import 'package:organizer_app/l10n/app_localizations.dart';
 import 'package:organizer_app/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,6 +62,13 @@ Future<void> toPosts(WidgetTester t) => tapKey(t, 'communityViewPosts');
 String textOf(WidgetTester t, String key) => t.widget<Text>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(Text)).first).data!;
 
 Future<L10n> strings(String lang) => L10n.delegate.load(Locale(lang));
+
+/// A push client whose tapped notices the test sends by hand.
+class LinkPush extends FakePush {
+  final links = StreamController<String>.broadcast();
+  @override
+  Stream<String> get onOpenLink => links.stream;
+}
 
 void main() {
   setUpAll(() async {
@@ -269,7 +277,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.calls.where((c) => c.startsWith('remove:')), ['remove:u1']);
     expect(find.byKey(const Key('personSheet')), findsNothing);
-    expect(count(api, 'people:'), 2, reason: 'what is shown was fetched again');
+    expect(count(api, 'people:'), 1, reason: 'the pages stay as they are: nothing is fetched again after an action that worked');
     expect(find.byKey(const Key('communityRemovedRow-u1')), findsOneWidget);
     expect(find.byKey(const Key('communityRestore-u1')), findsOneWidget);
     expect(find.byKey(const Key('communityRow-u1')), findsNothing);
@@ -317,7 +325,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(count(api, 'restore:'), 1);
     expect(find.byKey(const Key('communityRemovedRow-u3')), findsNothing);
-    expect(count(api, 'people:'), 3, reason: 'fetched again after the action');
+    expect(count(api, 'people:'), 2, reason: 'the pages stay as they are: nothing is fetched again after an action that worked');
     expect(count(api, 'person:'), 0, reason: 'a bare row opens nothing');
     await tester.pumpWidget(const SizedBox());
   });
@@ -369,16 +377,31 @@ void main() {
       expect((await strings('my')).reasonViewLimit, isNot((await strings('en')).reasonViewLimit));
     });
 
-    testWidgets('remove refused: the sheet stays with the words, nothing else changes; 404 also refreshes', (tester) async {
+    testWidgets('remove refused with 404: the neutral message, the list is fetched again, and the sheet closes (no active Remove on someone who is gone)', (tester) async {
       final api = await open(tester, setup: (a) => a.staffActionError = ApiException(404, 'Person not found'));
       final t = await strings('en');
       await openPerson(tester, 'u1');
       await tapKey(tester, 'personRemove');
       await tester.tap(find.byKey(const Key('personRemoveConfirm')));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: find.byKey(const Key('personSheet')), matching: find.text(t.communityGone)), findsOneWidget);
+      expect(find.text(t.communityGone), findsOneWidget);
+      expect(find.byKey(const Key('personSheet')), findsNothing);
+      expect(find.byKey(const Key('personRemove')), findsNothing);
       expect(count(api, 'remove:'), 1);
-      expect(count(api, 'people:'), 2);
+      expect(count(api, 'people:'), 2, reason: 'a refusal: what is shown is fetched again');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('remove refused otherwise (429): the sheet stays with the words and an active Remove', (tester) async {
+      final api = await open(tester, setup: (a) => a.staffActionError = ApiException(429, 'Too many requests'));
+      final t = await strings('en');
+      await openPerson(tester, 'u1');
+      await tapKey(tester, 'personRemove');
+      await tester.tap(find.byKey(const Key('personRemoveConfirm')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('personSheet')), matching: find.text(t.tooManyRequests)), findsOneWidget);
+      expect(count(api, 'remove:'), 1);
+      expect(count(api, 'people:'), 1, reason: 'nothing changed, nothing fetched');
       expect(tester.widget<OutlinedButton>(find.byKey(const Key('personRemove'))).onPressed, isNotNull, reason: 'busy ended');
       await tester.pumpWidget(const SizedBox());
     });
@@ -454,7 +477,7 @@ void main() {
     expect(api.calls.where((c) => c.startsWith('removePost:')), ['removePost:p1']);
     expect(find.byKey(const Key('communityPostRemoved-p1')), findsOneWidget);
     expect(find.byKey(const Key('communityPostRemove-p1')), findsNothing);
-    expect(count(api, 'posts:'), 2, reason: 'what is shown was fetched again');
+    expect(count(api, 'posts:'), 1, reason: 'the pages stay as they are: nothing is fetched again after an action that worked');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -567,6 +590,368 @@ void main() {
       expect(find.byKey(const Key('tabCommunity')), findsNothing);
       expect(find.text(t.communityUnavailable), findsOneWidget);
       expect(api.calls.where((c) => c.startsWith('posts:') || c.startsWith('people:') || c.startsWith('person:')), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('a sheet or dialog belongs to the key it was opened under', () {
+    Future<void> settle(WidgetTester t) async {
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+    }
+
+    void nothingOfU1(WidgetTester t, String why) {
+      expect(find.byKey(const Key('personSheet'), skipOffstage: false), findsNothing, reason: why);
+      expect(find.textContaining('aye@acme.test', skipOffstage: false), findsNothing, reason: why);
+      expect(find.byKey(const Key('personPhoto'), skipOffstage: false), findsNothing, reason: why);
+      expect(find.byKey(const Key('personName'), skipOffstage: false), findsNothing, reason: why);
+      expect(find.byKey(const Key('personRemove'), skipOffstage: false), findsNothing, reason: why);
+    }
+
+    testWidgets('sheet open, a notice of another organization is pushed and the owner goes back: nothing of the first person', (tester) async {
+      final api = await open(tester);
+      await openPerson(tester, 'u1');
+      expect(find.textContaining('aye@acme.test'), findsOneWidget);
+      final c = containerOf(tester);
+      final before = api.calls.length;
+      c.read(routerProvider).push('/event/e1?org=o2&tab=community&view=posts');
+      await settle(tester);
+      expect(c.read(currentOrgProvider)?.id, 'o2');
+      nothingOfU1(tester, 'covered, o2 selected');
+      c.read(routerProvider).pop();
+      await settle(tester);
+      expect(c.read(currentOrgProvider)?.id, 'o2');
+      nothingOfU1(tester, 'back, o2 selected');
+      expect(api.calls.skip(before).where((x) => x.startsWith('remove:') || x.startsWith('restore:') || x.startsWith('person:') || x.startsWith('photo:')), isEmpty, reason: 'no request from the stale sheet');
+      expect(api.calls.skip(before).where((x) => x.endsWith(':org=o1')), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the sheet is removed even while a Remove is in flight, and nothing is fetched or changed for the old organization afterwards', (tester) async {
+      final gate = Completer<void>();
+      final api = await open(tester, setup: (a) => a.staffActionGate = gate);
+      await openPerson(tester, 'u1');
+      await tapKey(tester, 'personRemove');
+      await tester.tap(find.byKey(const Key('personRemoveConfirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('personBusy')), findsOneWidget);
+      final c = containerOf(tester);
+      await c.read(selectedOrgIdProvider.notifier).select('o2');
+      await settle(tester);
+      nothingOfU1(tester, 'org switched while busy');
+      final before = api.calls.length;
+      gate.complete();
+      await settle(tester);
+      nothingOfU1(tester, 'the answer came after');
+      expect(api.calls.skip(before).where((x) => x.endsWith(':org=o1')), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the Remove confirmation closes with the organization and sends nothing', (tester) async {
+      final api = await open(tester);
+      await openPerson(tester, 'u1');
+      await tapKey(tester, 'personRemove');
+      expect(find.byKey(const Key('personRemoveConfirm')), findsOneWidget);
+      await containerOf(tester).read(selectedOrgIdProvider.notifier).select('o2');
+      await settle(tester);
+      expect(find.byKey(const Key('personRemoveConfirm'), skipOffstage: false), findsNothing);
+      nothingOfU1(tester, 'confirm open, org switched');
+      expect(count(api, 'remove:'), 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the post confirmation closes with the organization and sends nothing', (tester) async {
+      final api = await open(tester);
+      await toPosts(tester);
+      await tapKey(tester, 'communityPostRemove-p1');
+      expect(find.byKey(const Key('communityPostRemoveConfirm')), findsOneWidget);
+      await containerOf(tester).read(selectedOrgIdProvider.notifier).select('o2');
+      await settle(tester);
+      expect(find.byKey(const Key('communityPostRemoveConfirm'), skipOffstage: false), findsNothing);
+      expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
+      expect(count(api, 'removePost:'), 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('sign-out while the sheet is covered: nothing of the person, also after the next sign-in', (tester) async {
+      final api = await open(tester);
+      await openPerson(tester, 'u1');
+      final c = containerOf(tester);
+      c.read(routerProvider).push('/notifications');
+      await settle(tester);
+      expect(find.byKey(const Key('personSheet'), skipOffstage: false), findsOneWidget, reason: 'covered, still the same session');
+      await c.read(sessionProvider.notifier).signOut();
+      await settle(tester);
+      nothingOfU1(tester, 'signed out');
+      await c.read(sessionProvider.notifier).signIn('owner@yl.test', 'secret-123');
+      await settle(tester);
+      nothingOfU1(tester, 'signed in again');
+      expect(count(api, 'remove:'), 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('session expiry while the sheet is covered: nothing of the person, also after the next sign-in', (tester) async {
+      final api = await open(tester);
+      await openPerson(tester, 'u1');
+      final c = containerOf(tester);
+      c.read(routerProvider).push('/notifications');
+      await settle(tester);
+      await api.expireSession();
+      await settle(tester);
+      nothingOfU1(tester, 'expired');
+      await c.read(sessionProvider.notifier).signIn('owner@yl.test', 'secret-123');
+      await settle(tester);
+      nothingOfU1(tester, 'signed in again');
+      expect(count(api, 'remove:'), 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('a notice of another organization replaces the stack', () {
+    Future<void> settle(WidgetTester t) async {
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+    }
+
+    void nothingOfO1(WidgetTester t) {
+      expect(find.text('Inya Lake Live o1', skipOffstage: false), findsNothing, reason: 'no screen of the first organization stays underneath');
+    }
+
+    testWidgets('a tapped push notice for another organization: nothing of the first organization stays under the event', (tester) async {
+      final push = LinkPush();
+      addTearDown(push.links.close);
+      await pumpApp(tester, push: push, eventOpen: true, configure: (a) => a.communityOn = true);
+      await tester.tap(find.text('Inya Lake Live o1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Inya Lake Live o1'), findsOneWidget);
+      push.links.add('/event/e1?org=o2&tab=community&view=posts');
+      await settle(tester);
+      final c = containerOf(tester);
+      expect(c.read(currentOrgProvider)?.id, 'o2');
+      expect(find.text('Inya Lake Live o2'), findsOneWidget);
+      expect(find.byKey(const Key('communityPost-p1')), findsOneWidget);
+      nothingOfO1(tester);
+      expect(c.read(routerProvider).canPop(), isFalse, reason: 'the stack was replaced');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an inbox tap for another organization: nothing of the first organization stays under the event', (tester) async {
+      await open(tester, setup: (a) {
+        a.reportNotice = true;
+        a.communityOn = true;
+      });
+      final c = containerOf(tester);
+      c.read(routerProvider).push('/notifications');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A post was reported'));
+      await settle(tester);
+      expect(c.read(currentOrgProvider)?.id, 'o2');
+      expect(find.byKey(const Key('communityPost-p1')), findsOneWidget);
+      nothingOfO1(tester);
+      expect(c.read(routerProvider).canPop(), isFalse);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a notice of the selected organization is pushed: back returns to where the organizer was', (tester) async {
+      final push = LinkPush();
+      addTearDown(push.links.close);
+      await pumpApp(tester, push: push, eventOpen: true, configure: (a) => a.communityOn = true);
+      push.links.add('/event/e1?org=o1&tab=community&view=posts');
+      await settle(tester);
+      expect(find.byKey(const Key('communityPost-p1')), findsOneWidget);
+      final c = containerOf(tester);
+      expect(c.read(routerProvider).canPop(), isTrue);
+      c.read(routerProvider).pop();
+      await settle(tester);
+      expect(find.text('Inya Lake Live o1'), findsOneWidget, reason: 'the events list');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an event screen left underneath is pinned to its organization: neutral state for the whole screen, a way back to the events', (tester) async {
+      final api = await open(tester);
+      final c = containerOf(tester);
+      final t = await strings('en');
+      expect(find.byKey(const Key('tabGuests')), findsOneWidget);
+      c.read(routerProvider).push('/event/e1?org=o2&tab=community&view=posts'); // stays underneath, as an old push would leave it
+      await settle(tester);
+      expect(c.read(currentOrgProvider)?.id, 'o2');
+      c.read(routerProvider).pop();
+      await settle(tester);
+      expect(find.text(t.notAvailable), findsOneWidget, reason: 'once, for the whole screen');
+      expect(find.byKey(const Key('tabGuests')), findsNothing);
+      expect(find.byKey(const Key('tabCommunity')), findsNothing);
+      expect(find.byType(TabBar), findsNothing);
+      final before = api.calls.length;
+      await tester.tap(find.byKey(const Key('eventBackToEvents')));
+      await settle(tester);
+      expect(find.text('Inya Lake Live o2'), findsOneWidget, reason: 'the events list of the selected organization');
+      expect(find.text(t.notAvailable), findsNothing);
+      expect(api.calls.skip(before).where((x) => x.startsWith('people:') || x.startsWith('posts:') || x.startsWith('person:')), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('an action keeps the pages and the place the organizer reached', () {
+    void order(FakeApi a, List<String> ids) {
+      final by = {for (final r in a.people) r['userId'] as String: r};
+      a.people
+        ..clear()
+        ..addAll([for (final i in ids) by[i]!]);
+    }
+
+    Future<FakeApi> threePages(WidgetTester tester, {void Function(FakeApi)? setup}) async {
+      final api = await open(tester, setup: (a) {
+        a.peoplePageSize = 1;
+        a.postsPageSize = 1;
+        setup?.call(a);
+      });
+      await tapKey(tester, 'communityLoadMore');
+      await tapKey(tester, 'communityLoadMore');
+      expect(count(api, 'people:'), 3);
+      return api;
+    }
+
+    testWidgets('Remove on a row of page 3: three pages stay, the row is a removed row, no list request', (tester) async {
+      final api = await threePages(tester, setup: (a) => order(a, ['u1', 'u2', 'u4', 'u3']));
+      expect(find.byKey(const Key('communityRow-u1')), findsOneWidget);
+      expect(find.byKey(const Key('communityRow-u4')), findsOneWidget);
+      await openPerson(tester, 'u4');
+      await tapKey(tester, 'personRemove');
+      await tester.tap(find.byKey(const Key('personRemoveConfirm')));
+      await tester.pumpAndSettle();
+      expect(count(api, 'remove:'), 1);
+      expect(count(api, 'people:'), 3, reason: 'no list request after an action that worked');
+      expect(find.byKey(const Key('communityRow-u1')), findsOneWidget, reason: 'page 1 is still there');
+      expect(find.byKey(const Key('communityRow-u2')), findsOneWidget);
+      expect(find.byKey(const Key('communityRemovedRow-u4')), findsOneWidget);
+      expect(find.byKey(const Key('communityLoadMore')), findsOneWidget, reason: 'the cursor is where it was');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Restore on a row of page 3: three pages stay, the row leaves, no list request', (tester) async {
+      final api = await threePages(tester);
+      expect(find.byKey(const Key('communityRemovedRow-u3')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('communityRestore-u3')));
+      await tester.pumpAndSettle();
+      expect(count(api, 'restore:'), 1);
+      expect(count(api, 'people:'), 3);
+      expect(find.byKey(const Key('communityRemovedRow-u3')), findsNothing);
+      expect(find.byKey(const Key('communityRow-u1')), findsOneWidget);
+      expect(find.byKey(const Key('communityRow-u2')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a 404 on Restore: the neutral message and the list is fetched again', (tester) async {
+      final api = await threePages(tester, setup: (a) => a.staffActionError = ApiException(404, 'Person not found'));
+      final t = await strings('en');
+      await tester.tap(find.byKey(const Key('communityRestore-u3')));
+      await tester.pumpAndSettle();
+      expect(find.text(t.communityGone), findsOneWidget);
+      expect(count(api, 'people:'), 4, reason: 'a refusal fetches the list again');
+      expect(find.byKey(const Key('communityRow-u1')), findsOneWidget);
+      expect(find.byKey(const Key('communityRow-u2')), findsNothing, reason: 'it is page 1 again');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Remove post on page 3: three pages stay, the post shows as removed, no list request', (tester) async {
+      final api = await open(tester, setup: (a) => a.postsPageSize = 1);
+      await toPosts(tester);
+      await tapKey(tester, 'communityPostsLoadMore');
+      await tapKey(tester, 'communityPostsLoadMore');
+      expect(count(api, 'posts:'), 3);
+      await tapKey(tester, 'communityPostRemove-p3');
+      await tester.tap(find.byKey(const Key('communityPostRemoveConfirm')));
+      await tester.pumpAndSettle();
+      expect(count(api, 'removePost:'), 1);
+      expect(count(api, 'posts:'), 3);
+      expect(find.byKey(const Key('communityPostRemoved-p3')), findsOneWidget);
+      expect(find.byKey(const Key('communityPost-p1')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a 404 on Remove post: the neutral message and the list is fetched again', (tester) async {
+      final api = await open(tester, setup: (a) {
+        a.postsPageSize = 1;
+        a.staffActionError = ApiException(404, 'Post not found');
+      });
+      await toPosts(tester);
+      await tapKey(tester, 'communityPostsLoadMore');
+      expect(count(api, 'posts:'), 2);
+      await tapKey(tester, 'communityPostRemove-p1');
+      await tester.tap(find.byKey(const Key('communityPostRemoveConfirm')));
+      await tester.pumpAndSettle();
+      final t = await strings('en');
+      expect(find.text(t.communityGone), findsOneWidget);
+      expect(count(api, 'posts:'), 3);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a second tap on Remove while the confirmation is opening opens one confirmation', (tester) async {
+      await open(tester);
+      await openPerson(tester, 'u1');
+      await tester.ensureVisible(find.byKey(const Key('personRemove')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('personRemove')));
+      await tester.tap(find.byKey(const Key('personRemove')), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('personRemoveConfirmText'), skipOffstage: false), findsOneWidget);
+      final t = await strings('en');
+      await tester.tap(find.text(t.cancel));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('personRemoveConfirmText'), skipOffstage: false), findsNothing, reason: 'there was only one');
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('pulling down also refreshes the event settings', () {
+    Future<void> pull(WidgetTester t) async {
+      await t.fling(find.byKey(const Key('communityList')), const Offset(0, 400), 1000);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('community still on: the tab stays, the settings and the list are fetched once more', (tester) async {
+      final api = await open(tester);
+      final before = api.detailCalls;
+      await pull(tester);
+      expect(api.detailCalls, before + 1);
+      expect(count(api, 'people:'), 2);
+      expect(find.byKey(const Key('tabCommunity')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('community switched off in the portal: the tab leaves with a short message', (tester) async {
+      final api = await open(tester);
+      final t = await strings('en');
+      api.communityOn = false;
+      await pull(tester);
+      expect(find.byKey(const Key('tabCommunity')), findsNothing);
+      expect(find.byKey(const Key('communityList')), findsNothing);
+      expect(find.text(t.communityUnavailable), findsOneWidget);
+      expect(find.byKey(const Key('tabGuests')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the person may not see it any more (the settings are refused): the tab leaves with a short message', (tester) async {
+      final api = await open(tester);
+      final t = await strings('en');
+      api.detailError = ApiException(403, 'Forbidden');
+      await pull(tester);
+      expect(find.byKey(const Key('tabCommunity')), findsNothing);
+      expect(find.text(t.communityUnavailable), findsOneWidget);
+      expect(find.byKey(const Key('tabGuests')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the settings fail for another reason (500): the tab stays', (tester) async {
+      final api = await open(tester);
+      api.detailError = ApiException(500, 'down');
+      await pull(tester);
+      expect(find.byKey(const Key('tabCommunity')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });
