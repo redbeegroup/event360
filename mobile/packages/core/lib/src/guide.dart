@@ -167,13 +167,35 @@ List<GuideHit> searchEvent(EventSummary event, String query, {String lang = 'en'
 /// The start of a text, for a hit whose match is in the other language.
 String _head(String text) {
   const n = 80;
-  return text.length <= n ? text : '${text.substring(0, n).trim()}…';
+  return text.length <= n ? text : '${text.substring(0, _afterMarks(text, n)).trim()}…';
+}
+
+/// True for a character that attaches to the one before it (Myanmar vowel signs, medials, tone marks and asat; Latin combining
+/// accents), so an excerpt must not start on it or end just before it.
+bool _isMark(int c) =>
+    (c >= 0x0300 && c <= 0x036F) ||
+    (c >= 0x102B && c <= 0x103E) ||
+    (c >= 0x1056 && c <= 0x1059) ||
+    (c >= 0x105E && c <= 0x1060) ||
+    (c >= 0x1062 && c <= 0x1064) ||
+    (c >= 0x1067 && c <= 0x106D) ||
+    (c >= 0x1071 && c <= 0x1074) ||
+    (c >= 0x1082 && c <= 0x108D) ||
+    c == 0x108F ||
+    (c >= 0x109A && c <= 0x109D);
+
+/// The first cut position at or after [i] that does not split a letter from its marks.
+int _afterMarks(String text, int i) {
+  while (i > 0 && i < text.length && _isMark(text.codeUnitAt(i))) {
+    i++;
+  }
+  return i;
 }
 
 String _snippet(String text, String q) {
   const radius = 40;
   final at = text.toLowerCase().indexOf(q);
-  final from = (at - radius).clamp(0, text.length);
-  final to = (at + q.length + radius).clamp(0, text.length);
+  final from = _afterMarks(text, (at - radius).clamp(0, text.length));
+  final to = _afterMarks(text, (at + q.length + radius).clamp(0, text.length));
   return '${from > 0 ? '…' : ''}${text.substring(from, to).trim()}${to < text.length ? '…' : ''}';
 }

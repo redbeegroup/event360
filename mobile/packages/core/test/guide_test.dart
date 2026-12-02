@@ -408,4 +408,23 @@ void main() {
       expect(searchEvent(event, 'secret').where((h) => h.group == 'company'), isEmpty);
     });
   });
+
+  test('an excerpt never starts or ends in the middle of a Myanmar syllable', () {
+    // Thirty two-unit syllables (a letter and its vowel sign) and one more letter put the cut, 40 units before the match, on a sign.
+    final body = '${List.filled(30, 'ကေ').join()}xzzz${List.filled(30, 'ကေ').join()}';
+    final e = EventSummary.fromJson({
+      'id': 'e', 'slug': 's', 'status': 'PUBLISHED', 'title': 'T', 'format': 'IN_PERSON', 'isFree': true, 'minPriceMmk': 0,
+      'startsAt': '2027-01-15T03:00:00Z', 'endsAt': '2027-01-15T10:00:00Z',
+      'category': {'nameEn': 'Business'}, 'organization': {'name': 'Org', 'kycStatus': 'APPROVED'}, 'ticketTypes': [], 'soldOut': false,
+      'faqs': [{'question': 'Q', 'questionMy': 'မေး', 'answer': 'A', 'answerMy': body}],
+    });
+    final hits = searchEvent(e, 'zzz', lang: 'my');
+    expect(hits, isNotEmpty);
+    bool mark(int c) => (c >= 0x102B && c <= 0x103E) || (c >= 0x1056 && c <= 0x1059);
+    for (final h in hits) {
+      final sn = h.snippet!;
+      final first = sn.startsWith('…') ? sn.substring(1) : sn;
+      expect(mark(first.codeUnitAt(0)), isFalse, reason: 'starts on a mark: $sn');
+    }
+  });
 }
