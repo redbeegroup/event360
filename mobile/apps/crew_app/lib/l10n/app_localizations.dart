@@ -582,6 +582,48 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'already checked in at another gate'**
   String get syncWhyDuplicate;
+
+  /// No description provided for @tcNoticeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check-ins not valid after sync'**
+  String get tcNoticeTitle;
+
+  /// No description provided for @tcNoticeIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'These people were let in while this phone was offline. The server did not accept their tickets.'**
+  String get tcNoticeIntro;
+
+  /// No description provided for @tcNoticeShown.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown: {name}'**
+  String tcNoticeShown(String name);
+
+  /// No description provided for @tcNoticeNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Now with {name}'**
+  String tcNoticeNow(String name);
+
+  /// No description provided for @tcNoticeNoName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name not saved'**
+  String get tcNoticeNoName;
+
+  /// No description provided for @tcNoticeDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve told the door team'**
+  String get tcNoticeDismiss;
+
+  /// No description provided for @tcWhyTransferred.
+  ///
+  /// In en, this message translates to:
+  /// **'the ticket was passed on to someone else'**
+  String get tcWhyTransferred;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

@@ -1,0 +1,527 @@
+import 'dart:convert';
+
+import 'package:crew_app/app/checkin_controller.dart';
+import 'package:crew_app/app/providers.dart';
+import 'package:crew_app/main.dart';
+import 'package:event360_core/event360_core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'crew_test.dart';
+
+const _tid = 'aaaaaaaa-0000-0000-0000-000000000001';
+const _rejectedKey = 'crew_rejected_$eventId';
+const _pendingKey = 'crew_pending_$eventId';
+
+/// Today's upload keys of one offline scan (a gate is set by [readySession]).
+const _uploadKeys = {'clientId', 'qr', 'method', 'deviceId', 'scannedAt', 'gate'};
+
+/// The server's answer to the queued scans of a sync, the way each test sets it.
+class NoticeApi extends FakeCrewApi {
+  NoticeApi(super.store);
+  String result = 'INVALID';
+  String? reason = 'changed_hands';
+
+  /// The ticket the server's answer carries (null: none, as for an unknown ticket or a bad signature).
+  String? holderNow = 'Ko New';
+  int syncs = 0;
+
+  /// The list the device holds names the guest "Aung Aung".
+  @override
+  Future<CrewManifest> crewManifest(String eventId) async {
+    final j = (await super.crewManifest(eventId)).toJson();
+    for (final t in j['tickets'] as List) {
+      (t as Map<String, dynamic>)['holderName'] = 'Aung Aung';
+    }
+    return CrewManifest.fromJson(jsonDecode(jsonEncode(j)) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<List<ScanOutcome>> crewSync(String eventId, List<Map<String, dynamic>> s) async {
+    if (offline) throw ApiException(null, 'Network error');
+    syncs++;
+    synced.addAll(s);
+    return [
+      for (final x in s)
+        ScanOutcome.fromJson({
+          'result': result,
+          if (reason != null) 'reason': reason,
+          'clientId': x['clientId'],
+          if (holderNow != null) 'ticket': {...ticketJson(_tid, status: 'VALID'), 'holderName': holderNow},
+        })
+    ];
+  }
+}
+
+Future<(NoticeApi, ProviderContainer, String qr)> pumpDevice(WidgetTester tester, {String lang = 'en', Map<String, Object> prefs = const {}, SharedPreferences? sp, NoticeApi? api}) async {
+  final (qr, key) = await tester.runAsync(() => signedQr(_tid)) as (String, String);
+  phoneScreen(tester);
+  if (sp == null) {
+    SharedPreferences.setMockInitialValues({'crew_lang': lang, ...readySession(), ...prefs});
+    sp = await SharedPreferences.getInstance();
+  }
+  final a = api ?? NoticeApi(MemoryTokenStore());
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      prefsProvider.overrideWithValue(sp),
+      apiProvider.overrideWithValue(a),
+      cameraEnabledProvider.overrideWithValue(false),
+      autoSyncProvider.overrideWithValue(false),
+      scanDebounceProvider.overrideWithValue(Duration.zero),
+    ],
+    child: const CrewApp(),
+  ));
+  await tester.pumpAndSettle();
+  a.publicKey = key;
+  return (a, ProviderScope.containerOf(tester.element(find.byType(CrewApp))), qr);
+}
+
+Future<void> loadList(WidgetTester tester, ProviderContainer c) => tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+
+/// Accept one scan offline, close its card, then reach the server which answers as [api] says.
+Future<void> acceptThenSync(WidgetTester tester, NoticeApi api, ProviderContainer c, String qr, {bool closeCard = true}) async {
+  api.offline = true;
+  await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+  api.offline = false;
+  if (closeCard) c.read(checkinProvider.notifier).dismissResult();
+  await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+  await tester.pumpAndSettle();
+}
+
+Finder get _notice => find.byKey(const Key('doorNotice'));
+Finder get _dismissAny => find.descendant(of: _notice, matching: find.byType(FilledButton));
+Finder get _dismiss => find.widgetWithText(FilledButton, "I've told the door team");
+
+String _enSeat() => 'Balcony · Row C · Seat 12';
+
+void main() {
+  setUpAll(() async {
+    await initializeDateFormatting('en');
+    await initializeDateFormatting('my');
+  });
+
+  testWidgets('the upload is unchanged', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.offline = true;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    await tester.pumpAndSettle();
+    final sp = c.read(prefsProvider);
+    final saved = (jsonDecode(sp.getString(_pendingKey)!) as List).single as Map<String, dynamic>;
+    expect(saved.containsKey('_shown'), isTrue, reason: 'kept on the device');
+    api.offline = false;
+    api.result = 'ACCEPTED';
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    expect(api.synced.single.keys.toSet(), _uploadKeys);
+    expect(api.synced.single['method'], 'QR');
+    expect(api.synced.single['qr'], qr);
+    expect(api.synced.single['deviceId'], isNotEmpty);
+    expect(api.synced.single['gate'], 'Side door');
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the offline decision is unchanged: valid, then a repeat', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.offline = true;
+    var out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    expect((out!.result, out.reason, out.offline), ('ACCEPTED', null, true));
+    out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    expect((out!.result, out.offline), ('ALREADY_CHECKED_IN', true));
+    expect(c.read(checkinProvider).pending, hasLength(1));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the offline decision is unchanged: stale version, void, repeat, not in the list', (tester) async {
+    // not in the list
+    var (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.offline = true;
+    final (other, _) = await tester.runAsync(() => signedQr('bbbbbbbb-0000-0000-0000-00000000000b')) as (String, String);
+    // another signing key: the device's list cannot verify it
+    var out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(other));
+    expect(out!.result, 'INVALID');
+    expect(c.read(checkinProvider).pending, isEmpty);
+    // stale version
+    api.manifestVersion = 2;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+    api.offline = false;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+    api.offline = true;
+    out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    expect((out!.result, out.reason), ('INVALID', 'outdated_qr'));
+    // void in the list
+    api.manifestVersion = 1;
+    api.manifestStatus = 'VOID';
+    api.offline = false;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+    api.offline = true;
+    c.read(checkinProvider.notifier).dismissResult();
+    out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    expect(out!.result, 'VOID');
+    expect(c.read(checkinProvider).pending, isEmpty);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a saved scan keeps what was shown', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.offline = true;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    final item = c.read(checkinProvider).pending.single;
+    expect(item['_shown'], {'name': 'Aung Aung', 'seat': _enSeat(), 'seatMy': 'ဝရန်တာ · အတန်း C · ခုံ 12'});
+    final saved = (jsonDecode(c.read(prefsProvider).getString(_pendingKey)!) as List).single as Map<String, dynamic>;
+    expect((saved['_shown'] as Map)['name'], 'Aung Aung');
+    expect(saved['_accepted'], isTrue);
+    await tester.pumpAndSettle();
+  });
+
+  group('which answers raise the notice', () {
+    for (final r in const [('INVALID', 'changed_hands'), ('INVALID', 'outdated_qr'), ('INVALID', 'unknown_ticket'), ('INVALID', 'signature'), ('VOID', null), ('REFUNDED', null), ('TRANSFERRED', null)]) {
+      testWidgets('${r.$1} ${r.$2 ?? ''} raises it', (tester) async {
+        final (api, c, qr) = await pumpDevice(tester);
+        await loadList(tester, c);
+        api
+          ..result = r.$1
+          ..reason = r.$2;
+        await acceptThenSync(tester, api, c, qr);
+        expect(_notice, findsOneWidget);
+        expect(find.text('Check-ins not valid after sync'), findsOneWidget);
+        expect(find.textContaining(_enSeat()), findsOneWidget);
+        expect(find.text('Shown: Aung Aung'), findsOneWidget);
+        final why = switch ((r.$1, r.$2)) {
+          ('VOID', _) => 'the ticket was cancelled',
+          ('REFUNDED', _) => 'the ticket was refunded',
+          ('TRANSFERRED', _) => 'the ticket was passed on to someone else',
+          (_, 'changed_hands') => 'this place went to someone else',
+          (_, 'outdated_qr') => 'the QR code was out of date',
+          (_, 'signature') => 'the QR code was not genuine',
+          _ => 'the ticket was not found',
+        };
+        expect(find.text(why), findsOneWidget);
+        final moved = r.$2 == 'changed_hands' || r.$2 == 'outdated_qr' || r.$1 == 'TRANSFERRED';
+        expect(find.text('Now with Ko New'), moved ? findsOneWidget : findsNothing);
+        expect(_dismiss, findsOneWidget);
+        expect(find.descendant(of: _notice, matching: find.byType(FilledButton)), findsOneWidget, reason: 'one gold button');
+      });
+    }
+
+    testWidgets('no notice for already checked in; today\'s banner is shown', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      api
+        ..result = 'ALREADY_CHECKED_IN'
+        ..reason = null;
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsNothing);
+      expect(c.read(checkinProvider).rejected, isEmpty);
+      expect(find.textContaining('Synced: was already checked in at another gate'), findsOneWidget);
+      expect(c.read(prefsProvider).getString(_rejectedKey), isNull);
+    });
+
+    testWidgets('an accepted answer raises no notice', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      api.result = 'ACCEPTED';
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsNothing);
+      expect(c.read(checkinProvider).rejected, isEmpty);
+    });
+
+    test('the answers that raise it', () {
+      expect(noticeAfterSync, {'INVALID', 'VOID', 'REFUNDED', 'TRANSFERRED'});
+      expect(noticeAfterSync.contains('ALREADY_CHECKED_IN'), isFalse);
+    });
+  });
+
+  testWidgets('the recent list and the banner keep their marks beside the notice', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    await acceptThenSync(tester, api, c, qr);
+    expect(c.read(checkinProvider).conflicts, hasLength(1));
+    await tester.tap(_dismiss);
+    await tester.pumpAndSettle();
+    expect(_notice, findsNothing);
+    expect(find.textContaining('Synced: some check-ins were not valid'), findsOneWidget);
+    expect(c.read(checkinProvider).conflicts, hasLength(1), reason: 'the dismiss leaves the banner alone');
+  });
+
+  testWidgets('the name shown is the saved one, not the server\'s holder', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.holderNow = 'Ko New';
+    await acceptThenSync(tester, api, c, qr);
+    expect(find.text('Shown: Aung Aung'), findsOneWidget);
+    expect(find.text('Shown: Ko New'), findsNothing);
+  });
+
+  testWidgets('a holder equal to the shown name is not "now with"', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api.holderNow = 'Aung Aung';
+    await acceptThenSync(tester, api, c, qr);
+    expect(_notice, findsOneWidget);
+    expect(find.textContaining('Now with'), findsNothing);
+  });
+
+  testWidgets('an answer without a ticket uses the device\'s own name and place', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    api
+      ..reason = 'unknown_ticket'
+      ..holderNow = null;
+    await acceptThenSync(tester, api, c, qr);
+    expect(find.text('Shown: Aung Aung'), findsOneWidget);
+    expect(find.textContaining(_enSeat()), findsOneWidget);
+    expect(find.text('the ticket was not found'), findsOneWidget);
+    expect(find.textContaining('Now with'), findsNothing);
+  });
+
+  testWidgets('an older saved scan without what was shown', (tester) async {
+    final old = {'clientId': 'old-1', 'qr': 'x.y', 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
+    final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([old])});
+    api.holderNow = 'Ko New';
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(_notice, findsOneWidget);
+    expect(find.text('Name not saved'), findsOneWidget);
+    expect(find.textContaining('Shown:'), findsNothing);
+    expect(find.text('Ko New'), findsNothing, reason: 'the server\'s holder is never presented as the person let in');
+  });
+
+  group('when it appears', () {
+    testWidgets('the notice waits for the result card', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr, closeCard: false);
+      expect(c.read(checkinProvider).last, isNotNull);
+      expect(c.read(checkinProvider).rejected, hasLength(1));
+      expect(_notice, findsNothing);
+      expect(find.byKey(const Key('result')), findsOneWidget, reason: 'the card is not covered or replaced');
+      c.read(checkinProvider.notifier).dismissResult();
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      expect(find.byKey(const Key('result')), findsNothing);
+    });
+
+    testWidgets('a non-accepted card open also holds it back', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr);
+      await tester.tap(_dismiss);
+      await tester.pumpAndSettle();
+      // a new rejection, while a refusing card is open
+      api.offline = true;
+      await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+      api.offline = false;
+      c.read(checkinProvider.notifier).dismissResult();
+      await tester.runAsync(() => c.read(checkinProvider.notifier).scan('void.qr')); // answered online: a VOID card
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).last?.result, 'VOID');
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).rejected, hasLength(1));
+      expect(_notice, findsNothing);
+      expect(find.byKey(const Key('result')), findsOneWidget);
+      c.read(checkinProvider.notifier).dismissResult();
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+    });
+
+    testWidgets('the lookup card dialog holds it until it closes', (tester) async {
+      final old = {'clientId': 'old-1', 'qr': 'x.y', 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
+      final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([old])});
+      await tester.tap(find.byTooltip('Find guest'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('lookupInput')), 'Aung');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Check in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Check in').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Checked in'), findsOneWidget);
+      // the card is still up, but the scan screen's own result is gone: only the dialog holds the notice
+      c.read(checkinProvider.notifier).dismissResult();
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).rejected, hasLength(1));
+      expect(find.text('Checked in'), findsOneWidget);
+      expect(_notice, findsNothing);
+      await tester.tapAt(const Offset(5, 5)); // close the card
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      expect(c.read(checkinProvider).noticeHolds, 0);
+      expect(api.syncs, greaterThan(0));
+    });
+  });
+
+  testWidgets('the notice collects everything not yet dismissed', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    await acceptThenSync(tester, api, c, qr, closeCard: false);
+    c.read(checkinProvider.notifier).dismissResult();
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+    api.holderNow = 'Ma New';
+    await acceptThenSync(tester, api, c, qr);
+    expect(c.read(checkinProvider).rejected, hasLength(2));
+    expect(find.text('Shown: Aung Aung'), findsNWidgets(2));
+    expect(find.text('Now with Ko New'), findsOneWidget);
+    expect(find.text('Now with Ma New'), findsOneWidget);
+    await tester.tap(_dismiss);
+    await tester.pumpAndSettle();
+    expect(_notice, findsNothing);
+    expect(c.read(checkinProvider).rejected, isEmpty);
+    expect(c.read(prefsProvider).getString(_rejectedKey), anyOf(isNull, '[]'));
+  });
+
+  testWidgets('a scan answered twice is listed once', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester);
+    await loadList(tester, c);
+    await acceptThenSync(tester, api, c, qr);
+    final one = c.read(checkinProvider).rejected.single;
+    // the same entry sent again (a resend after a dropped connection)
+    final item = {'clientId': one.clientId, 'qr': qr, 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
+    await c.read(prefsProvider).setString(_pendingKey, jsonEncode([item]));
+    c.invalidate(checkinProvider);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).rejected, hasLength(1));
+    expect(find.text('Shown: Aung Aung'), findsOneWidget);
+  });
+
+  group('the notice can only be dismissed with its button', () {
+    testWidgets('no tap outside, no back gesture; then scanning continues', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      expect(await tester.binding.handlePopRoute(), isTrue, reason: 'back is taken by the notice');
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      expect(find.byKey(const Key('manualInput')).hitTestable(), findsNothing, reason: 'the scan screen is covered');
+      await tester.tap(_dismiss);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('manualInput')).hitTestable(), findsOneWidget);
+    });
+  });
+
+  group('it survives a restart', () {
+    testWidgets('shown again after a restart; gone once dismissed', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsOneWidget);
+      final sp = c.read(prefsProvider);
+      final stored = jsonDecode(sp.getString(_rejectedKey)!) as List;
+      expect(stored, hasLength(1));
+      expect((stored.single as Map)['shownName'], 'Aung Aung');
+      // restart: nothing is held in memory
+      await tester.pumpWidget(const SizedBox.shrink());
+      final (_, c2, _) = await pumpDevice(tester, sp: sp, api: NoticeApi(MemoryTokenStore()));
+      expect(c2.read(checkinProvider).rejected, hasLength(1));
+      expect(_notice, findsOneWidget);
+      expect(find.text('Shown: Aung Aung'), findsOneWidget);
+      expect(find.text('Now with Ko New'), findsOneWidget);
+      await tester.tap(_dismiss);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      final (_, c3, _) = await pumpDevice(tester, sp: sp, api: NoticeApi(MemoryTokenStore()));
+      expect(c3.read(checkinProvider).rejected, isEmpty);
+      expect(_notice, findsNothing);
+    });
+
+    testWidgets('it is written before the queue is shortened', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      api.offline = true;
+      await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+      api.offline = false;
+      var sawBoth = false;
+      final sp = c.read(prefsProvider);
+      // the answer arrives; by the time the queue is empty on disk the rejection is already there
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      final queue = jsonDecode(sp.getString(_pendingKey)!) as List;
+      sawBoth = queue.isEmpty && sp.getString(_rejectedKey) != null;
+      expect(sawBoth, isTrue);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('another event opened: the old event\'s notice is dropped', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr);
+      expect(c.read(prefsProvider).getString(_rejectedKey), isNotNull);
+      await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': '33333333-3333-3333-3333-333333333333'}));
+      await tester.pumpAndSettle();
+      expect(c.read(prefsProvider).getString(_rejectedKey), isNull);
+      expect(c.read(checkinProvider).rejected, isEmpty);
+      expect(_notice, findsNothing);
+    });
+  });
+
+  for (final lang in ['en', 'my']) {
+    testWidgets('large text: the notice with two scans scrolls and the button stays reachable ($lang)', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final errors = <String>[];
+      final previous = FlutterError.onError;
+      FlutterError.onError = (d) => errors.add(d.toDiagnosticsNode().toStringDeep().split('\n').where((l) => l.contains('overflowed')).join(' / '));
+      try {
+        final (api, c, qr) = await pumpDevice(tester, lang: lang);
+        tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+        await loadList(tester, c);
+        await acceptThenSync(tester, api, c, qr);
+        c.read(checkinProvider.notifier).dismissResult();
+        await tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
+        await acceptThenSync(tester, api, c, qr);
+        expect(c.read(checkinProvider).rejected, hasLength(2));
+        expect(_notice, findsOneWidget);
+        expect(errors, isEmpty, reason: 'overflow');
+        expect(find.descendant(of: _notice, matching: find.byType(FilledButton)), findsOneWidget, reason: 'one gold button');
+        final button = find.descendant(of: _notice, matching: find.byType(FilledButton));
+        expect(button.hitTestable(), findsOneWidget);
+        final r = tester.getRect(button);
+        expect(r.bottom, lessThanOrEqualTo(844 + 0.5));
+        expect(r.top, greaterThanOrEqualTo(0));
+        // the list scrolls
+        expect(find.descendant(of: _notice, matching: find.byType(Scrollable)), findsWidgets);
+        await tester.drag(find.descendant(of: _notice, matching: find.byType(SingleChildScrollView)).first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(_notice, findsNothing);
+        expect(errors, isEmpty);
+      } finally {
+        FlutterError.onError = previous;
+      }
+    });
+  }
+
+  testWidgets('in Myanmar the notice is in Myanmar with the Myanmar place', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester, lang: 'my');
+    await loadList(tester, c);
+    await acceptThenSync(tester, api, c, qr);
+    expect(_notice, findsOneWidget);
+    expect(find.textContaining('Check-ins'), findsNothing);
+    expect(find.textContaining("I've told"), findsNothing);
+    expect(find.textContaining('Shown:'), findsNothing);
+    expect(find.textContaining('Now with'), findsNothing);
+    expect(find.textContaining('ဝရန်တာ · အတန်း C · ခုံ 12'), findsOneWidget);
+    expect(find.textContaining('Aung Aung'), findsWidgets);
+    expect(find.text('ဂိတ်အဖွဲ့ကို ပြောပြီးပါပြီ'), findsOneWidget);
+    expect(find.text('ဤနေရာကို အခြားသူထံ ပေးလိုက်ပြီး'), findsOneWidget);
+    expect(find.descendant(of: _notice, matching: find.textContaining('Ko New')), findsOneWidget);
+    await tester.tap(_dismissAny);
+    await tester.pumpAndSettle();
+    expect(_notice, findsNothing);
+  });
+}

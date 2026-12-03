@@ -31,6 +31,57 @@ const notValidAfterSync = {'ALREADY_CHECKED_IN', 'INVALID', 'VOID', 'REFUNDED'};
 int offlineArrived(CrewManifest m, Map<String, DateTime> localChecked, String tableKey) =>
     m.tickets.where((t) => t.tableKey == tableKey && (t.status == 'CHECKED_IN' || (t.status == 'VALID' && localChecked.containsKey(t.id)))).length;
 
+/// What the server may answer to a scan the device accepted offline that raises the full-screen door notice. Never
+/// ALREADY_CHECKED_IN: two doors scanning one ticket, or a resend after a dropped connection, are harmless.
+const noticeAfterSync = {'INVALID', 'VOID', 'REFUNDED', 'TRANSFERRED'};
+
+/// One scan this device let in offline that the server did not accept, kept on the device until door staff dismiss it.
+@immutable
+class RejectedScan {
+  const RejectedScan({
+    required this.clientId,
+    required this.result,
+    this.reason,
+    this.shownName,
+    this.shownSeat,
+    this.shownSeatMy,
+    this.holderNow,
+    required this.scannedAt,
+  });
+
+  final String clientId, result;
+  final String? reason;
+
+  /// The name and place the card showed when the device accepted the scan (from the saved scan, never the server's holder).
+  final String? shownName, shownSeat, shownSeatMy;
+
+  /// Who holds the place now, when the server's answer says so.
+  final String? holderNow;
+  final DateTime scannedAt;
+
+  Map<String, dynamic> toJson() => {
+        'clientId': clientId,
+        'result': result,
+        if (reason != null) 'reason': reason,
+        if (shownName != null) 'shownName': shownName,
+        if (shownSeat != null) 'shownSeat': shownSeat,
+        if (shownSeatMy != null) 'shownSeatMy': shownSeatMy,
+        if (holderNow != null) 'holderNow': holderNow,
+        'scannedAt': scannedAt.toUtc().toIso8601String(),
+      };
+
+  factory RejectedScan.fromJson(Map<String, dynamic> j) => RejectedScan(
+        clientId: j['clientId'] as String,
+        result: j['result'] as String,
+        reason: j['reason'] as String?,
+        shownName: j['shownName'] as String?,
+        shownSeat: j['shownSeat'] as String?,
+        shownSeatMy: j['shownSeatMy'] as String?,
+        holderNow: j['holderNow'] as String?,
+        scannedAt: DateTime.parse(j['scannedAt'] as String),
+      );
+}
+
 @immutable
 class CheckinState {
   const CheckinState({
@@ -42,6 +93,8 @@ class CheckinState {
     this.localChecked = const {},
     this.conflicts = const [],
     this.busy = false,
+    this.rejected = const [],
+    this.noticeHolds = 0,
   });
 
   final bool online;
@@ -60,6 +113,15 @@ class CheckinState {
   final List<ScanOutcome> conflicts;
   final bool busy;
 
+  /// Rejected scans not yet dismissed (stored on the device, so the notice comes back after a restart).
+  final List<RejectedScan> rejected;
+
+  /// Screens that are showing a result card of their own (the notice waits for them).
+  final int noticeHolds;
+
+  /// The full-screen notice is due: something to say, and no result card open.
+  bool get noticeDue => rejected.isNotEmpty && last == null && noticeHolds == 0;
+
   int get checkedIn => (stats?.checkedIn ?? 0) + pending.where((p) => p['_accepted'] == true).length;
   int get registered => stats?.registered ?? manifest?.tickets.where((t) => t.status == 'VALID' || t.status == 'CHECKED_IN').length ?? 0;
 
@@ -73,6 +135,8 @@ class CheckinState {
     Map<String, DateTime>? localChecked,
     List<ScanOutcome>? conflicts,
     bool? busy,
+    List<RejectedScan>? rejected,
+    int? noticeHolds,
   }) =>
       CheckinState(
         online: online ?? this.online,
@@ -83,6 +147,8 @@ class CheckinState {
         localChecked: localChecked ?? this.localChecked,
         conflicts: conflicts ?? this.conflicts,
         busy: busy ?? this.busy,
+        rejected: rejected ?? this.rejected,
+        noticeHolds: noticeHolds ?? this.noticeHolds,
       );
 }
 
@@ -96,6 +162,10 @@ class CheckinController extends Notifier<CheckinState> {
   String get _pendingKey => 'crew_pending_$_eventId';
   String get _manifestKey => 'crew_manifest_$_eventId';
   String get _localKey => 'crew_local_$_eventId';
+  String get _rejectedKey => 'crew_rejected_$_eventId';
+
+  /// The event whose rejected scans this controller holds; another event (or none) drops them.
+  String? _noticeEvent;
 
   @override
   CheckinState build() {
@@ -104,11 +174,16 @@ class CheckinController extends Notifier<CheckinState> {
       t.cancel();
     }
     _timers.clear();
-    if (session?.event == null) return const CheckinState();
     final p = ref.read(prefsProvider);
+    // Rejected scans belong to the event they were found for: the session ending or another event opened drops them
+    final previous = _noticeEvent;
+    _noticeEvent = session?.event?.id;
+    if (previous != null && previous != _noticeEvent) p.remove('crew_rejected_$previous');
+    if (session?.event == null) return const CheckinState();
     final rawManifest = p.getString(_manifestKey);
     final rawLocal = p.getString(_localKey);
     final initial = CheckinState(
+      rejected: _readRejected(p.getString(_rejectedKey)),
       pending: [for (final s in (jsonDecode(p.getString(_pendingKey) ?? '[]') as List)) (s as Map).cast<String, dynamic>()],
       manifest: rawManifest == null ? null : CrewManifest.fromJson(jsonDecode(rawManifest) as Map<String, dynamic>),
       localChecked: rawLocal == null
@@ -133,6 +208,19 @@ class CheckinController extends Notifier<CheckinState> {
 
   Event360Api get _api => ref.read(apiProvider);
   CrewSession get _session => ref.read(sessionProvider)!;
+
+  List<RejectedScan> _readRejected(String? raw) {
+    if (raw == null) return const [];
+    try {
+      return [for (final j in jsonDecode(raw) as List) RejectedScan.fromJson((j as Map).cast<String, dynamic>())];
+    } catch (_) {
+      return const []; // an unreadable store says nothing rather than breaking the door
+    }
+  }
+
+  Future<void> _saveRejected(List<RejectedScan> rejected) => rejected.isEmpty
+      ? ref.read(prefsProvider).remove(_rejectedKey)
+      : ref.read(prefsProvider).setString(_rejectedKey, jsonEncode([for (final r in rejected) r.toJson()]));
 
   Future<void> _savePending(List<Map<String, dynamic>> pending) =>
       ref.read(prefsProvider).setString(_pendingKey, jsonEncode(pending));
@@ -189,7 +277,7 @@ class CheckinController extends Notifier<CheckinState> {
 
   Future<void> _sync() async {
     final batch = [...state.pending];
-    final results = await _api.crewSync(_eventId, [for (final s in batch) Map.of(s)..remove('_accepted')]);
+    final results = await _api.crewSync(_eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]);
     final byId = {for (final r in results) r.clientId: r};
     final conflicts = [
       ...state.conflicts,
@@ -198,11 +286,48 @@ class CheckinController extends Notifier<CheckinState> {
     ];
     final sent = batch.map((s) => s['clientId']).toSet();
     final remaining = state.pending.where((s) => !sent.contains(s['clientId'])).toList();
+    // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between
+    final known = state.rejected.map((r) => r.clientId).toSet();
+    final rejected = [
+      ...state.rejected,
+      for (final s in batch)
+        if (s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
+    ];
+    if (rejected.length != state.rejected.length) await _saveRejected(rejected);
     await _savePending(remaining);
     await _saveLocal(const {});
-    state = state.copyWith(pending: remaining, conflicts: conflicts, localChecked: const {}, online: true);
+    state = state.copyWith(pending: remaining, conflicts: conflicts, rejected: rejected, localChecked: const {}, online: true);
     unawaited(refreshManifest());
   }
+
+  /// What the notice says about a saved scan the server answered [a]: the name and place shown at the door come from the saved scan.
+  RejectedScan _rejectedScan(Map<String, dynamic> saved, ScanOutcome a) {
+    final shown = saved['_shown'];
+    final sh = shown is Map ? shown.cast<String, dynamic>() : const <String, dynamic>{};
+    final shownName = sh['name'] as String?;
+    final holder = a.ticket?.holderName.trim();
+    final moved = a.reason == 'outdated_qr' || a.reason == 'changed_hands' || a.result == 'TRANSFERRED';
+    return RejectedScan(
+      clientId: saved['clientId'] as String,
+      result: a.result,
+      reason: a.reason,
+      shownName: shownName,
+      shownSeat: sh['seat'] as String?,
+      shownSeatMy: sh['seatMy'] as String?,
+      holderNow: moved && holder != null && holder.isNotEmpty && holder != shownName?.trim() ? holder : null,
+      scannedAt: DateTime.tryParse(saved['scannedAt'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
+
+  /// Door staff told the team: everything shown is dismissed at once.
+  void dismissNotice() {
+    state = state.copyWith(rejected: const []);
+    ref.read(prefsProvider).remove(_rejectedKey);
+  }
+
+  /// A screen shows a result card of its own; the notice waits until it is released.
+  void holdNotice() => state = state.copyWith(noticeHolds: state.noticeHolds + 1);
+  void releaseNotice() => state = state.copyWith(noticeHolds: state.noticeHolds > 0 ? state.noticeHolds - 1 : 0);
 
   String _clientId() {
     final r = Random();
@@ -263,6 +388,8 @@ class CheckinController extends Notifier<CheckinState> {
       'deviceId': ref.read(deviceIdProvider),
       'scannedAt': at.toUtc().toIso8601String(),
       '_accepted': true,
+      // What the card shows now, kept on the device (never uploaded) for the notice if the server does not accept the scan
+      if (t != null) '_shown': {'name': t.holderName, 'seat': t.seat, 'seatMy': t.seatMy},
     };
     final pending = [...state.pending, item];
     final local = {...state.localChecked, ticketId: at};

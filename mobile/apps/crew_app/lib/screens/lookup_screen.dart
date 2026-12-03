@@ -76,18 +76,26 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    final out = await ref.read(checkinProvider.notifier).checkIn(tk);
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (c) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.8),
-          child: ResultCard(outcome: out, lang: ref.read(langProvider), onClose: () => Navigator.pop(c)),
+    // The door notice waits while this card is open
+    final ctrl = ref.read(checkinProvider.notifier);
+    ctrl.holdNotice();
+    try {
+      final out = await ctrl.checkIn(tk);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (c) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.8),
+            child: ResultCard(outcome: out, lang: ref.read(langProvider), onClose: () => Navigator.pop(c)),
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      ctrl.releaseNotice();
+    }
+    if (!mounted) return;
     await _search(_q.text);
   }
 

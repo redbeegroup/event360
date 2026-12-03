@@ -284,4 +284,30 @@ class L10nMy extends L10n {
 
   @override
   String get syncWhyDuplicate => 'အခြားဂိတ်တွင် ဝင်ပြီးသား';
+
+  @override
+  String get tcNoticeTitle => 'စင့်ခ်ပြီးနောက် မမှန်ကန်သော ဝင်ခွင့်များ';
+
+  @override
+  String get tcNoticeIntro =>
+      'ဤဖုန်း အင်တာနက်မရှိစဉ် ဝင်ခွင့်ပေးခဲ့သူများ ဖြစ်သည်။ ဆာဗာက သူတို့၏ လက်မှတ်များကို လက်မခံပါ။';
+
+  @override
+  String tcNoticeShown(String name) {
+    return 'ပြသခဲ့သည့် အမည်: $name';
+  }
+
+  @override
+  String tcNoticeNow(String name) {
+    return 'ယခု $name ထံတွင်';
+  }
+
+  @override
+  String get tcNoticeNoName => 'အမည် မသိမ်းထားပါ';
+
+  @override
+  String get tcNoticeDismiss => 'ဂိတ်အဖွဲ့ကို ပြောပြီးပါပြီ';
+
+  @override
+  String get tcWhyTransferred => 'လက်မှတ်ကို အခြားသူထံ လွှဲပေးလိုက်ပြီး';
 }

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'l10n/app_localizations.dart';
+import 'widgets/door_notice.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -41,6 +42,8 @@ class CrewApp extends ConsumerWidget {
           GlobalCupertinoLocalizations.delegate,
         ],
         routerConfig: ref.watch(routerProvider),
+        // The door notice covers every screen until door staff dismiss it
+        builder: (context, child) => DoorNoticeGate(child: child ?? const SizedBox.shrink()),
       );
   }
 }

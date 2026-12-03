@@ -282,4 +282,30 @@ class L10nEn extends L10n {
 
   @override
   String get syncWhyDuplicate => 'already checked in at another gate';
+
+  @override
+  String get tcNoticeTitle => 'Check-ins not valid after sync';
+
+  @override
+  String get tcNoticeIntro =>
+      'These people were let in while this phone was offline. The server did not accept their tickets.';
+
+  @override
+  String tcNoticeShown(String name) {
+    return 'Shown: $name';
+  }
+
+  @override
+  String tcNoticeNow(String name) {
+    return 'Now with $name';
+  }
+
+  @override
+  String get tcNoticeNoName => 'Name not saved';
+
+  @override
+  String get tcNoticeDismiss => 'I\'ve told the door team';
+
+  @override
+  String get tcWhyTransferred => 'the ticket was passed on to someone else';
 }
