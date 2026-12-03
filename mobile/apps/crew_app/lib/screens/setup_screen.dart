@@ -17,7 +17,7 @@ class SetupScreen extends ConsumerStatefulWidget {
 
 class _SetupScreenState extends ConsumerState<SetupScreen> {
   late final _gate = TextEditingController(text: ref.read(sessionProvider)?.gate ?? '');
-  late final _device = TextEditingController(text: ref.read(sessionProvider)?.deviceName ?? '');
+  late final _device = TextEditingController(text: ref.read(sessionProvider.notifier).lastDeviceName);
 
   @override
   void dispose() {

@@ -74,9 +74,21 @@ class SessionNotifier extends Notifier<CrewSession?> {
     return raw == null ? null : CrewSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
 
+  /// The device name staff last gave. The session forgets its name to send a code session back to the gate setup, and
+  /// is removed on sign-out; the name fields are filled from this, so a name typed once is not replaced by the
+  /// "Crew device" fallback when staff only change the gate or sign in again.
+  static const _nameKey = 'crew_device_name';
+
+  String get lastDeviceName {
+    final s = state?.deviceName ?? '';
+    return s.isNotEmpty ? s : ref.read(prefsProvider).getString(_nameKey) ?? '';
+  }
+
   Future<void> _set(CrewSession? s) async {
+    final name = s != null && s.deviceName.isNotEmpty ? s.deviceName : state?.deviceName ?? '';
     state = s;
     final p = ref.read(prefsProvider);
+    if (name.isNotEmpty && p.getString(_nameKey) != name) await p.setString(_nameKey, name);
     if (s == null) {
       await p.remove(_key);
     } else {

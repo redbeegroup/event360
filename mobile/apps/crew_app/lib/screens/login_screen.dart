@@ -30,7 +30,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _device.text = ref.read(sessionProvider)?.deviceName ?? '';
+    _device.text = ref.read(sessionProvider.notifier).lastDeviceName;
   }
 
   @override
