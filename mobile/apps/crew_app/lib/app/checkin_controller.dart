@@ -111,7 +111,8 @@ class CheckinState {
   final CrewStats? stats;
   final CrewManifest? manifest;
 
-  /// Ticket ids checked in on this device while offline (id → time).
+  /// Ticket ids checked in on this device while offline (id → time). A mark stays after its scan is uploaded, until a
+  /// ticket list fetched after that upload answered has been saved (the connection can drop before it comes).
   final Map<String, DateTime> localChecked;
 
   /// Offline check-ins the server did not accept after all: already checked in elsewhere, invalid (any reason, such as a place that
@@ -165,6 +166,9 @@ class CheckinState {
         syncFailing: syncFailing ?? this.syncFailing,
       );
 }
+
+/// An event's storage keys of what a sync changes.
+typedef _Keys = ({String pending, String local, String rejected, String dismissed, String kept});
 
 /// Online-first check-in with an offline fallback for the event the device is set up for.
 class CheckinController extends Notifier<CheckinState> {
@@ -290,16 +294,48 @@ class CheckinController extends Notifier<CheckinState> {
 
   /// Downloads the ticket list + key for offline use. One fetch at a time, none while a sync runs, and a list
   /// fetched before a sync finished (or older than the one held) never replaces the saved one.
+  ///
+  /// Once a list is saved in memory and in storage, the kept marks of uploads that answered before its fetch started
+  /// go: that list has those check-ins (or, if one was undone meanwhile, says the ticket is valid again).
   Future<void> refreshManifest() async {
     if (_fetchingList || _syncing) return;
     _fetchingList = true;
     final epoch = _syncEpoch;
+    final eventId = _eventId;
+    final follows = _answers[eventId] ?? 0; // the uploads this fetch follows
     try {
-      final m = await _api.crewManifest(_eventId).timeout(manifestTimeout);
+      final m = await _api.crewManifest(eventId).timeout(manifestTimeout);
       if (epoch != _syncEpoch || (_fetchedAt != null && m.generatedAt.isBefore(_fetchedAt!))) return;
       _fetchedAt = m.generatedAt;
-      await ref.read(prefsProvider).setString(_manifestKey, jsonEncode(m.toJson()));
-      state = state.copyWith(manifest: m, online: true);
+      final p = ref.read(prefsProvider);
+      final saved = await p.setString(_manifestKey, jsonEncode(m.toJson()));
+      if (!ref.mounted) return;
+      if (!saved || ref.read(sessionProvider)?.event?.id != eventId) {
+        state = state.copyWith(manifest: m, online: true); // as before; marks are cleared only with a list on the disk
+        return;
+      }
+      final k = _keysOf(eventId);
+      final uploaded = _keptOf(p, eventId);
+      // A mark whose scan is queued again (the shortened queue never reached the disk before a restart) waits for that
+      // scan's upload: a mark's time is its scan's time
+      final queued = {for (final s in state.pending) s['scannedAt']};
+      final clear = {
+        for (final e in uploaded.entries)
+          if (e.value.answer <= follows && !queued.contains(e.value.at.toUtc().toIso8601String())) e.key: e.value,
+      };
+      // The list and the marks together: read-modify-write of the current state with no await between
+      final st = state;
+      state = st.copyWith(
+        manifest: m,
+        online: true,
+        localChecked: clear.isEmpty ? null : {for (final e in st.localChecked.entries) if (clear[e.key]?.at != e.value) e.key: e.value},
+      );
+      if (clear.isEmpty) return;
+      uploaded.removeWhere((id, _) => clear.containsKey(id));
+      // The marks reach the disk before the record of which are uploaded: a restart in between leaves a record
+      // without its mark (harmless), never a mark without its record (kept for ever)
+      await _persistQueue(p, k);
+      if (!_unsaved.contains(k.local)) await _write(p, k.kept, _encodeKept(uploaded));
     } catch (e) {
       if (_isNetwork(e)) state = state.copyWith(online: false);
     } finally {
@@ -360,18 +396,44 @@ class CheckinController extends Notifier<CheckinState> {
     _uploading.clear();
     _answered.clear();
     _current.clear();
+    _answers.clear();
+    _kept.clear();
   }
 
-  static ({String pending, String local, String rejected, String dismissed}) _keysOf(String eventId) => (
+  /// Per event, how many uploads have answered in this run. A list clears the kept marks of the uploads that answered
+  /// before its fetch started: the server took those scans before it generated that list. Counted, not timed: the
+  /// upload's answer carries no server time, and the device clock can be wrong.
+  static final _answers = <String, int>{};
+
+  /// Per event, the marks of uploaded scans (ticket id → the mark's time and the number of the upload answer in
+  /// [_answers]), kept until a list fetched after that answer is saved. Stored beside the marks; read back after a
+  /// restart as 0 (answered in an earlier run, so before any fetch of this one).
+  static final _kept = <String, Map<String, ({DateTime at, int answer})>>{};
+
+  static Map<String, ({DateTime at, int answer})> _keptOf(SharedPreferences p, String eventId) => _kept.putIfAbsent(eventId, () {
+        try {
+          final raw = p.getString(_keysOf(eventId).kept);
+          if (raw == null) return {};
+          return {for (final e in (jsonDecode(raw) as Map).entries) e.key as String: (at: DateTime.parse(e.value as String), answer: 0)};
+        } catch (_) {
+          return {}; // unreadable: no mark is taken for uploaded (a mark still queued must never be cleared by a list)
+        }
+      });
+
+  static String? _encodeKept(Map<String, ({DateTime at, int answer})> kept) =>
+      kept.isEmpty ? null : jsonEncode(kept.map((k, v) => MapEntry(k, v.at.toIso8601String())));
+
+  static _Keys _keysOf(String eventId) => (
         pending: 'crew_pending_$eventId',
         local: 'crew_local_$eventId',
         rejected: 'crew_rejected_$eventId',
         dismissed: 'crew_dismissed_$eventId',
+        kept: 'crew_kept_$eventId',
       );
 
   /// What a sync saves has not all reached the disk.
-  static bool _failing(({String pending, String local, String rejected, String dismissed}) k) =>
-      _unsaved.contains(k.pending) || _unsaved.contains(k.local) || _unsaved.contains(k.rejected) || _unsaved.contains(k.dismissed);
+  static bool _failing(_Keys k) =>
+      _unsaved.contains(k.pending) || _unsaved.contains(k.local) || _unsaved.contains(k.rejected) || _unsaved.contains(k.dismissed) || _unsaved.contains(k.kept);
 
   /// Writes [value] (null removes the key); false when storage did not take it, which is remembered in [_unsaved].
   static Future<bool> _write(SharedPreferences p, String key, String? value) async {
@@ -386,7 +448,7 @@ class CheckinController extends Notifier<CheckinState> {
   }
 
   /// The stored rejected scans of an event, without any already dismissed.
-  List<RejectedScan> _storedRejected(SharedPreferences p, ({String pending, String local, String rejected, String dismissed}) k) {
+  List<RejectedScan> _storedRejected(SharedPreferences p, _Keys k) {
     final dismissed = _readDismissed(p.getString(k.dismissed));
     return [for (final r in _readRejected(p.getString(k.rejected))) if (!dismissed.containsKey(r.clientId)) r];
   }
@@ -397,7 +459,7 @@ class CheckinController extends Notifier<CheckinState> {
 
   /// Saves the queue and the local marks as they are in the state at the moment of each write (so the last write
   /// always carries the newest state), and says whether saving is failing.
-  Future<void> _persistQueue(SharedPreferences p, ({String pending, String local, String rejected, String dismissed}) k) async {
+  Future<void> _persistQueue(SharedPreferences p, _Keys k) async {
     // Both read from the state and started before either is awaited: a session change meanwhile cannot skip the marks
     // or put another event's state into these keys
     final queue = _write(p, k.pending, jsonEncode(state.pending));
@@ -414,7 +476,7 @@ class CheckinController extends Notifier<CheckinState> {
     final p = ref.read(prefsProvider);
     final k = _keysOf(_eventId);
     if (_unsaved.contains(k.rejected)) await _write(p, k.rejected, _encodeRejected(_storedRejected(p, k)));
-    for (final key in [k.pending, k.local, k.dismissed]) {
+    for (final key in [k.pending, k.local, k.dismissed, k.kept]) {
       if (_unsaved.contains(key)) await _write(p, key, p.getString(key));
     }
     if (ref.mounted) state = state.copyWith(syncFailing: _failing(k));
@@ -439,10 +501,12 @@ class CheckinController extends Notifier<CheckinState> {
     }
   }
 
-  Future<void> _syncBatch(SharedPreferences p, String eventId, ({String pending, String local, String rejected, String dismissed}) k) async {
+  Future<void> _syncBatch(SharedPreferences p, String eventId, _Keys k) async {
     final batch = [...state.pending];
     final marksTaken = state.localChecked;
     final results = await _api.crewSync(eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]).timeout(uploadTimeout);
+    // The number of this answer, taken as it arrives: a list fetch started from now on follows it
+    final answer = _answers[eventId] = (_answers[eventId] ?? 0) + 1;
     // The controller open for this event now: this one, a rebuilt one (switched away and back), or none (another
     // event or no session); the answers go to its state, and always to this event's own keys
     CheckinController? target() {
@@ -484,24 +548,27 @@ class CheckinController extends Notifier<CheckinState> {
       for (final s in batch)
         if (done.contains(s['clientId']) && s['_accepted'] == true && notValidAfterSync.contains(byId[s['clientId']]?.result)) byId[s['clientId']]!,
     ];
-    // Marks of the batch's own scans go (the next list has them); marks added or changed since stay
-    bool fromBatch(String id, DateTime at) => marksTaken[id] == at;
+    // Marks of the batch's own scans stay until a list fetched after this answer is saved (the connection can drop
+    // before it comes, and the saved list does not have them yet); they are remembered as uploaded, and saved so
+    // before the queue is shortened, so that a restart in between cannot leave a mark that nothing clears. A mark
+    // already remembered keeps its earlier answer.
+    final uploaded = _keptOf(p, eventId);
+    for (final e in marksTaken.entries) {
+      if (uploaded[e.key]?.at != e.value) uploaded[e.key] = (at: e.value, answer: answer);
+    }
+    await _write(p, k.kept, _encodeKept(uploaded));
     final c = target();
     if (c == null) {
       // Nobody shows this event now: its own keys are brought up to date from the cache
       final queued = [for (final s in (jsonDecode(p.getString(k.pending) ?? '[]') as List)) (s as Map).cast<String, dynamic>()];
       await _write(p, k.pending, jsonEncode([for (final s in queued) if (!done.contains(s['clientId'])) s]));
-      final rawLocal = p.getString(k.local);
-      final local = rawLocal == null ? <String, DateTime>{} : (jsonDecode(rawLocal) as Map<String, dynamic>).map((k, v) => MapEntry(k, DateTime.parse(v as String)));
-      await _write(p, k.local, _encodeLocal({for (final e in local.entries) if (!fromBatch(e.key, e.value)) e.key: e.value}));
       return;
     }
-    // The queue and the marks: read-modify-write of the current state with no await between (a scan accepted
-    // meanwhile is kept), then saved
+    // The queue: read-modify-write of the current state with no await between (a scan accepted meanwhile is kept),
+    // then saved
     final st = c.state;
     c.state = st.copyWith(
       pending: [for (final s in st.pending) if (!done.contains(s['clientId'])) s],
-      localChecked: {for (final e in st.localChecked.entries) if (!fromBatch(e.key, e.value)) e.key: e.value},
       online: true,
     );
     await c._persistQueue(p, k);
