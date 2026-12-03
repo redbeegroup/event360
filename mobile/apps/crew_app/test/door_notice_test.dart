@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
 import 'package:crew_app/app/providers.dart';
+import 'package:crew_app/l10n/app_localizations.dart';
 import 'package:crew_app/main.dart';
 import 'package:crew_app/widgets/qr_scanner_view.dart';
 import 'package:event360_core/event360_core.dart';
@@ -159,7 +160,7 @@ Future<void> acceptThenSync(WidgetTester tester, NoticeApi api, ProviderContaine
 
 Finder get _notice => find.byKey(const Key('doorNotice'));
 Finder get _dismissAny => find.descendant(of: _notice, matching: find.byType(FilledButton));
-Finder get _dismiss => find.widgetWithText(FilledButton, "I've told the door team");
+Finder get _dismiss => find.widgetWithText(FilledButton, "I've seen this");
 
 String _enSeat() => 'Balcony · Row C · Seat 12';
 
@@ -255,13 +256,13 @@ void main() {
           ..reason = r.$2;
         await acceptThenSync(tester, api, c, qr);
         expect(_notice, findsOneWidget);
-        expect(find.text('Check-ins not valid after sync'), findsOneWidget);
+        expect(find.text('Check-ins that turned out not valid'), findsOneWidget);
         expect(find.textContaining(_enSeat()), findsOneWidget);
         expect(find.text('Shown: Aung Aung'), findsOneWidget);
         final why = switch ((r.$1, r.$2)) {
           ('VOID', _) => 'the ticket was cancelled',
           ('REFUNDED', _) => 'the ticket was refunded',
-          ('TRANSFERRED', _) => 'the ticket was passed on to someone else',
+          ('TRANSFERRED', _) => 'this place was passed on to someone else',
           (_, 'changed_hands') => 'this place went to someone else',
           (_, 'outdated_qr') => 'the QR code was out of date',
           (_, 'signature') => 'the QR code was not genuine',
@@ -722,17 +723,28 @@ void main() {
     await acceptThenSync(tester, api, c, qr);
     expect(_notice, findsOneWidget);
     expect(find.textContaining('Check-ins'), findsNothing);
-    expect(find.textContaining("I've told"), findsNothing);
+    expect(find.textContaining("I've seen"), findsNothing);
+    expect(find.descendant(of: _notice, matching: find.textContaining('စင့်ခ်')), findsNothing, reason: 'the notice does not talk about syncing');
     expect(find.textContaining('Shown:'), findsNothing);
     expect(find.textContaining('Now with'), findsNothing);
     expect(find.textContaining('ဝရန်တာ · အတန်း C · ခုံ 12'), findsOneWidget);
     expect(find.textContaining('Aung Aung'), findsWidgets);
-    expect(find.text('ဂိတ်အဖွဲ့ကို ပြောပြီးပါပြီ'), findsOneWidget);
+    expect(find.text('မြင်ပြီးပါပြီ'), findsOneWidget);
     expect(find.text('ဤနေရာကို အခြားသူထံ ပေးလိုက်ပြီး'), findsOneWidget);
     expect(find.descendant(of: _notice, matching: find.textContaining('Ko New')), findsOneWidget);
     await tester.tap(_dismissAny);
     await tester.pumpAndSettle();
     expect(_notice, findsNothing);
+  });
+
+  test('the notice wording: no "sync", and a passed-on ticket says "this place" like a place that changed hands', () {
+    final en = lookupL10n(const Locale('en')), my = lookupL10n(const Locale('my'));
+    expect(en.tcNoticeTitle.toLowerCase(), isNot(contains('sync')));
+    expect(my.tcNoticeTitle, isNot(contains('စင့်ခ်')));
+    expect(en.tcWhyTransferred, startsWith('this place'));
+    expect(en.syncWhyChangedHands, startsWith('this place'));
+    expect(my.tcWhyTransferred, startsWith('ဤနေရာကို'));
+    expect(my.syncWhyChangedHands, startsWith('ဤနေရာကို'));
   });
 
   testWidgets('a QR presented while the notice is up produces no check-in and no card', (tester) async {

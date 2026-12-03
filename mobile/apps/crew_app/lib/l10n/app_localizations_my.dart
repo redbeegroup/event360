@@ -286,7 +286,7 @@ class L10nMy extends L10n {
   String get syncWhyDuplicate => 'အခြားဂိတ်တွင် ဝင်ပြီးသား';
 
   @override
-  String get tcNoticeTitle => 'စင့်ခ်ပြီးနောက် မမှန်ကန်သော ဝင်ခွင့်များ';
+  String get tcNoticeTitle => 'နောက်မှ မမှန်ကန်ကြောင်း တွေ့ရသော ဝင်ခွင့်များ';
 
   @override
   String get tcNoticeIntro =>
@@ -306,10 +306,10 @@ class L10nMy extends L10n {
   String get tcNoticeNoName => 'အမည် မသိမ်းထားပါ';
 
   @override
-  String get tcNoticeDismiss => 'ဂိတ်အဖွဲ့ကို ပြောပြီးပါပြီ';
+  String get tcNoticeDismiss => 'မြင်ပြီးပါပြီ';
 
   @override
-  String get tcWhyTransferred => 'လက်မှတ်ကို အခြားသူထံ လွှဲပေးလိုက်ပြီး';
+  String get tcWhyTransferred => 'ဤနေရာကို အခြားသူထံ လွှဲပေးလိုက်ပြီး';
 
   @override
   String get tcSyncFailing =>

@@ -586,7 +586,7 @@ abstract class L10n {
   /// No description provided for @tcNoticeTitle.
   ///
   /// In en, this message translates to:
-  /// **'Check-ins not valid after sync'**
+  /// **'Check-ins that turned out not valid'**
   String get tcNoticeTitle;
 
   /// No description provided for @tcNoticeIntro.
@@ -616,13 +616,13 @@ abstract class L10n {
   /// No description provided for @tcNoticeDismiss.
   ///
   /// In en, this message translates to:
-  /// **'I\'ve told the door team'**
+  /// **'I\'ve seen this'**
   String get tcNoticeDismiss;
 
   /// No description provided for @tcWhyTransferred.
   ///
   /// In en, this message translates to:
-  /// **'the ticket was passed on to someone else'**
+  /// **'this place was passed on to someone else'**
   String get tcWhyTransferred;
 
   /// No description provided for @tcSyncFailing.

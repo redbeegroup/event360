@@ -284,7 +284,7 @@ class L10nEn extends L10n {
   String get syncWhyDuplicate => 'already checked in at another gate';
 
   @override
-  String get tcNoticeTitle => 'Check-ins not valid after sync';
+  String get tcNoticeTitle => 'Check-ins that turned out not valid';
 
   @override
   String get tcNoticeIntro =>
@@ -304,10 +304,10 @@ class L10nEn extends L10n {
   String get tcNoticeNoName => 'Name not saved';
 
   @override
-  String get tcNoticeDismiss => 'I\'ve told the door team';
+  String get tcNoticeDismiss => 'I\'ve seen this';
 
   @override
-  String get tcWhyTransferred => 'the ticket was passed on to someone else';
+  String get tcWhyTransferred => 'this place was passed on to someone else';
 
   @override
   String get tcSyncFailing =>

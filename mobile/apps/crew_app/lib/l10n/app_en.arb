@@ -158,14 +158,14 @@
  "syncWhyVoid": "the ticket was cancelled",
  "syncWhyRefunded": "the ticket was refunded",
  "syncWhyDuplicate": "already checked in at another gate",
- "tcNoticeTitle": "Check-ins not valid after sync",
+ "tcNoticeTitle": "Check-ins that turned out not valid",
  "tcNoticeIntro": "These people were let in while this phone was offline. The server did not accept their tickets.",
  "tcNoticeShown": "Shown: {name}",
  "@tcNoticeShown": {"placeholders": {"name": {"type": "String"}}},
  "tcNoticeNow": "Now with {name}",
  "@tcNoticeNow": {"placeholders": {"name": {"type": "String"}}},
  "tcNoticeNoName": "Name not saved",
- "tcNoticeDismiss": "I've told the door team",
- "tcWhyTransferred": "the ticket was passed on to someone else",
+ "tcNoticeDismiss": "I've seen this",
+ "tcWhyTransferred": "this place was passed on to someone else",
  "tcSyncFailing": "Could not save the sync results on this phone. Tell your organizer."
 }
