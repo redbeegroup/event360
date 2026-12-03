@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'event_guide_test.dart' hide main;
+import 'places_fixes_test.dart' show tapSend, tick;
 import 'places_test.dart' hide main;
 
 void main() {
@@ -121,4 +122,27 @@ void main() {
       await h.finish();
     });
   });
+
+  for (final lang in ['en', 'my']) {
+    testWidgets('D3: the Send anyway button is a full-width rectangle, not a squeezed pill, at 2x, $lang', (tester) async {
+      bigText(tester);
+      final h = await open(tester, lang: lang, places: threeToSend, route: '/event/e1/places/send');
+      for (final id in ['s1', 's2', 's3']) {
+        await tick(tester, id);
+        await tester.enterText(find.byKey(k('sendPhone-$id')), '0971111111${id.substring(1)}');
+      }
+      await tapSend(tester);
+      final button = find.byKey(k('sendAnyway'));
+      expect(button, findsOneWidget);
+      final style = tester.widget<FilledButton>(button).style!;
+      final shape = style.shape!.resolve(<WidgetState>{});
+      expect(shape, isNot(isA<StadiumBorder>()), reason: 'a wrapped label in a pill looks squeezed');
+      final padding = style.padding!.resolve(<WidgetState>{})! as EdgeInsets;
+      expect(padding.horizontal, lessThanOrEqualTo(32), reason: 'room for the label');
+      expect(padding.vertical, greaterThanOrEqualTo(16), reason: 'comfortable when the label wraps');
+      final dialog = tester.getRect(find.byType(AlertDialog));
+      expect(tester.getRect(button).width, greaterThan(dialog.width * 0.6));
+      await h.finish();
+    });
+  }
 }
