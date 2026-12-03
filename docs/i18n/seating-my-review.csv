@@ -1210,6 +1210,7 @@
 "placesStoppedTitle","Ticket cancelled","လက်မှတ် ပယ်ဖျက်လိုက်ပါပြီ","api_inbox"
 "placesStoppedRefundBody","A place at {event} was cancelled: its order was refunded. It no longer works; contact the organizer with any questions.","{event} ရှိ နေရာတစ်ခု၏ အော်ဒါကို ငွေပြန်အမ်းလိုက်သဖြင့် ၎င်းကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
 "placesStoppedRemovedBody","{org} cancelled a guest ticket at {event}. It no longer works; contact the organizer with any questions.","{org} က {event} ရှိ ဧည့်သည်လက်မှတ်တစ်စောင်ကို ပယ်ဖျက်လိုက်ပါသည်။ ၎င်းကို အသုံးမပြုနိုင်တော့ပါ။ မေးမြန်းလိုပါက စီစဉ်သူကို ဆက်သွယ်ပါ။","api_inbox"
+"orderRefundedSentPlaces","Places you sent to guests from this order are no longer valid.","ဤအော်ဒါမှ ဧည့်သည်များထံ ပေးပို့ထားသော နေရာများလည်း အသုံးမပြုနိုင်တော့ပါ။","api_inbox"
 "shYourPlaces","Your places · {sent} of {total} sent","သင့်နေရာများ · {total} နေရာအနက် {sent} နေရာ ပို့ပြီး","user app"
 "shMyPlaces","My places","ကျွန်ုပ်၏ နေရာများ","user app"
 "shFromHost","From {host}'s places","{host} ၏ နေရာများမှ","user app"

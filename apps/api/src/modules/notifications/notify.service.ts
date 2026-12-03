@@ -461,11 +461,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  orderRefunded(orderId: string) {
-    return this.background(this.buildOrderRefunded(orderId));
+  /** `sentPlaces`: how many of the order's places the buyer had sent on to guests; the notice says they stopped working. */
+  orderRefunded(orderId: string, sentPlaces = 0) {
+    return this.background(this.buildOrderRefunded(orderId, sentPlaces));
   }
 
-  private async buildOrderRefunded(orderId: string) {
+  private async buildOrderRefunded(orderId: string, sentPlaces: number) {
     const o = await this.prisma.order.findUnique({ where: { id: orderId }, include: { event: { select: { id: true, title: true, titleMy: true } } } });
     if (!o) return;
     const amount = Number(o.totalMmk).toLocaleString('en-US');
@@ -473,8 +474,8 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       kind: 'order_refunded',
       title: 'Order refunded',
       titleMy: 'ငွေပြန်အမ်းပြီးပါပြီ',
-      body: `Your order for ${o.event.title} (${amount} MMK) was refunded. Its tickets no longer work.`,
-      bodyMy: `${o.event.titleMy || o.event.title} အတွက် အော်ဒါ (${amount} ကျပ်) ကို ငွေပြန်အမ်းပြီးပါပြီ။ ၎င်း၏ လက်မှတ်များ အသုံးမပြုနိုင်တော့ပါ။`,
+      body: `Your order for ${o.event.title} (${amount} MMK) was refunded. Its tickets no longer work.${sentPlaces > 0 ? ' Places you sent to guests from this order are no longer valid.' : ''}`,
+      bodyMy: `${o.event.titleMy || o.event.title} အတွက် အော်ဒါ (${amount} ကျပ်) ကို ငွေပြန်အမ်းပြီးပါပြီ။ ၎င်း၏ လက်မှတ်များ အသုံးမပြုနိုင်တော့ပါ။${sentPlaces > 0 ? ' ဤအော်ဒါမှ ဧည့်သည်များထံ ပေးပို့ထားသော နေရာများလည်း အသုံးမပြုနိုင်တော့ပါ။' : ''}`,
       link: '/tickets',
       eventId: o.event.id,
     });

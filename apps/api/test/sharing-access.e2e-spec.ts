@@ -348,8 +348,26 @@ run('Sharing: hosts keep their access', () => {
       expect(textsTo(g.phone)).toHaveLength(0);
     }
     expect(await rows(H.user.id, paid.eventId, 'ticket_cancelled')).toHaveLength(0);
-    expect(await rows(H.user.id, paid.eventId, 'order_refunded')).toHaveLength(1);
+    const refunded = await rows(H.user.id, paid.eventId, 'order_refunded');
+    expect(refunded).toHaveLength(1);
+    // the host is told what happened to the places they sent (they stopped working), in both languages
+    expect(refunded[0].body).toContain('Places you sent to guests from this order are no longer valid.');
+    expect(refunded[0].bodyMy).toContain('ဧည့်သည်များထံ ပေးပို့ထားသော');
     expect(textsTo(H.phone)).toHaveLength(0);
+    // the guest's own notice is unchanged
+    expect(await rows(G1.user.id, paid.eventId, 'ticket_cancelled')).toMatchObject([{ body: expect.not.stringContaining('Places you sent') }]);
+  });
+
+  it('a refund of an order with no places sent says nothing about sent places', async () => {
+    const paid = await ctx.paidEvent();
+    const H = await ctx.login();
+    const orderId = await paid.buy(H, 2);
+    await ctx.http.post(`/v1/admin/finance/orders/${orderId}/refund`).set(ctx.A).send({ reason: 'Asked for a refund' }).expect(200);
+    await ctx.notify.idle();
+    const r = await rows(H.user.id, paid.eventId, 'order_refunded');
+    expect(r).toHaveLength(1);
+    expect(r[0].body).not.toContain('sent');
+    expect(r[0].bodyMy).not.toContain('ဧည့်သည်များထံ');
   });
 
   it('a direct-sale cancel tells hosts too', async () => {

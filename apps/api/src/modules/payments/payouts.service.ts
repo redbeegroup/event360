@@ -239,7 +239,10 @@ export class PayoutsService {
       const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
       if (!locked.length) throw new NotFoundException('Organization not found');
       const owed = (await orgFigures(tx, orgId)).get(orgId)?.owedMmk ?? 0n;
-      if (amount > -owed) throw new ConflictException({ message: 'More than the organizer owes', reasonCode: 'MORE_THAN_OWED', owedMmk: mmk(owed) });
+      if (amount > -owed) {
+        // owedMmk keeps its sign (negative: the organizer owes Event 360); the message states the positive amount owed
+        throw new ConflictException({ message: `More than the organizer owes: the organizer owes Event 360 ${(owed < 0n ? -owed : 0n).toLocaleString('en-US')} MMK`, reasonCode: 'MORE_THAN_OWED', owedMmk: mmk(owed) });
+      }
       const r = await tx.orgPaymentReceived.create({ data: { organizationId: orgId, amountMmk: amount, receivedAt, reference: input.reference, note: input.note || null, createdById: actorId } });
       await journal(tx, 'org_payment', r.id, [{ account: ACC.payoutsCash, debit: amount }, { account: ACC.payable(orgId), credit: amount }]);
       await tx.auditLog.create({ data: { actorId, action: 'org_payment.record', entityType: 'org_payment', entityId: r.id, data: { organizationId: orgId, amountMmk: input.amountMmk, reference: input.reference } } });

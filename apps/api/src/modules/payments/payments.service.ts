@@ -1024,7 +1024,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   /** Whole-order refund: tickets stop working now; the money goes back via the provider, or by hand. */
   async refundOrder(orderId: string, reason: string, actorId: string) {
-    const { refundIds, stopped, buyerId } = await this.prisma.$transaction(async (tx) => {
+    const { refundIds, stopped, buyerId, sentPlaces } = await this.prisma.$transaction(async (tx) => {
       const seatedIn = await this.seatedEvent(tx, orderId);
       if (seatedIn) await shareLockEvent(tx, seatedIn.eventId);
       const n = await tx.order.updateMany({ where: { id: orderId, status: 'PAID' }, data: { status: 'REFUNDED', needsReview: false } });
@@ -1063,10 +1063,12 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         ids.push(r.id);
       }
       await tx.auditLog.create({ data: { actorId, action: 'order.refund', entityType: 'order', entityId: orderId, data: { reason, tickets: live.length } } });
-      return { refundIds: ids, stopped: live.map((t) => t.id), buyerId: order.userId };
+      // Places the buyer had sent on to guests (hosted, or given away to someone else): they stop working with the rest
+      const sentPlaces = live.filter((t) => t.hostUserId || (t.holderUserId && t.holderUserId !== order.userId)).length;
+      return { refundIds: ids, stopped: live.map((t) => t.id), buyerId: order.userId, sentPlaces };
     }, await this.seatedTx(orderId));
     for (const id of refundIds) await this.sendRefund(id);
-    void this.notify.orderRefunded(orderId);
+    void this.notify.orderRefunded(orderId, sentPlaces);
     // Everyone else holding or hosting one of its places (a guest, a transfer's receiver) is told the place stopped
     this.notify.placesStopped(stopped, [buyerId], 'refund');
     await endPlaybackForPlaces(this.prisma, stopped);

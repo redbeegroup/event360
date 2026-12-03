@@ -690,7 +690,11 @@ run('Direct sales', () => {
       for (const h of [org.O, org.F]) await http.get(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(h).expect(403);
       await received(org, 0).expect(400);
       await http.post(`/v1/admin/finance/organizations/${org.orgId}/payments-received`).set(A).send({ amountMmk: 1_000, receivedAt: new Date().toISOString() }).expect(400); // reference needed
-      expect((await received(org, 30_001).expect(409)).body).toMatchObject({ reasonCode: 'MORE_THAN_OWED', owedMmk: -30_000 });
+      const tooMuch = (await received(org, 30_001).expect(409)).body;
+      // owedMmk keeps its sign (negative: the organizer owes Event 360; the organizer app and portal read it that way);
+      // the human message states the positive amount the organizer owes
+      expect(tooMuch).toMatchObject({ reasonCode: 'MORE_THAN_OWED', owedMmk: -30_000 });
+      expect(tooMuch.message).toBe('More than the organizer owes: the organizer owes Event 360 30,000 MMK');
       const r = await received(org, 10_000).expect(201);
       expect(r.body).toMatchObject({ amountMmk: 10_000, reference: 'KBZ-77', note: 'fees', owedMmk: -20_000 });
       const lines = await prisma.ledgerEntry.findMany({ where: { refType: 'org_payment', refId: r.body.id } });
