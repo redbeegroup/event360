@@ -125,8 +125,10 @@ class CheckinState {
   /// Saving the results of a sync failed (storage full): the queue is kept and syncing keeps failing until it is fixed.
   final bool syncFailing;
 
-  /// The full-screen notice is due: something to say, and no result card or dialog on screen.
-  bool get noticeDue => rejected.isNotEmpty && noticeHolds == 0;
+  /// The full-screen notice is due: something to say, and no result card or dialog on screen. A result waiting in
+  /// [last] is the scan screen's card: it holds the notice at once, with no gap while that screen takes its own hold
+  /// (as when staff leave the lookup screen before its check-in answers).
+  bool get noticeDue => rejected.isNotEmpty && noticeHolds == 0 && last == null;
 
   int get checkedIn => (stats?.checkedIn ?? 0) + pending.where((p) => p['_accepted'] == true).length;
   int get registered => stats?.registered ?? manifest?.tickets.where((t) => t.status == 'VALID' || t.status == 'CHECKED_IN').length ?? 0;
@@ -191,7 +193,8 @@ class CheckinController extends Notifier<CheckinState> {
     final rawManifest = p.getString(_manifestKey);
     final rawLocal = p.getString(_localKey);
     final initial = CheckinState(
-      rejected: _readRejected(p.getString(_rejectedKey)),
+      rejected: _storedRejected(p, _keysOf(session!.event!.id)),
+      syncFailing: _failing(_keysOf(session.event!.id)),
       pending: [for (final s in (jsonDecode(p.getString(_pendingKey) ?? '[]') as List)) (s as Map).cast<String, dynamic>()],
       manifest: rawManifest == null ? null : CrewManifest.fromJson(jsonDecode(rawManifest) as Map<String, dynamic>),
       localChecked: rawLocal == null
@@ -263,11 +266,6 @@ class CheckinController extends Notifier<CheckinState> {
     }
   }
 
-  /// False (or an error) when storage did not take it: SharedPreferences mostly reports a failed write by returning false.
-  Future<bool> _saveRejected(List<RejectedScan> rejected) => rejected.isEmpty
-      ? ref.read(prefsProvider).remove(_rejectedKey)
-      : ref.read(prefsProvider).setString(_rejectedKey, jsonEncode([for (final r in rejected) r.toJson()]));
-
   Future<void> _savePending(List<Map<String, dynamic>> pending) =>
       ref.read(prefsProvider).setString(_pendingKey, jsonEncode(pending));
 
@@ -312,7 +310,10 @@ class CheckinController extends Notifier<CheckinState> {
           _syncing = false;
           _syncEpoch++;
         }
+        if (!ref.mounted || ref.read(sessionProvider)?.event == null) return; // the session ended during the sync
         unawaited(refreshManifest()); // one refresh right after a sync
+      } else if (_failing(_keysOf(_eventId))) {
+        await _flushUnsaved();
       }
       final s = await _api.crewStats(_eventId);
       state = state.copyWith(stats: s, online: true);
@@ -321,52 +322,116 @@ class CheckinController extends Notifier<CheckinState> {
     }
   }
 
+  /// Storage keys whose newest value reached only the prefs cache (SharedPreferences writes its cache before the
+  /// platform store, so a failed write still reads back): each is written again until one returns true. Kept for the
+  /// whole run, so a controller rebuilt for another session still knows.
+  static final _unsaved = <String>{};
+
+  static ({String pending, String local, String rejected, String dismissed}) _keysOf(String eventId) => (
+        pending: 'crew_pending_$eventId',
+        local: 'crew_local_$eventId',
+        rejected: 'crew_rejected_$eventId',
+        dismissed: 'crew_dismissed_$eventId',
+      );
+
+  /// What a sync saves has not all reached the disk.
+  static bool _failing(({String pending, String local, String rejected, String dismissed}) k) =>
+      _unsaved.contains(k.pending) || _unsaved.contains(k.local) || _unsaved.contains(k.rejected);
+
+  /// Writes [value] (null removes the key); false when storage did not take it, which is remembered in [_unsaved].
+  static Future<bool> _write(SharedPreferences p, String key, String? value) async {
+    bool ok;
+    try {
+      ok = value == null ? await p.remove(key) : await p.setString(key, value);
+    } catch (_) {
+      ok = false;
+    }
+    ok ? _unsaved.remove(key) : _unsaved.add(key);
+    return ok;
+  }
+
+  /// The stored rejected scans of an event, without any already dismissed.
+  List<RejectedScan> _storedRejected(SharedPreferences p, ({String pending, String local, String rejected, String dismissed}) k) {
+    final dismissed = _readDismissed(p.getString(k.dismissed));
+    return [for (final r in _readRejected(p.getString(k.rejected))) if (!dismissed.containsKey(r.clientId)) r];
+  }
+
+  String? _encodeRejected(List<RejectedScan> r) => r.isEmpty ? null : jsonEncode([for (final x in r) x.toJson()]);
+
+  /// Nothing left to upload, but an earlier save did not reach the disk: write what the cache holds again.
+  Future<void> _flushUnsaved() async {
+    final p = ref.read(prefsProvider);
+    final k = _keysOf(_eventId);
+    if (_unsaved.contains(k.rejected)) await _write(p, k.rejected, _encodeRejected(_storedRejected(p, k)));
+    for (final key in [k.pending, k.local]) {
+      if (_unsaved.contains(key)) await _write(p, key, p.getString(key));
+    }
+    if (ref.mounted) state = state.copyWith(syncFailing: _failing(k));
+  }
+
   Future<void> _sync() async {
+    // The event this sync is for: its answers are written to its own keys only, even if the session changes meanwhile
+    final p = ref.read(prefsProvider);
+    final eventId = _eventId;
+    final k = _keysOf(eventId);
     final batch = [...state.pending];
-    final results = await _api.crewSync(_eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]);
+    final results = await _api.crewSync(eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]);
+    // false: another session or event is open now (the controller and its state may already be rebuilt for it); this
+    // event's answers are still saved, to its own keys, and nothing of it goes into the state shown now
+    bool isLive() => ref.mounted && ref.read(sessionProvider)?.event?.id == eventId;
+    final live = isLive();
     final byId = {for (final r in results) r.clientId: r};
-    final conflicts = [
-      ...state.conflicts,
-      for (final s in batch)
-        if (s['_accepted'] == true && notValidAfterSync.contains(byId[s['clientId']]?.result)) byId[s['clientId']]!,
-    ];
-    final sent = batch.map((s) => s['clientId']).toSet();
-    final remaining = state.pending.where((s) => !sent.contains(s['clientId'])).toList();
-    // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between
-    // Storage is the truth: dismissed scans are gone from it, so they never come back, and a new one is added to it
-    final stored = _readRejected(ref.read(prefsProvider).getString(_rejectedKey));
+    bool raises(Map<String, dynamic> s) => s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result);
+    // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between.
+    // Dismissed scans never come back; ones held only in memory or the cache (an earlier save failed) are written again.
+    final dismissed = _readDismissed(p.getString(k.dismissed)).keys.toSet();
+    final rawStored = _readRejected(p.getString(k.rejected));
+    final stored = [for (final r in rawStored) if (!dismissed.contains(r.clientId)) r];
     final storedIds = stored.map((r) => r.clientId).toSet();
-    // Ones held only in memory (an earlier save failed) are written now too, so none is lost when the state is re-read below
-    final unsaved = [for (final r in state.rejected) if (!storedIds.contains(r.clientId)) r];
-    final dismissed = _readDismissed(ref.read(prefsProvider).getString(_dismissedKey)).keys.toSet();
+    final unsaved = [
+      if (live)
+        for (final r in state.rejected)
+          if (!storedIds.contains(r.clientId) && !dismissed.contains(r.clientId)) r,
+    ];
     final known = {...storedIds, ...unsaved.map((r) => r.clientId), ...dismissed};
     final fresh = [
       for (final s in batch)
-        if (s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
+        if (raises(s) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
     ];
-    if (fresh.isNotEmpty || unsaved.isNotEmpty) {
-      bool saved;
-      try {
-        saved = await _saveRejected([...stored, ...unsaved, ...fresh]);
-      } catch (_) {
-        saved = false;
-      }
-      if (!saved) {
-        // Nowhere to keep them: the queue stays (the next sync tries again), staff see them now and are told syncing is failing
-        state = state.copyWith(rejected: [...state.rejected, ...fresh], syncFailing: true);
-        return;
-      }
+    var rejectedSaved = true;
+    if (fresh.isNotEmpty || unsaved.isNotEmpty || stored.length != rawStored.length || _unsaved.contains(k.rejected)) {
+      rejectedSaved = await _write(p, k.rejected, _encodeRejected([...stored, ...unsaved, ...fresh]));
     }
-    await _savePending(remaining);
-    await _saveLocal(const {});
-    final dismissedNow = _readDismissed(ref.read(prefsProvider).getString(_dismissedKey));
+    // A failed save keeps queued only the scans whose rejection it could not store (sent again, they are found again);
+    // every other scan reached the server and leaves the queue, as always: sent twice it would read "already checked in"
+    final kept = {
+      if (!rejectedSaved)
+        for (final s in batch)
+          if (raises(s) && !dismissed.contains(s['clientId'])) s['clientId'],
+    };
+    final done = {for (final s in batch) if (!kept.contains(s['clientId'])) s['clientId']};
+    final newConflicts = [
+      for (final s in batch)
+        if (done.contains(s['clientId']) && s['_accepted'] == true && notValidAfterSync.contains(byId[s['clientId']]?.result)) byId[s['clientId']]!,
+    ];
+    final queued = isLive() ? state.pending : [for (final s in (jsonDecode(p.getString(k.pending) ?? '[]') as List)) (s as Map).cast<String, dynamic>()];
+    final remaining = queued.where((s) => !done.contains(s['clientId'])).toList();
+    await _write(p, k.pending, jsonEncode(remaining));
+    await _write(p, k.local, jsonEncode(const <String, String>{}));
+    if (!live || !isLive()) return;
+    final dismissedNow = _readDismissed(p.getString(k.dismissed));
     state = state.copyWith(
       pending: remaining,
-      conflicts: conflicts,
-      rejected: [for (final r in _readRejected(ref.read(prefsProvider).getString(_rejectedKey))) if (!dismissedNow.containsKey(r.clientId)) r],
+      conflicts: [...state.conflicts, ...newConflicts],
+      rejected: rejectedSaved
+          ? _storedRejected(p, k)
+          : [
+              for (final r in [...state.rejected, ...fresh.where((f) => !state.rejected.any((r) => r.clientId == f.clientId))])
+                if (!dismissedNow.containsKey(r.clientId)) r,
+            ],
       localChecked: const {},
       online: true,
-      syncFailing: false,
+      syncFailing: _failing(k),
     );
     _clearWaiters();
     unawaited(refreshManifest());
@@ -395,14 +460,14 @@ class CheckinController extends Notifier<CheckinState> {
   void dismissNotice() {
     final shown = state.rejected.map((r) => r.clientId).toSet();
     final p = ref.read(prefsProvider);
-    final rest = _readRejected(p.getString(_rejectedKey)).where((r) => !shown.contains(r.clientId)).toList();
+    final rest = _storedRejected(p, _keysOf(_eventId)).where((r) => !shown.contains(r.clientId)).toList();
     state = state.copyWith(rejected: rest);
     if (shown.isNotEmpty) {
       final now = DateTime.now();
       final dismissed = {..._readDismissed(p.getString(_dismissedKey)), for (final id in shown) id: now};
-      unawaited(p.setString(_dismissedKey, _encodeDismissed(dismissed)).then((_) {}, onError: (_) {}));
+      unawaited(_write(p, _dismissedKey, _encodeDismissed(dismissed)));
     }
-    unawaited(_saveRejected(rest).then((_) {}, onError: (_) {}));
+    unawaited(_write(p, _rejectedKey, _encodeRejected(rest)));
     _clearWaiters();
   }
 

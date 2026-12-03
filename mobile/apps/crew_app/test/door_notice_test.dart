@@ -33,6 +33,15 @@ class NoticeApi extends FakeCrewApi {
   String? holderNow = 'Ko New';
   int syncs = 0;
 
+  /// Answers per clientId (else [result]).
+  final resultById = <String, String>{};
+
+  /// Like the server: an accepted scan sent again is answered "already checked in" (no dedupe by clientId).
+  final acceptedIds = <String>{};
+
+  /// When set, the sync's answer waits for it (the network await).
+  Completer<void>? syncGate;
+
   /// The list the device holds names the guest "Aung Aung".
   @override
   Future<CrewManifest> crewManifest(String eventId) async {
@@ -48,14 +57,22 @@ class NoticeApi extends FakeCrewApi {
     if (offline) throw ApiException(null, 'Network error');
     syncs++;
     synced.addAll(s);
+    if (syncGate != null) await syncGate!.future;
+    String answer(String id) {
+      final r = resultById[id] ?? result;
+      if (r == 'ACCEPTED' && !acceptedIds.add(id)) return 'ALREADY_CHECKED_IN';
+      return r;
+    }
+
     return [
       for (final x in s)
-        ScanOutcome.fromJson({
-          'result': result,
-          if (reason != null) 'reason': reason,
-          'clientId': x['clientId'],
-          if (holderNow != null) 'ticket': {...ticketJson(_tid, status: 'VALID'), 'holderName': holderNow},
-        })
+        if (answer(x['clientId'] as String) case final r)
+          ScanOutcome.fromJson({
+            'result': r,
+            if (reason != null && r != 'ACCEPTED' && r != 'ALREADY_CHECKED_IN') 'reason': reason,
+            'clientId': x['clientId'],
+            if (holderNow != null) 'ticket': {...ticketJson(_tid, status: 'VALID'), 'holderName': holderNow},
+          })
     ];
   }
 }
@@ -72,38 +89,59 @@ class _SlowManualApi extends NoticeApi {
   }
 }
 
-/// Prefs that remember the order of writes, can fail a key (storage full) and can hold a write back.
+/// Prefs that remember the order of writes, can fail a key (storage full) and can hold a write back. Like the real
+/// plugin (2.5, legacy API), every write goes into the in-memory cache first, then to the platform store; [disk] is
+/// what reached the store, so a failed write is still in the cache but not on [disk] (what a restart reads).
 class RecordingPrefs implements SharedPreferences {
-  RecordingPrefs(this.inner);
+  RecordingPrefs(this.inner) : disk = {for (final k in inner.getKeys()) k: inner.get(k)!};
   final SharedPreferences inner;
+  final Map<String, Object> disk;
   final writes = <String>[];
+
+  /// Keys whose platform writes throw.
   final failOn = <String>{};
 
-  /// Keys whose writes report failure the way SharedPreferences mostly does: by returning false, not throwing.
+  /// Keys whose platform writes report failure the way SharedPreferences mostly does: by returning false, not throwing.
   final falseOn = <String>{};
   Future<void> Function(String key)? beforeSet;
   @override
   String? getString(String key) => inner.getString(key);
   @override
+  Object? get(String key) => inner.get(key);
+  @override
   Set<String> getKeys() => inner.getKeys();
+
+  Future<bool> _platform(String key, void Function() land) async {
+    final hold = beforeSet;
+    if (hold != null) await hold(key);
+    if (failOn.contains(key)) throw Exception('disk full');
+    if (falseOn.contains(key)) return false;
+    land();
+    return true;
+  }
+
   @override
   Future<bool> setString(String key, String value) {
     writes.add(key);
-    if (failOn.contains(key)) return Future.error(Exception('disk full'));
-    if (falseOn.contains(key)) return Future.value(false);
-    final hold = beforeSet;
-    if (hold == null) return inner.setString(key, value);
-    return hold(key).then((_) => inner.setString(key, value));
+    unawaited(inner.setString(key, value)); // the cache takes it at once, whatever the store says
+    return _platform(key, () => disk[key] = value);
   }
 
   @override
   Future<bool> remove(String key) {
     writes.add('-$key');
-    return inner.remove(key);
+    unawaited(inner.remove(key));
+    return _platform(key, () => disk.remove(key));
   }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(invocation.memberName.toString());
+}
+
+/// A restart: fresh prefs holding only what reached [RecordingPrefs.disk].
+Future<SharedPreferences> restartFromDisk(RecordingPrefs rec) {
+  SharedPreferences.setMockInitialValues(Map.of(rec.disk));
+  return SharedPreferences.getInstance();
 }
 
 String _stored(String clientId, {DateTime? at, String name = 'Aung Aung'}) => jsonEncode({
@@ -156,6 +194,16 @@ Future<void> acceptThenSync(WidgetTester tester, NoticeApi api, ProviderContaine
   if (closeCard) c.read(checkinProvider.notifier).dismissResult();
   await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
   await tester.pumpAndSettle();
+}
+
+/// Restart over what reached the disk: the notice still holds [rejected] scans and nothing waits in the queue.
+Future<void> _expectAfterRestart(WidgetTester tester, RecordingPrefs rec, {required int rejected, int pending = 0}) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  final sp = (await tester.runAsync(() => restartFromDisk(rec)))!;
+  final (_, c, _) = await pumpDevice(tester, sp: sp, api: NoticeApi(MemoryTokenStore()));
+  expect(c.read(checkinProvider).rejected, hasLength(rejected), reason: 'after a restart, from what reached the disk');
+  expect(c.read(checkinProvider).pending, hasLength(pending), reason: 'the queue on disk after a restart');
+  expect(_notice, rejected > 0 ? findsOneWidget : findsNothing);
 }
 
 Finder get _notice => find.byKey(const Key('doorNotice'));
@@ -446,6 +494,39 @@ void main() {
     expect(c.read(checkinProvider).last?.result, 'ACCEPTED', reason: 'the result is not thrown away');
     expect(find.byKey(const Key('result')), findsOneWidget, reason: 'shown on the scan screen, as before');
     expect(c.read(checkinProvider).noticeHolds, 1, reason: 'only the scan screen card holds the notice now');
+  });
+
+  testWidgets('leaving the lookup screen mid check-in: no flash of the notice, and the card hides itself like a scanned one', (tester) async {
+    final api = _SlowManualApi(MemoryTokenStore());
+    final (_, c, _) = await pumpDevice(tester, api: api, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])});
+    final due = <bool>[];
+    c.listen(checkinProvider.select((s) => s.noticeDue), (_, v) => due.add(v));
+    await tester.tap(find.byTooltip('Find guest'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('lookupInput')), 'Aung');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Check in'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Check in').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    // a rejection comes in meanwhile: held by the check-in in progress
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pump();
+    expect(c.read(checkinProvider).rejected, hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    api.answer.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('result')), findsOneWidget);
+    expect(due, isNot(contains(true)), reason: 'the notice did not flash between the two holds');
+    expect(_notice, findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('result')), findsNothing, reason: 'an accepted card clears itself after 4 seconds');
+    expect(_notice, findsOneWidget);
   });
 
   testWidgets('the notice collects everything not yet dismissed', (tester) async {
@@ -831,6 +912,99 @@ void main() {
     });
   });
 
+  testWidgets('a failed save keeps only the rejected scans queued: fine ones are not resent', (tester) async {
+    late RecordingPrefs rec;
+    final (api, c, _) = await pumpDevice(tester,
+        prefs: {_pendingKey: jsonEncode([_oldPending('fine'), _oldPending('bad')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+    api.resultById['fine'] = 'ACCEPTED';
+    rec.falseOn.add(_rejectedKey);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).pending.map((p) => p['clientId']), ['bad'], reason: 'the fine scan reached the server: it leaves the queue');
+    expect((jsonDecode(rec.disk[_pendingKey] as String) as List).map((p) => (p as Map)['clientId']), ['bad']);
+    expect(c.read(checkinProvider).syncFailing, isTrue);
+    expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['bad']);
+    rec.falseOn.clear();
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(api.synced.where((x) => x['clientId'] == 'fine'), hasLength(1), reason: 'sent once');
+    expect(c.read(checkinProvider).conflicts.where((x) => x.clientId == 'fine'), isEmpty, reason: 'no false "already checked in"');
+    expect(c.read(checkinProvider).pending, isEmpty);
+    expect(c.read(checkinProvider).checkedIn, 12, reason: 'the server count, nothing added twice');
+    expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['bad']);
+    expect(c.read(checkinProvider).syncFailing, isFalse);
+    expect(find.text('Shown: Aung Aung'), findsNothing); // the old saved scan has no name
+    expect(find.text('Name not saved'), findsOneWidget, reason: 'the notice lists the rejected scan once');
+    await _expectAfterRestart(tester, rec, rejected: 1);
+  });
+
+  testWidgets('a queue write that reports false keeps the failing banner until the queue reaches the disk', (tester) async {
+    late RecordingPrefs rec;
+    final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('fine')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+    api.result = 'ACCEPTED';
+    rec.falseOn.add(_pendingKey);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).syncFailing, isTrue);
+    expect(find.textContaining('Could not save the sync results'), findsOneWidget);
+    // the next tick, with nothing left to upload, still sees it through
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).syncFailing, isTrue, reason: 'still nothing on the disk');
+    rec.falseOn.clear();
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).syncFailing, isFalse);
+    expect(find.textContaining('Could not save the sync results'), findsNothing);
+    expect(api.syncs, 1, reason: 'nothing uploaded twice');
+    await _expectAfterRestart(tester, rec, rejected: 0);
+  });
+
+  testWidgets('a dismissed id still in the stored list (its write failed) is never shown or saved again', (tester) async {
+    final (_, c, _) = await pumpDevice(tester, prefs: {
+      ..._storedRejected(['A']),
+      _dismissedKey: jsonEncode({'A': DateTime.now().toUtc().toIso8601String()}),
+      _pendingKey: jsonEncode([_oldPending('B')]),
+    });
+    expect(c.read(checkinProvider).rejected, isEmpty);
+    expect(_notice, findsNothing);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['B']);
+    final stored = jsonDecode(c.read(prefsProvider).getString(_rejectedKey)!) as List;
+    expect(stored.map((j) => (j as Map)['clientId']), ['B']);
+  });
+
+  testWidgets('an event switched while a sync is on the network: each event keeps its own queue and notice', (tester) async {
+    const otherId = '33333333-3333-3333-3333-333333333333';
+    final bItem = {'clientId': 'b-1', 'qr': 'b.q', 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
+    final (api, c, _) = await pumpDevice(tester, prefs: {
+      _pendingKey: jsonEncode([_oldPending('a-1')]),
+      'crew_pending_$otherId': jsonEncode([bItem]),
+    });
+    api.holderNow = null;
+    await tester.runAsync(() async {
+      api.syncGate = Completer<void>();
+      final f = c.read(checkinProvider.notifier).refresh();
+      await pumpEventQueueFor();
+      expect(api.syncs, 1);
+      await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': otherId}));
+      await pumpEventQueueFor();
+      api.syncGate!.complete();
+      await f;
+      await pumpEventQueueFor();
+    });
+    await tester.pumpAndSettle();
+    final sp = c.read(prefsProvider);
+    expect(jsonDecode(sp.getString('crew_pending_$otherId')!), [bItem], reason: 'the other event\'s queue is untouched');
+    expect(sp.getString('crew_rejected_$otherId'), isNull);
+    expect(jsonDecode(sp.getString(_pendingKey)!), isEmpty, reason: 'the first event\'s queue reached the server');
+    expect((jsonDecode(sp.getString(_rejectedKey)!) as List).map((j) => (j as Map)['clientId']), ['a-1']);
+    expect(c.read(checkinProvider).rejected, isEmpty);
+    expect(c.read(checkinProvider).pending.map((p) => p['clientId']), ['b-1']);
+    expect(_notice, findsNothing);
+  });
+
   testWidgets('if the rejected scans cannot be saved, the queue stays and staff are told', (tester) async {
     late RecordingPrefs rec;
     final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
@@ -854,6 +1028,7 @@ void main() {
     expect(c.read(checkinProvider).rejected, hasLength(1), reason: 'the rejection held only in memory is not lost');
     expect(jsonDecode(rec.getString(_rejectedKey)!) as List, hasLength(1), reason: 'and it is now stored');
     expect(_notice, findsOneWidget);
+    await _expectAfterRestart(tester, rec, rejected: 1);
   });
 
   testWidgets('a save that reports false counts as failed: the queue stays and the rejection is kept', (tester) async {
@@ -877,5 +1052,6 @@ void main() {
     expect(c.read(checkinProvider).pending, isEmpty);
     expect(c.read(checkinProvider).rejected, hasLength(1));
     expect(jsonDecode(rec.getString(_rejectedKey)!) as List, hasLength(1));
+    await _expectAfterRestart(tester, rec, rejected: 1);
   });
 }

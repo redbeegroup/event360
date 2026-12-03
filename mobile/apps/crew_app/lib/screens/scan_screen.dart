@@ -34,6 +34,17 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// so a keyboard-wedge scanner keeps typing into it.
   bool _refocusAfterNotice = false;
 
+  /// Accepted results clear themselves so the next guest can step up; problems stay until tapped. This covers every
+  /// result shown here, also one left by the lookup screen.
+  void _onResult(ScanOutcome? was, ScanOutcome? now) {
+    if (identical(was, now)) return;
+    _hide?.cancel();
+    if (now == null || !now.accepted) return;
+    _hide = Timer(const Duration(seconds: 4), () {
+      if (mounted && identical(ref.read(checkinProvider).last, now)) ref.read(checkinProvider.notifier).dismissResult();
+    });
+  }
+
   void _onNoticeDue(bool? was, bool due) {
     if (due && was != true) {
       _refocusAfterNotice = _focus.hasFocus;
@@ -78,9 +89,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       final out = await ctrl.scan(raw);
       if (out == null || !mounted) return;
       out.accepted ? HapticFeedback.lightImpact() : HapticFeedback.heavyImpact();
-      _hide?.cancel();
-      // Accepted results clear themselves so the next guest can step up; problems stay until tapped.
-      if (out.accepted) _hide = Timer(const Duration(seconds: 4), () => mounted ? ctrl.dismissResult() : null);
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.isUnauthorized) {
@@ -99,6 +107,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     final session = ref.watch(sessionProvider);
     final st = ref.watch(checkinProvider);
     ref.listen(checkinProvider.select((s) => s.noticeDue), _onNoticeDue);
+    ref.listen<ScanOutcome?>(checkinProvider.select((s) => s.last), _onResult);
     final event = session?.event;
     if (event == null) return const SizedBox.shrink();
     final last = st.last;
