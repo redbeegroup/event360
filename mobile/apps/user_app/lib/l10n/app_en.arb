@@ -800,5 +800,9 @@
   "shAlsoTextNoneThis": "No texts left for this place",
   "shNoPlacesForEvent": "You have no places for this event",
   "shMessage": "I've sent you a place for {event} on Event 360. Get the app and sign in with THIS phone number to see your ticket: {link}",
-  "@shMessage": {"placeholders": {"event": {"type": "String"}, "link": {"type": "String"}}}
+  "@shMessage": {"placeholders": {"event": {"type": "String"}, "link": {"type": "String"}}},
+  "tcChangesClose": "Changes close {when}",
+  "@tcChangesClose": {"placeholders": {"when": {"type": "String"}}},
+  "tcChangesClosed": "Taking back and sending to someone else are closed. You can still send places you haven't sent, change a guest's name or give a place away.",
+  "tcErrChangesClosed": "Changes to sent places are closed for this event."
 }

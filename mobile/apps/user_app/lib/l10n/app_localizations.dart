@@ -2934,6 +2934,24 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'I\'ve sent you a place for {event} on Event 360. Get the app and sign in with THIS phone number to see your ticket: {link}'**
   String shMessage(String event, String link);
+
+  /// No description provided for @tcChangesClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes close {when}'**
+  String tcChangesClose(String when);
+
+  /// No description provided for @tcChangesClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Taking back and sending to someone else are closed. You can still send places you haven\'t sent, change a guest\'s name or give a place away.'**
+  String get tcChangesClosed;
+
+  /// No description provided for @tcErrChangesClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes to sent places are closed for this event.'**
+  String get tcErrChangesClosed;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

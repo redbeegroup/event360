@@ -85,6 +85,7 @@ class _PlacesBody extends ConsumerWidget {
           Text(pickLang(lang, view.eventTitle, view.eventTitleMy), key: const Key('placesEvent'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 2),
           Text(formatEventDate(view.startsAt, lang), style: theme.textTheme.bodySmall),
+          if (view.changesCloseAt != null) _ChangesClose(view: view, lang: lang),
           const SizedBox(height: 12),
           for (final table in tables) _TablePicture(table: table, places: view.places, scheme: scheme),
           Wrap(
@@ -105,6 +106,24 @@ class _PlacesBody extends ConsumerWidget {
           for (final p in sorted) _PlaceRow(eventId: eventId, view: view, place: p),
         ],
       ),
+    );
+  }
+}
+
+/// When the organizer closes taking back and sending to someone else; after that, what the host can still do.
+class _ChangesClose extends ConsumerWidget {
+  const _ChangesClose({required this.view, required this.lang});
+  final PlacesView view;
+  final String lang;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    final at = view.changesCloseAt!;
+    final closed = !ref.read(nowProvider)().isBefore(at) || view.places.any((p) => p.takeBackBlock == 'PLACE_CHANGES_CLOSED');
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(closed ? t.tcChangesClosed : changesCloseText(t, at, lang), key: const Key('placesChangesClose'), style: Theme.of(context).textTheme.bodyMedium),
     );
   }
 }
@@ -244,6 +263,8 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
     // Not for a guest who has arrived: it could only be greyed out.
     final giveAwayShown = sentOut;
     final blockText = p.canRelease ? null : placeReasonText(t, p.releaseBlock);
+    final changesClosedText = !p.canTakeBack && p.takeBackBlock == 'PLACE_CHANGES_CLOSED' ? placeReasonText(t, p.takeBackBlock) : null;
+    final renameShown = sentOut && p.canRename;
     ButtonStyle small(ButtonStyle s) => s.copyWith(minimumSize: const WidgetStatePropertyAll(Size(64, 44)), padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)));
     return Card(
       key: Key('place-${p.ticketId}'),
@@ -276,13 +297,13 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
           ]),
           if (p.name != null && p.name!.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(p.name!, key: Key('placeName-${p.ticketId}'), style: theme.textTheme.bodyMedium)),
           if (p.phone != null && p.phone!.isNotEmpty) Text(p.phone!, key: Key('placePhone-${p.ticketId}'), style: theme.textTheme.bodySmall),
-          if (p.canTakeBack || giveAwayShown)
+          if (p.canTakeBack || renameShown || giveAwayShown)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Wrap(spacing: 8, runSpacing: 4, children: [
                 if (p.canTakeBack)
                   OutlinedButton(key: Key('placeTakeBack-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : _takeBack, child: Text(t.shTakeBack)),
-                if (sentOut && p.canTakeBack)
+                if (renameShown)
                   OutlinedButton(key: Key('placeRename-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : () => _sendElse(rename: true), child: Text(t.shChangeName)),
                 if (sentOut && p.canTakeBack)
                   OutlinedButton(key: Key('placeSendElse-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : _sendElse, child: Text(t.shSendElse)),
@@ -290,6 +311,8 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
                   OutlinedButton(key: Key('placeGiveAway-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy || !p.canRelease ? null : _giveAway, child: Text(t.shGiveAway)),
               ]),
             ),
+          if (changesClosedText != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text(changesClosedText, key: Key('placeBlocked-${p.ticketId}'), style: theme.textTheme.bodySmall)),
           if (giveAwayShown && blockText != null)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text(blockText, key: Key('placeGiveAwayWhy-${p.ticketId}'), style: theme.textTheme.bodySmall)),
         ]),

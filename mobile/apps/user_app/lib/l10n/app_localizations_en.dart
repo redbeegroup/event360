@@ -1681,4 +1681,17 @@ class L10nEn extends L10n {
   String shMessage(String event, String link) {
     return 'I\'ve sent you a place for $event on Event 360. Get the app and sign in with THIS phone number to see your ticket: $link';
   }
+
+  @override
+  String tcChangesClose(String when) {
+    return 'Changes close $when';
+  }
+
+  @override
+  String get tcChangesClosed =>
+      'Taking back and sending to someone else are closed. You can still send places you haven\'t sent, change a guest\'s name or give a place away.';
+
+  @override
+  String get tcErrChangesClosed =>
+      'Changes to sent places are closed for this event.';
 }

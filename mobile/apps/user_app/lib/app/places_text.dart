@@ -141,6 +141,7 @@ String? placeReasonText(L10n t, String? code) => switch ((code ?? '').toUpperCas
       'NAME_LOOKS_LIKE_PHONE' => t.shErrNameLooksPhone,
       'DAILY_PLACES_LIMIT' => t.shErrPlacesLimit,
       'DAILY_TEXTS_LIMIT' => t.shErrTextsLimit,
+      'PLACE_CHANGES_CLOSED' => t.tcErrChangesClosed,
       _ => null,
     };
 
@@ -156,3 +157,6 @@ String placeErrorText(L10n t, Object error, {bool sending = false}) {
   if (error.status == 400) return t.shErrCheckDetails;
   return t.shErrFailed;
 }
+
+/// "Changes close Thu, 10 Dec · 2:30 PM": when the organizer closes taking back and sending to someone else, in Myanmar time.
+String changesCloseText(L10n t, DateTime at, String lang) => t.tcChangesClose('${formatDay(at, lang)} · ${formatTime(at, lang)}');

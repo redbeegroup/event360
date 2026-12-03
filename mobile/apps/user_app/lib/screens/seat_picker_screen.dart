@@ -29,14 +29,12 @@ const int kDefaultTablesPerOrder = 2;
 
 /// The places a tap on seat [seatIndex] selects: all places of its table when the seat's ticket type is sold by the
 /// table (`TABLE`), else just that seat.
-List<int> selectionFor(SeatLayout l, List<SeatTypeInfo> types, List<int?> typeOf, int seatIndex) {
-  final key = l.seats[seatIndex].tableKey;
-  final ti = typeOf[seatIndex];
-  if (key != null && ti != null && ti < types.length && types[ti].isTable) {
-    final table = l.tableByKey(key);
-    if (table != null) return table.places;
-  }
-  return [seatIndex];
+List<int> selectionFor(SeatLayout l, List<SeatTypeInfo> types, List<int?> typeOf, int seatIndex) =>
+    wholeTableGroup(l, seatIndex, (i) => _soldWhole(types, typeOf, i));
+
+bool _soldWhole(List<SeatTypeInfo> types, List<int?> typeOf, int i) {
+  final ti = typeOf[i];
+  return ti != null && ti < types.length && types[ti].isTable;
 }
 
 /// Pick seats on the venue map (pinch-zoom), or let the server choose the best ones, then continue to checkout.
@@ -203,26 +201,18 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
     final entry = (ref.read(waitlistProvider).value ?? const <WaitlistEntry>[]).where((e) => e.id == widget.offerEntryId).firstOrNull;
     final bought = _boughtFromOffer || entry?.status == 'PURCHASED';
     final offerEnded = _hadOffer && offer == null && widget.offerEntryId != null && !bought;
-    // Seats the buyer picked that someone else took meanwhile (or whose reservation ended)
-    final lost = <int>[];
-    for (final i in _selected) {
-      // A whole table is lost as a whole, also a lone place whose type became TABLE while its table is not all free
-      final group = selectionFor(layout, d.types, typeOf, i);
-      if (group.every((g) => states[g] == SeatState.available)) continue;
-      for (final g in group) {
-        if (!lost.contains(g) && _selected.contains(g)) lost.add(g);
-      }
-      if (!lost.contains(i)) lost.add(i);
-    }
+    // Seats the buyer picked that someone else took meanwhile (or whose reservation ended): a whole table is lost as a whole, also a
+    // lone place whose type became TABLE while its table is not all free
+    final preselect = reserved.isNotEmpty && !_preselected;
+    final picked = preselect ? [..._selected, for (final i in reserved) if (!_selected.contains(i)) i] : _selected;
+    final tidy = tidyWholeTables(layout, picked, (i) => _soldWhole(d.types, typeOf, i), (i) => states[i] == SeatState.available);
+    final lost = [for (final i in tidy.lost) if (_selected.contains(i)) i];
     final before = _selected;
     final lang = ref.read(langProvider);
     setState(() {
       if (offer != null) _hadOffer = true;
       _reserved = reserved;
-      if (reserved.isNotEmpty && !_preselected) {
-        _preselected = true;
-        _selected = [..._selected, for (final i in reserved) if (!_selected.contains(i)) i];
-      }
+      if (preselect) _preselected = true;
       _data = d;
       _layout = layout;
       _states = states;
@@ -230,14 +220,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       _typeOf = typeOf;
       _loadFailed = false;
       // Whatever the types are now: a lone place of a table that became whole expands to the whole table
-      final kept = <int>[];
-      for (final i in _selected) {
-        if (lost.contains(i)) continue;
-        for (final g in selectionFor(layout, d.types, typeOf, i)) {
-          if (!kept.contains(g)) kept.add(g);
-        }
-      }
-      _selected = kept;
+      _selected = tidy.kept;
       if (lost.isNotEmpty) {
         _notice = bought && offer == null
             ? null

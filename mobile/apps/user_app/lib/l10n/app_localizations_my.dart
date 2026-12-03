@@ -1633,4 +1633,17 @@ class L10nMy extends L10n {
   String shMessage(String event, String link) {
     return '$event အတွက် Event 360 တွင် နေရာတစ်ခု ပို့ထားပါသည်။ အက်ပ်ကို ရယူပြီး ဤဖုန်းနံပါတ်ဖြင့်သာ ဝင်၍ သင့်လက်မှတ်ကို ကြည့်ပါ။ $link';
   }
+
+  @override
+  String tcChangesClose(String when) {
+    return 'ပြောင်းလဲမှုများကို $when တွင် ပိတ်မည်';
+  }
+
+  @override
+  String get tcChangesClosed =>
+      'ပြန်ယူခြင်းနှင့် အခြားသူထံ ပို့ခြင်းကို ပိတ်ထားပါပြီ။ မပို့ရသေးသော နေရာများကို ပို့ခြင်း၊ ဧည့်သည်၏ အမည်ပြောင်းခြင်း၊ နေရာကို လွှဲပေးခြင်းတို့ကို ဆက်လုပ်နိုင်ပါသေးသည်။';
+
+  @override
+  String get tcErrChangesClosed =>
+      'ပို့ပြီးသော နေရာများကို ဤပွဲအတွက် ပြောင်း၍ မရတော့ပါ။';
 }
