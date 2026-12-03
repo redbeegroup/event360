@@ -6,7 +6,6 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:organizer_app/app/providers.dart';
 import 'package:organizer_app/app/push.dart';
 import 'package:organizer_app/app/retry.dart';
-import 'package:organizer_app/l10n/app_localizations.dart';
 import 'package:organizer_app/main.dart';
 import 'package:organizer_app/screens/event/seats_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';

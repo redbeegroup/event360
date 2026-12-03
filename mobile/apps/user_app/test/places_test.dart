@@ -167,12 +167,13 @@ Future<Harness> open(
   List<String>? shared,
   Map<String, Object> prefs = const {},
   void Function(PlacesApi)? more,
+  DateTime? now,
 }) async {
   // A tall screen: the lists build every row, so each action can be reached without scrolling.
   final h = await pumpGuide(
     tester,
     lang: lang,
-    now: base,
+    now: now ?? base,
     prefs: prefs,
     makeApi: PlacesApi.new,
     setup: (a) {

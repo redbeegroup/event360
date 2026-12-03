@@ -117,15 +117,23 @@ class _Body extends StatelessWidget {
 
 /// One line of the history: when it happened and how to draw it.
 class _HistoryEntry {
-  _HistoryEntry(this.at, this.tile);
+  _HistoryEntry(this.at, this.rank, this.id, this.tile);
   final DateTime at;
+  /// 0 for a payout, 1 for a payment: on the same timestamp payouts come first, then payments, then by id.
+  final int rank;
+  final String id;
   final Widget Function(String lang) tile;
 }
 
 List<_HistoryEntry> _history(PayoutSummary s) => [
-      for (final p in s.payouts) _HistoryEntry(p.paidAt, (lang) => _PayoutRowTile(row: p, lang: lang)),
-      for (final r in s.received) _HistoryEntry(r.receivedAt, (lang) => _ReceivedRowTile(row: r, lang: lang)),
-    ]..sort((a, b) => b.at.compareTo(a.at));
+      for (final p in s.payouts) _HistoryEntry(p.paidAt, 0, p.id, (lang) => _PayoutRowTile(row: p, lang: lang)),
+      for (final r in s.received) _HistoryEntry(r.receivedAt, 1, r.id, (lang) => _ReceivedRowTile(row: r, lang: lang)),
+    ]..sort((a, b) {
+        final byTime = b.at.compareTo(a.at);
+        if (byTime != 0) return byTime;
+        final byKind = a.rank.compareTo(b.rank);
+        return byKind != 0 ? byKind : a.id.compareTo(b.id);
+      });
 
 class _EventRow extends StatelessWidget {
   const _EventRow({required this.row, required this.lang});

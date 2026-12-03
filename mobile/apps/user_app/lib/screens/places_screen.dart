@@ -120,7 +120,13 @@ class _ChangesClose extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = L10n.of(context);
     final at = view.changesCloseAt!;
-    final closed = !ref.read(nowProvider)().isBefore(at) || view.places.any((p) => p.takeBackBlock == 'PLACE_CHANGES_CLOSED');
+    // The server's answer decides: a place that can still be taken back means open, the cut-off reason on a place means closed.
+    // The phone clock (which can be wrong) is used only when the server gives nothing to decide from.
+    final closed = view.places.any((p) => p.canTakeBack)
+        ? false
+        : view.places.any((p) => p.takeBackBlock == 'PLACE_CHANGES_CLOSED')
+            ? true
+            : !ref.read(nowProvider)().isBefore(at);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Text(closed ? t.tcChangesClosed : changesCloseText(t, at, lang), key: const Key('placesChangesClose'), style: Theme.of(context).textTheme.bodyMedium),

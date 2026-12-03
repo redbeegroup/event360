@@ -1,4 +1,5 @@
 import 'package:event360_core/event360_core.dart';
+import 'package:event360_ui/event360_ui.dart' show tidyWholeTables;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -9,7 +10,7 @@ import 'package:user_app/l10n/app_localizations_my.dart';
 
 import 'event_guide_test.dart' hide main;
 import 'places_test.dart' hide main;
-import 'table_picker_test.dart' as picker show tapPlace, zoomIn, pumpTables;
+import 'table_picker_test.dart' as picker show tapPlace, zoomIn, pumpTables, layout;
 
 /// 2026-12-12 14:30 in Yangon (the test clock is 2026-12-10 08:00 UTC, so the cut-off is still ahead).
 final closeAt = DateTime.utc(2026, 12, 12, 8);
@@ -26,12 +27,9 @@ const closedPlace = {'canTakeBack': false, 'canRename': true, 'takeBackBlock': '
 const openPlace = {'canRename': true, 'takeBackBlock': null};
 
 Future<Harness> openWith(WidgetTester tester, Map<String, dynamic> Function(Map<String, dynamic>) change, {String lang = 'en', DateTime? now, void Function(PlacesApi)? more}) {
-  return open(tester, lang: lang, more: (a) {
+  return open(tester, lang: lang, now: now, more: (a) {
     a.view = change(a.view!);
     more?.call(a);
-  }).then((h) {
-    if (now != null) h.now = () => now;
-    return h;
   });
 }
 
@@ -103,6 +101,36 @@ void main() {
     await h.finish();
   });
 
+  testWidgets('phone clock ahead but the server still allows take-back: shows when changes close, with the buttons', (tester) async {
+    final h = await openWith(tester, (v) => withCutoff(v, perPlace: {'p2': {'canTakeBack': true, ...openPlace}, 'p3': {'canTakeBack': true, ...openPlace}}), now: closeAt.add(const Duration(hours: 1)));
+    expect(find.text(changesCloseText(L10nEn(), closeAt, 'en')), findsOneWidget);
+    expect(find.text(L10nEn().tcChangesClosed), findsNothing);
+    for (final id in ['p2', 'p3']) {
+      expect(find.byKey(k('placeTakeBack-$id')), findsOneWidget);
+      expect(find.byKey(k('placeSendElse-$id')), findsOneWidget);
+    }
+    await h.finish();
+  });
+
+  testWidgets('phone clock behind but the server blocks with the cut-off reason: closed sentence, rename stays', (tester) async {
+    final h = await openWith(tester, (v) => withCutoff(v, perPlace: {'p2': closedPlace, 'p3': closedPlace}), now: closeAt.subtract(const Duration(days: 1)));
+    expect(find.text(L10nEn().tcChangesClosed), findsOneWidget);
+    expect(find.textContaining('Changes close'), findsNothing);
+    for (final id in ['p2', 'p3']) {
+      expect(find.byKey(k('placeTakeBack-$id')), findsNothing);
+      expect(find.byKey(k('placeSendElse-$id')), findsNothing);
+      expect(find.byKey(k('placeRename-$id')), findsOneWidget);
+    }
+    await h.finish();
+  });
+
+  testWidgets('the server says nothing about taking back: the phone clock decides', (tester) async {
+    const silent = {'canTakeBack': false, 'canRename': true, 'takeBackBlock': null};
+    final h = await openWith(tester, (v) => withCutoff(v, perPlace: {'p2': silent, 'p3': silent}), now: closeAt.add(const Duration(hours: 1)));
+    expect(find.text(L10nEn().tcChangesClosed), findsOneWidget);
+    await h.finish();
+  });
+
   testWidgets('after the cut-off, a guest who has not been sent a place can still be sent one', (tester) async {
     final h = await openWith(tester, (v) => withCutoff(v, perPlace: {'p2': closedPlace, 'p3': closedPlace}), now: closeAt.add(const Duration(hours: 1)));
     expect(find.byKey(k('sendPlaces')), findsOneWidget);
@@ -150,14 +178,31 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('the picker follows the shared rule', (tester) async {
-    await picker.pumpTables(tester);
+  testWidgets('the picker follows the shared rule: a per-table table that became unavailable is tidied as tidyWholeTables says', (tester) async {
+    final api = await picker.pumpTables(tester);
     await picker.zoomIn(tester);
     await picker.tapPlace(tester, 'T:2:5'); // priced per table: the whole table
-    expect(find.text('Ballroom · Table 2 · 10 places · 500,000 MMK'), findsOneWidget);
     await picker.tapPlace(tester, 'T:4:3'); // by the seat: itself
-    expect(find.byKey(const Key('chip-T:4:3')), findsOneWidget);
     expect(find.byKey(const Key('chip-T:2')), findsOneWidget);
+    expect(find.byKey(const Key('chip-T:4:3')), findsOneWidget);
+
+    // What the shared rule says for the same selection once one place of table 2 is taken
+    final lay = picker.layout;
+    final selected = [lay.seatByKey('T:2:5')!.index, lay.seatByKey('T:4:3')!.index];
+    final table2 = lay.tableByKey('T:2')!;
+    final taken = lay.seatByKey('T:2:1')!.index;
+    bool soldWhole(int i) => i < 30; // tables 1-3 are sold whole, table 4 by the seat
+    final expected = tidyWholeTables(lay, selected, soldWhole, (i) => i != taken);
+    expect(table2.places.length, 10);
+    expect(expected.lost, [selected[0]]);
+    expect(expected.kept, [selected[1]]);
+
+    api.status = 'A' * 10 + 'T' + 'A' * 23; // place 1 of table 2 taken
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chip-T:2')), findsNothing, reason: 'the whole table is lost as a whole');
+    expect(find.byKey(const Key('chip-T:4:3')), findsOneWidget, reason: 'a by-the-seat place stays');
+    expect(find.textContaining('Just taken: Ballroom · Table 2'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

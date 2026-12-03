@@ -19,8 +19,8 @@ final twoPayments = [
 ];
 
 /// A tall screen: every line of the history is built.
-Future<FakeApi> open(WidgetTester tester, {String lang = 'en', required void Function(FakeApi) setup}) async {
-  final api = await pumpApp(tester, lang: lang, size: const Size(1236, 7200), configure: setup);
+Future<FakeApi> open(WidgetTester tester, {String lang = 'en', double height = 7200, required void Function(FakeApi) setup}) async {
+  final api = await pumpApp(tester, lang: lang, size: Size(1236, height), configure: setup);
   await openMenu(tester);
   await tester.tap(key('menuPayouts'));
   await tester.pumpAndSettle();
@@ -82,5 +82,25 @@ void main() {
     await open(tester, setup: (a) => a.payoutData = {...withReceived(a, twoPayments), 'payouts': []});
     expect(key('noPayouts'), findsNothing);
     expect(key('payoutReceived-rc1'), findsOneWidget);
+  });
+
+  testWidgets('entries on the same timestamp keep a fixed order: payouts first, then payments, then by id', (tester) async {
+    // More than 32 entries: Dart's sort is not stable beyond its insertion-sort size, so equal timestamps used to swap
+    const at = '2026-11-20T04:00:00.000Z';
+    final ids = [for (var n = 0; n < 24; n++) n.toString().padLeft(2, '0')];
+    final shuffled = [...ids.reversed.where((i) => int.parse(i).isEven), ...ids.where((i) => int.parse(i).isOdd)];
+    await open(tester, height: 30000, setup: (a) {
+      a.payoutData = {
+        ...a.payoutsFor('o1'),
+        'payouts': [for (final i in shuffled) {'id': 'p$i', 'method': 'BANK', 'amountMmk': 1000, 'paidAt': at, 'reference': null, 'note': null, 'voidedAt': null, 'voidReason': null}],
+        'received': [for (final i in shuffled) {'id': 'r$i', 'receivedAt': at, 'amountMmk': 2000, 'reference': null}],
+      };
+    });
+    final expected = [for (final i in ids) 'payoutRow-p$i', for (final i in ids) 'payoutReceived-r$i'];
+    for (final k in expected) {
+      expect(key(k), findsOneWidget, reason: k);
+    }
+    final order = [...expected]..sort((a, b) => tester.getTopLeft(key(a)).dy.compareTo(tester.getTopLeft(key(b)).dy));
+    expect(order, expected);
   });
 }
