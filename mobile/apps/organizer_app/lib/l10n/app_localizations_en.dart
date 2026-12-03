@@ -1328,4 +1328,7 @@ class L10nEn extends L10n {
   String shGuestOf(String host) {
     return 'Guest of $host';
   }
+
+  @override
+  String get tcPaymentToE360 => 'Payment to Event 360';
 }

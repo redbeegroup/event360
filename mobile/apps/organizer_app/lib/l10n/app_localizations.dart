@@ -2271,6 +2271,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Guest of {host}'**
   String shGuestOf(String host);
+
+  /// No description provided for @tcPaymentToE360.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment to Event 360'**
+  String get tcPaymentToE360;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

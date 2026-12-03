@@ -1559,6 +1559,18 @@ void main() {
       app.payoutData = {...app.payoutsFor('o1'), 'owedMmk': -120000, 'reconciled': false};
       await openPayouts(t, expand: true);
     }),
+    'payouts, history with payments to Event 360': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
+      final app = ProviderScope.containerOf(t.element(find.byType(OrganizerApp))).read(apiProvider) as FakeApi;
+      app.payoutData = {
+        ...app.payoutsFor('o1'),
+        'receivedMmk': 200000,
+        'received': [
+          {'id': 'rc2', 'receivedAt': '2026-11-20T04:00:00.000Z', 'amountMmk': 120000, 'reference': 'TRX-2002'},
+          {'id': 'rc1', 'receivedAt': '2026-11-12T04:00:00.000Z', 'amountMmk': 80000, 'reference': 'TRX-2001'},
+        ],
+      };
+      await openPayouts(t, expand: true);
+    }),
     'announce tab': (signedIn: true, role: 'ORG_OWNER', then: (t) => openTab(t, 'tabAnnounce')),
     'announce tab, confirm dialog': (signedIn: true, role: 'ORG_OWNER', then: (t) async {
       await openTab(t, 'tabAnnounce');

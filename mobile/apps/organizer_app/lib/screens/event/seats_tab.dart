@@ -124,28 +124,30 @@ class _SeatsTabState extends ConsumerState<SeatsTab> with AutomaticKeepAliveClie
     }
     _states = states;
     _colors = colors;
-    // After every refresh only seats that can still be selected stay selected.
-    // (a whole table stays selected only while all of it can be)
-    final keep = <String>{};
-    for (final key in _selected) {
-      final group = _groupKeys(key);
-      if (group.every((k) => _byKey[k] != null && _selectable(_byKey[k]!))) keep.addAll(group);
-    }
+    // After every refresh only seats that can still be selected stay selected: the shared rule keeps a whole table
+    // only while all of it can be, and grows a lone place of a table that is now sold whole.
+    final selectedIdx = [for (final key in _selected) if (layout.seatByKey(key) case final seat?) seat.index];
+    final kept = tidyWholeTables(layout, selectedIdx, _soldWhole, (i) {
+      final os = _byKey[layout.seats[i].seatKey];
+      return os != null && _selectable(os);
+    }).kept;
     _selected
       ..clear()
-      ..addAll(keep);
+      ..addAll([for (final i in kept) layout.seats[i].seatKey]);
+  }
+
+  /// Whether the place at [index] is of a ticket type sold by the table.
+  bool _soldWhole(int index) {
+    final layout = _layout;
+    return layout != null && _wholeTypes.contains(_byKey[layout.seats[index].seatKey]?.ticketTypeId);
   }
 
   /// The places a tap on [seatKey] selects: all places of its table when the seat's ticket type is sold by the table, else itself.
   List<String> _groupKeys(String seatKey) {
     final layout = _layout;
     final seat = layout?.seatByKey(seatKey);
-    final type = _byKey[seatKey]?.ticketTypeId;
-    if (layout != null && seat?.tableKey != null && type != null && _wholeTypes.contains(type)) {
-      final table = layout.tableByKey(seat!.tableKey!);
-      if (table != null) return [for (final i in table.places) layout.seats[i].seatKey];
-    }
-    return [seatKey];
+    if (layout == null || seat == null) return [seatKey];
+    return [for (final i in wholeTableGroup(layout, seat.index, _soldWhole)) layout.seats[i].seatKey];
   }
 
   bool _isWhole(String seatKey) => _groupKeys(seatKey).length > 1 || (_layout?.seatByKey(seatKey)?.tableKey != null && _wholeTypes.contains(_byKey[seatKey]?.ticketTypeId));

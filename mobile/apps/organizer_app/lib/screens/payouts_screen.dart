@@ -103,14 +103,29 @@ class _Body extends StatelessWidget {
           Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text(t.reconcileNote, key: const Key('reconcileNote'), style: theme.textTheme.bodySmall)),
         const SizedBox(height: 16),
         Text(t.payoutHistory, style: theme.textTheme.titleMedium),
-        if (s.payouts.isEmpty)
+        if (s.payouts.isEmpty && s.received.isEmpty)
           Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(t.noPayouts, key: const Key('noPayouts'), style: theme.textTheme.bodyMedium))
+        else if (s.received.isEmpty)
+          for (final p in s.payouts) _PayoutRowTile(row: p, lang: lang)
         else
-          for (final p in s.payouts) _PayoutRowTile(row: p, lang: lang),
+          // Payouts from Event 360 and payments made to it, one history, newest first
+          for (final e in _history(s)) e.tile(lang),
       ],
     );
   }
 }
+
+/// One line of the history: when it happened and how to draw it.
+class _HistoryEntry {
+  _HistoryEntry(this.at, this.tile);
+  final DateTime at;
+  final Widget Function(String lang) tile;
+}
+
+List<_HistoryEntry> _history(PayoutSummary s) => [
+      for (final p in s.payouts) _HistoryEntry(p.paidAt, (lang) => _PayoutRowTile(row: p, lang: lang)),
+      for (final r in s.received) _HistoryEntry(r.receivedAt, (lang) => _ReceivedRowTile(row: r, lang: lang)),
+    ]..sort((a, b) => b.at.compareTo(a.at));
 
 class _EventRow extends StatelessWidget {
   const _EventRow({required this.row, required this.lang});
@@ -189,6 +204,31 @@ class _PayoutRowTile extends StatelessWidget {
               if (row.voidReason != null) Text(row.voidReason!, key: Key('voidReason-${row.id}'), style: theme.textTheme.bodySmall),
             ]),
           ),
+      ]),
+    );
+  }
+}
+
+/// A payment the organization made to Event 360.
+class _ReceivedRowTile extends StatelessWidget {
+  const _ReceivedRowTile({required this.row, required this.lang});
+  final ReceivedPayment row;
+  final String lang;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final theme = Theme.of(context);
+    return Container(
+      key: Key('payoutReceived-${row.id}'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: theme.colorScheme.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: theme.colorScheme.outlineVariant)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(formatMmk(row.amountMmk, lang), style: theme.textTheme.titleMedium),
+        const SizedBox(height: 2),
+        Text('${formatDate(row.receivedAt, lang)} · ${t.tcPaymentToE360}', style: theme.textTheme.bodySmall),
+        if (row.reference.isNotEmpty) Text('${t.reference}: ${row.reference}', style: theme.textTheme.bodySmall),
       ]),
     );
   }

@@ -793,5 +793,6 @@
   "tableNotAvailable": "This table isn't fully available",
   "directCancelAskPlain": "Cancel this sale? Its tickets stop working.",
  "shGuestOf": "Guest of {host}",
- "@shGuestOf": {"placeholders": {"host": {"type": "String"}}}
+ "@shGuestOf": {"placeholders": {"host": {"type": "String"}}},
+ "tcPaymentToE360": "Payment to Event 360"
 }
