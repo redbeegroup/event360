@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { FormState } from '../actions';
 import { expandSeats, SEAT_SPACING, TABLE_MAX_PLACES, TABLE_MIN_PLACES, TABLE_PLACE_GAP, validateLayout, type Layout, type LayoutRow, type LayoutSection, type LayoutTable, type SeatAttr, type TableShape } from '../lib/seat-layout';
-import { canUndoMove, moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../lib/table-drag';
+import { canUndoMove, moveTable, onlyOverlaps, overlapParts, overlappingTables, tablePosition, undoMove } from '../lib/table-drag';
 import { SeatMapView } from './SeatMapView';
 
 type Labels = Record<string, string>;
@@ -141,7 +141,14 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     return marks;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [check]);
-  const seatCount = useMemo(() => (check.ok ? expandSeats(check.layout).length : 0), [check]);
+  // The real total for the layout as it stands: overlapping tables do not change how many places there are. With any
+  // other problem the layout cannot be counted, so no total is shown (never a wrong 0).
+  const seatCount = useMemo(() => (check.ok ? expandSeats(check.layout).length : liveOverlap ? expandSeats(layout).length : null), [check]);
+  // Problem text for display: overlaps are shown as a sentence in the portal language; other problems stay as they are.
+  const shown = (p: string) => {
+    const o = overlapParts(p, layout);
+    return o && L.tbOverlapProblem ? L.tbOverlapProblem.replace('{section}', o.section).replace('{a}', o.a).replace('{b}', o.b) : p;
+  };
   const active = layout.sections.find((s) => s.key === activeKey) ?? null;
   const pickedLabel = picked && picked.sec === active?.key ? picked.label : null;
   // Problems that name the section being edited, and which of its tables they point at
@@ -572,7 +579,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
                 {sectionProblems.length > 0 && (
                   <div className="error" data-testid="table-problems">
                     <strong>{L.smProblems}</strong>
-                    <ul className="fine-list">{sectionProblems.map((p) => <li key={p}>{p}</li>)}</ul>
+                    <ul className="fine-list">{sectionProblems.map((p) => <li key={p}>{shown(p)}</li>)}</ul>
                   </div>
                 )}
                 {(active.tables ?? []).map((t, ti) => {
@@ -609,15 +616,9 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
       <div className="seat-editor-main">
         <div className="card">
           <div className="row" style={{ justifyContent: 'space-between', minHeight: 30 }}>
-            <strong data-testid="seat-total">{L.smSeatTotal}: {seatCount.toLocaleString('en')}</strong>
+            {seatCount !== null ? <strong data-testid="seat-total">{L.smSeatTotal}: {seatCount.toLocaleString('en')}</strong> : <span />}
             {dirty && <span className="badge PENDING">{L.smUnsaved}</span>}
           </div>
-          {problems.length > 0 && !dragging && (
-            <div className="error" data-testid="problems">
-              <strong>{L.smProblems}</strong>
-              <ul className="fine-list">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
-            </div>
-          )}
           {result?.error && <div className="error">{result.error}</div>}
           {result?.problems?.length ? (
             <div className="error"><ul className="fine-list">{result.problems.map((p) => <li key={p}>{p}</li>)}</ul></div>
@@ -646,12 +647,14 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
           {problems.length > 0 && !liveOverlap && !dragging && <div className="muted small" data-testid="stale-preview">{L.tbPreviewStale}</div>}
           {previewLayout && (
             <div style={{ position: 'relative' }}>
-            {dragging && problems.length > 0 && (
-              <div className="error" data-testid="drag-problems" style={{ position: 'absolute', left: 8, bottom: 8, right: 8, zIndex: 2, pointerEvents: 'none', margin: 0 }}>
-                {problems.map((p) => <div key={p}>{p}</div>)}
-              </div>
-            )}
             <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={check.ok || liveOverlap || dragging ? onTableDrag : undefined} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            </div>
+          )}
+          {/* Below the map, so it appearing or going away never moves the map under the pointer */}
+          {problems.length > 0 && (
+            <div className="error" data-testid="problems" style={{ marginTop: 8 }}>
+              <strong>{L.smProblems}</strong>
+              <ul className="fine-list">{problems.map((p) => <li key={p}>{shown(p)}</li>)}</ul>
             </div>
           )}
         </div>

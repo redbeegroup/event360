@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as api from '../src/modules/seating/layout';
 import * as web from '../../web/app/lib/seat-layout';
-import { canUndoMove, moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../../web/app/lib/table-drag';
+import { canUndoMove, moveTable, onlyOverlaps, overlapParts, overlappingTables, tablePosition, undoMove } from '../../web/app/lib/table-drag';
 
 const ballroom = () => JSON.parse(readFileSync(join(__dirname, '../src/modules/seating/__fixtures__/ballroom.json'), 'utf8'));
 const problemsOf = (l: unknown) => {
@@ -146,5 +146,25 @@ describe('dragging a table (maths)', () => {
       r.sections.find((s: any) => s.key === 'T').rotation = 30;
       expect(canUndoMove(r, last)).toBe(false);
     });
+  });
+});
+
+describe('overlap problem parts (for showing the problem in the portal language)', () => {
+  it('names the section and the two tables, whatever characters labels hold', () => {
+    const l = ballroom();
+    const t1 = web.expandTables(l).find((t) => t.key === 'T:1')!;
+    const onto = moveTable(l, 'T:2', { x: t1.cx + 5, y: t1.cy });
+    const ps = problemsOf(onto);
+    expect(ps).toEqual(['Section "T": tables "1" and "2" overlap']);
+    expect(overlapParts(ps[0], onto)).toEqual({ section: 'T', a: '1', b: '2' });
+    const odd = JSON.parse(JSON.stringify(l));
+    odd.sections.find((s: any) => s.key === 'T').tables.find((t: any) => t.label === '1').label = 'A" and "B';
+    const onto2 = moveTable(odd, 'T:2', { x: t1.cx + 5, y: t1.cy });
+    const p2 = problemsOf(onto2);
+    expect(overlapParts(p2[0], onto2)).toEqual({ section: 'T', a: 'A" and "B', b: '2' });
+  });
+  it('is null for other problems', () => {
+    expect(overlapParts('Layout width and height must be numbers', ballroom())).toBeNull();
+    expect(overlapParts('Section "Z": tables "1" and "2" overlap', ballroom())).toBeNull();
   });
 });

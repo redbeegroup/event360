@@ -106,6 +106,20 @@ function overlapKeys(p: string, l: Layout): [string, string] | null {
   return null;
 }
 
+/**
+ * The two tables an overlap problem names, as the section's name and the tables' labels, found in `l`; null when the
+ * text is not an overlap problem of `l`. The editor uses it to show the problem in the portal's language.
+ */
+export function overlapParts(p: string, l: Layout): { section: string; a: string; b: string } | null {
+  if (!isOverlap(p)) return null;
+  const ks = overlapKeys(p, l);
+  if (!ks) return null;
+  const sec = l.sections.find((s) => ks[0].startsWith(`${s.key}:`));
+  if (!sec) return null;
+  const label = (k: string) => k.slice(sec.key.length + 1);
+  return { section: sec.key, a: label(ks[0]), b: label(ks[1]) };
+}
+
 /** Old fallback for when no layout is at hand: only exact for keys and labels without double quotes. */
 const OVERLAP = /^Section "([^"]*)": tables "([^"]*)" and "([^"]*)" overlap$/;
 

@@ -76,6 +76,7 @@
 "smWheelchair","Wheelchair","ဘီးတပ်ကုလားထိုင်","portal"
 "smSeatTotal","Total seats","ခုံစုစုပေါင်း","portal"
 "smProblems","Problems","ပြဿနာများ","portal"
+"tbOverlapProblem","Tables {a} and {b} overlap in section {section}.","ပိုင်း {section} ရှိ စားပွဲ {a} နှင့် စားပွဲ {b} တို့ ထပ်နေသည်။","portal"
 "smSaveDraft","Save draft","မူကြမ်း သိမ်းမည်","portal"
 "smPublish","Publish","ထုတ်ပြန်မည်","portal"
 "smPublishConfirm","Publish this map? Published versions cannot be edited.","ဤမြေပုံကို ထုတ်ပြန်မလား။ ထုတ်ပြန်ပြီးသော ဗားရှင်းကို ပြင်၍မရတော့ပါ။","portal"
