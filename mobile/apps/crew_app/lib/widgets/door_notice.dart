@@ -13,6 +13,10 @@ String noticeReason(L10n t, RejectedScan r) => r.result == 'TRANSFERRED'
     ? t.tcWhyTransferred
     : syncReason(t, ScanOutcome(result: r.result, reason: r.reason));
 
+/// The reasons are worded to go mid-sentence ("Not valid after sync — this place went to someone else"); on a line of
+/// their own in the notice they start with a capital (Myanmar has no capitals and is unchanged).
+String asSentence(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
 /// Sits above every screen (in the app's `builder`). While a rejected scan has not been dismissed and no result card is
 /// open, a full-screen notice covers the app: no tap outside, no back gesture, one button.
 class DoorNoticeGate extends ConsumerStatefulWidget {
@@ -125,7 +129,7 @@ class _RejectedCard extends StatelessWidget {
         const SizedBox(height: 4),
         Text(name.isEmpty ? t.tcNoticeNoName : t.tcNoticeShown(name)),
         const SizedBox(height: 4),
-        Text(noticeReason(t, r), style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text(asSentence(noticeReason(t, r)), style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
         if (r.holderNow != null) ...[
           const SizedBox(height: 4),
           Text(t.tcNoticeNow(r.holderNow!)),

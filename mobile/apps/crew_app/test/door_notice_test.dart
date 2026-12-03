@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
+import 'package:crew_app/app/format.dart';
 import 'package:crew_app/app/providers.dart';
 import 'package:crew_app/l10n/app_localizations.dart';
 import 'package:crew_app/main.dart';
@@ -308,14 +309,15 @@ void main() {
         expect(find.text('Check-ins that turned out not valid'), findsOneWidget);
         expect(find.textContaining(_enSeat()), findsOneWidget);
         expect(find.text('Shown: Aung Aung'), findsOneWidget);
+        // its own line in the notice: it starts with a capital
         final why = switch ((r.$1, r.$2)) {
-          ('VOID', _) => 'the ticket was cancelled',
-          ('REFUNDED', _) => 'the ticket was refunded',
-          ('TRANSFERRED', _) => 'this place was passed on to someone else',
-          (_, 'changed_hands') => 'this place went to someone else',
-          (_, 'outdated_qr') => 'the QR code was out of date',
-          (_, 'signature') => 'the QR code was not genuine',
-          _ => 'the ticket was not found',
+          ('VOID', _) => 'The ticket was cancelled',
+          ('REFUNDED', _) => 'The ticket was refunded',
+          ('TRANSFERRED', _) => 'This place was passed on to someone else',
+          (_, 'changed_hands') => 'This place went to someone else',
+          (_, 'outdated_qr') => 'The QR code was out of date',
+          (_, 'signature') => 'The QR code was not genuine',
+          _ => 'The ticket was not found',
         };
         expect(find.text(why), findsOneWidget);
         final moved = r.$2 == 'changed_hands' || r.$2 == 'outdated_qr' || r.$1 == 'TRANSFERRED';
@@ -392,7 +394,7 @@ void main() {
     await acceptThenSync(tester, api, c, qr);
     expect(find.text('Shown: Aung Aung'), findsOneWidget);
     expect(find.textContaining(_enSeat()), findsOneWidget);
-    expect(find.text('the ticket was not found'), findsOneWidget);
+    expect(find.text('The ticket was not found'), findsOneWidget);
     expect(find.textContaining('Now with'), findsNothing);
   });
 
@@ -1212,5 +1214,91 @@ void main() {
       await tester.pumpAndSettle();
       await expectQueuedThenSentOnce(tester, api, c, rec);
     });
+  });
+
+  group('round 4', () {
+    testWidgets('the banner row keeps the reason mid-sentence in lowercase', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await acceptThenSync(tester, api, c, qr);
+      final t = lookupL10n(const Locale('en'));
+      expect(syncProblemText(t, c.read(checkinProvider).conflicts.single), 'Not valid after sync — this place went to someone else');
+    });
+
+    testWidgets('a session change while an offline check-in is being saved: its local mark still reaches its own event', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+      await loadList(tester, c);
+      api.offline = true;
+      await tester.runAsync(() async {
+        final gate = Completer<void>();
+        rec.beforeSet = (k) => k == _pendingKey ? gate.future : Future<void>.value();
+        final scan = c.read(checkinProvider.notifier).scan(qr).then((_) {}, onError: (_) {});
+        await pumpEventQueueFor();
+        await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': '33333333-3333-3333-3333-333333333333'}));
+        await pumpEventQueueFor();
+        gate.complete();
+        await scan;
+        await pumpEventQueueFor();
+        rec.beforeSet = null;
+      });
+      await tester.pumpAndSettle();
+      final local = jsonDecode(rec.disk['crew_local_$eventId'] as String) as Map;
+      expect(local.keys, [_tid], reason: 'the same ticket cannot be let in offline twice');
+      expect((jsonDecode(rec.disk[_pendingKey] as String) as List), hasLength(1));
+    });
+
+    testWidgets('a stalled upload gives up after 60 seconds like a network error; the queue is kept and sent later', (tester) async {
+      final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])});
+      api.result = 'ACCEPTED';
+      api.syncGate = Completer<void>(); // never answers
+      var finished = false;
+      unawaited(c.read(checkinProvider.notifier).refresh().then((_) => finished = true));
+      await tester.pump(const Duration(seconds: 59));
+      expect(finished, isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      expect(finished, isTrue, reason: 'the upload gave up');
+      expect(c.read(checkinProvider).online, isFalse);
+      expect(c.read(checkinProvider).pending.map((p) => p['clientId']), ['old-1'], reason: 'kept, sent later');
+      api.syncGate = null;
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(api.syncs, 2, reason: 'the event is not blocked by the stalled upload');
+      expect(c.read(checkinProvider).pending, isEmpty);
+      expect(c.read(checkinProvider).online, isTrue);
+    });
+
+    for (final how in ['gate', 'event']) {
+      testWidgets('switched away and back ($how) during an upload of rejected scans: each listed once in the banner', (tester) async {
+        final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('a-1'), _oldPending('a-2')])});
+        api.holderNow = null;
+        await tester.runAsync(() async {
+          api.syncGate = Completer<void>();
+          final f = c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+          final s = c.read(sessionProvider.notifier);
+          if (how == 'gate') {
+            await s.changeEventOrGate();
+            await pumpEventQueueFor();
+            await s.setGate('Side door', 'Gate phone');
+          } else {
+            await s.chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': '33333333-3333-3333-3333-333333333333'}));
+            await pumpEventQueueFor();
+            await s.chooseEvent(CrewEvent.fromJson(eventJson()));
+          }
+          await pumpEventQueueFor();
+          final g = c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+          api.syncGate!.complete();
+          await f;
+          await g;
+          await c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+        });
+        await tester.pumpAndSettle();
+        expect(c.read(checkinProvider).conflicts.map((x) => x.clientId), unorderedEquals(['a-1', 'a-2']));
+        expect(c.read(checkinProvider).rejected.map((x) => x.clientId), unorderedEquals(['a-1', 'a-2']));
+      });
+    }
   });
 }

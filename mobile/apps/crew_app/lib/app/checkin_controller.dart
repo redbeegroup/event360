@@ -22,6 +22,10 @@ const scanTimeout = Duration(seconds: 4);
 /// A hung list download gives up, so later ticks can fetch.
 const manifestTimeout = Duration(seconds: 20);
 
+/// A stalled upload of the queue gives up (like a network error: the queue is kept and sent later), so it cannot block
+/// the event's uploads for the rest of the run.
+const uploadTimeout = Duration(seconds: 60);
+
 /// What the server may answer to a scan the device accepted offline that makes it a problem to show the door (the check-in stands on the
 /// device, but the server does not honour it).
 const notValidAfterSync = {'ALREADY_CHECKED_IN', 'INVALID', 'VOID', 'REFUNDED'};
@@ -394,8 +398,12 @@ class CheckinController extends Notifier<CheckinState> {
   /// Saves the queue and the local marks as they are in the state at the moment of each write (so the last write
   /// always carries the newest state), and says whether saving is failing.
   Future<void> _persistQueue(SharedPreferences p, ({String pending, String local, String rejected, String dismissed}) k) async {
-    await _write(p, k.pending, jsonEncode(state.pending));
-    await _write(p, k.local, _encodeLocal(state.localChecked));
+    // Both read from the state and started before either is awaited: a session change meanwhile cannot skip the marks
+    // or put another event's state into these keys
+    final queue = _write(p, k.pending, jsonEncode(state.pending));
+    final marks = _write(p, k.local, _encodeLocal(state.localChecked));
+    await queue;
+    await marks;
     if (ref.mounted && ref.read(sessionProvider)?.event?.id == k.pending.substring('crew_pending_'.length)) {
       state = state.copyWith(syncFailing: _failing(k));
     }
@@ -434,7 +442,7 @@ class CheckinController extends Notifier<CheckinState> {
   Future<void> _syncBatch(SharedPreferences p, String eventId, ({String pending, String local, String rejected, String dismissed}) k) async {
     final batch = [...state.pending];
     final marksTaken = state.localChecked;
-    final results = await _api.crewSync(eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]);
+    final results = await _api.crewSync(eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]).timeout(uploadTimeout);
     // The controller open for this event now: this one, a rebuilt one (switched away and back), or none (another
     // event or no session); the answers go to its state, and always to this event's own keys
     CheckinController? target() {
