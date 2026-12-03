@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { maskPhone } from '../../common/util';
+import { guestOfName } from '../tickets/hosting';
 import { normalizeMyanmarPhone, upsertUserByPhone } from '../auth/phone';
 import { NotifyService } from '../notifications/notify.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -170,7 +171,7 @@ export class GuestsService {
       id: t.id,
       ...tableOf(t.seatKey),
       guestName: t.hostUserId ? t.shareName : t.guestName,
-      ...(t.hostUserId && t.host ? { hostName: t.guestName || t.host.displayName || maskPhone(t.host.phone) || '' } : {}),
+      ...(t.hostUserId && t.host ? { hostName: guestOfName(t, t.host) } : {}),
       phone: maskPhone(t.holder.phone),
       seatKey: t.seatKey,
       seatLabel: t.seatLabel,

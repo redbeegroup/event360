@@ -77,9 +77,9 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private readonly inflight = new Set<Promise<unknown>>();
   fcm = new FcmClient();
-  /** The platform-wide daily count of place texts and its ceiling; a test points them at its own key and value. */
+  /** The platform-wide daily count of place texts and its ceiling; a test points them at its own key and value (a ceiling set here wins; unset, the admin's setting stands). */
   placeTextsKey = PLATFORM_TEXTS_KEY;
-  placeTextsCeiling = PLATFORM_DAILY_PLACE_TEXTS;
+  placeTextsCeiling: number | undefined = undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -357,11 +357,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     const withPush = new Set(
       push?.enabled ? (await this.prisma.device.findMany({ where: { userId: { in: [...guests.keys()] }, appId: 'user_app', pushToken: { not: null } }, select: { userId: true } })).map((d) => d.userId) : [],
     );
+    const ceiling = this.placeTextsCeiling ?? cfg.platformPlaceTextsDaily ?? PLATFORM_DAILY_PLACE_TEXTS;
     for (const [guestId, t] of guests) {
       if (withPush.has(guestId)) continue;
       const sentToday = await countToday(this.prisma, this.placeTextsKey);
-      if (sentToday > this.placeTextsCeiling) {
-        if (sentToday === this.placeTextsCeiling + 1) this.logger.warn(`place texts: the platform ceiling of ${this.placeTextsCeiling} a day is reached; no more today`);
+      if (sentToday > ceiling) {
+        if (sentToday === ceiling + 1) this.logger.warn(`place texts: the platform ceiling of ${ceiling} a day is reached; no more today`);
         continue;
       }
       await this.sms.send(t.holder.phone!, placeText(appUrl()), 'notify', cfg).catch(() => undefined);

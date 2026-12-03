@@ -284,6 +284,8 @@ export class PayoutsService {
       ...directSalesView(f.directSales),
       events: f.events.map((e) => ({ eventId: e.eventId, title: e.title, titleMy: e.titleMy, grossMmk: mmk(e.grossMmk), discountMmk: mmk(e.discountMmk), commissionMmk: mmk(e.commissionMmk), refundsMmk: mmk(e.refundsMmk), netMmk: mmk(e.netMmk) })),
       payouts: await this.list(orgId, true),
+      // One line per payment the organizer made to Event 360: never the admin's note or who recorded it
+      received: (await this.prisma.orgPaymentReceived.findMany({ where: { organizationId: orgId }, orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }], select: { id: true, receivedAt: true, amountMmk: true, reference: true } })).map((r) => ({ id: r.id, receivedAt: r.receivedAt, amountMmk: mmk(r.amountMmk), reference: r.reference })),
     };
   }
 }

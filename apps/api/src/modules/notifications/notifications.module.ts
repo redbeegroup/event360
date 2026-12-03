@@ -5,7 +5,7 @@ import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { normalizeMyanmarPhone } from '../auth/phone';
 import { AdminPushController, AnnouncementsController, InboxController } from './inbox.controller';
 import { NotifyService } from './notify.service';
-import { MAX_SHARE_PLACE_TEXTS, PaymentSettingsService, PushSettingsService, SettingsService } from './settings.service';
+import { MAX_PLATFORM_PLACE_TEXTS, MAX_SHARE_PLACE_TEXTS, PaymentSettingsService, PushSettingsService, SettingsService } from './settings.service';
 import { SmsError, SmsService } from './sms.service';
 
 export { SmsService } from './sms.service';
@@ -25,6 +25,12 @@ class SmsSettingsDto {
   @Min(0)
   @Max(MAX_SHARE_PLACE_TEXTS)
   sharePlaceTexts?: number;
+  @ApiPropertyOptional({ description: 'Place texts the whole platform may send per day (0 stops them). Default 500.', minimum: 0, maximum: MAX_PLATFORM_PLACE_TEXTS })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_PLATFORM_PLACE_TEXTS)
+  platformPlaceTextsDaily?: number;
   @ApiPropertyOptional({ example: 'Your Event 360 code is {code}. Valid {minutes} minutes.' })
   @IsOptional()
   @IsString()

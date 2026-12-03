@@ -1,12 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SecretBox } from '../../common/secret-box';
+import { PLATFORM_DAILY_PLACE_TEXTS } from '../tickets/hosting';
 import { PrismaService } from '../prisma/prisma.service';
 
 export const DEFAULT_OTP_TEMPLATE = 'Your Event 360 code is {code}. Valid {minutes} minutes. Do not share it.';
 /** Texts a host may ask Event 360 to send per shared place (0 hides the option); a stored setting without it: this. */
 export const DEFAULT_SHARE_PLACE_TEXTS = 2;
 export const MAX_SHARE_PLACE_TEXTS = 3;
+/** Highest platform-wide daily ceiling of place texts the admin may set (the default is `PLATFORM_DAILY_PLACE_TEXTS`). */
+export const MAX_PLATFORM_PLACE_TEXTS = 5000;
 
 /** Stored form of the "sms" setting (apiSecret sealed with SETTINGS_KEY). */
 interface StoredSms {
@@ -21,6 +24,8 @@ interface StoredSms {
   waitlistSms?: boolean;
   /** Texts per shared place (0–3); unset = DEFAULT_SHARE_PLACE_TEXTS. */
   sharePlaceTexts?: number;
+  /** Place texts the whole platform sends in a Myanmar day (0–5000, 0 stops them); unset = PLATFORM_DAILY_PLACE_TEXTS. */
+  platformPlaceTextsDaily?: number;
 }
 
 /** Decrypted settings, for sending only — never returned by the API. */
@@ -35,6 +40,8 @@ export interface SmsConfig {
   waitlistSms: boolean;
   /** Texts per shared place (0–3). Always filled by `smsConfig`; optional so a config made elsewhere reads as the default. */
   sharePlaceTexts?: number;
+  /** The platform's daily ceiling of place texts. Always filled by `smsConfig`; optional so a config made elsewhere reads as the default. */
+  platformPlaceTextsDaily?: number;
 }
 
 export interface SmsSettingsInput {
@@ -46,10 +53,12 @@ export interface SmsSettingsInput {
   otpTemplate?: string;
   waitlistSms?: boolean;
   sharePlaceTexts?: number;
+  platformPlaceTextsDaily?: number;
 }
 
 const last4 = (s?: string) => (s ? `••••${s.slice(-4)}` : null);
 const sharePlaceTexts = (s: StoredSms) => s.sharePlaceTexts ?? DEFAULT_SHARE_PLACE_TEXTS;
+const platformPlaceTexts = (s: StoredSms) => s.platformPlaceTextsDaily ?? PLATFORM_DAILY_PLACE_TEXTS;
 
 @Injectable()
 export class SettingsService {
@@ -94,6 +103,7 @@ export class SettingsService {
       otpTemplate: s.otpTemplate || DEFAULT_OTP_TEMPLATE,
       waitlistSms: s.waitlistSms ?? true,
       sharePlaceTexts: sharePlaceTexts(s),
+      platformPlaceTextsDaily: platformPlaceTexts(s),
       canStoreSecrets: !!this.box,
     };
   }
@@ -111,6 +121,7 @@ export class SettingsService {
       otpTemplate: input.otpTemplate?.trim() || cur.otpTemplate || DEFAULT_OTP_TEMPLATE,
       waitlistSms: input.waitlistSms ?? cur.waitlistSms ?? true,
       sharePlaceTexts: input.sharePlaceTexts ?? sharePlaceTexts(cur),
+      platformPlaceTextsDaily: input.platformPlaceTextsDaily ?? platformPlaceTexts(cur),
     };
     await this.prisma.$transaction([
       this.prisma.platformSetting.upsert({
@@ -130,6 +141,7 @@ export class SettingsService {
             testMode: next.testMode,
             waitlistSms: next.waitlistSms,
             sharePlaceTexts: next.sharePlaceTexts,
+            platformPlaceTextsDaily: next.platformPlaceTextsDaily,
           },
         },
       }),
@@ -158,6 +170,7 @@ export class SettingsService {
       otpTemplate: s.otpTemplate || DEFAULT_OTP_TEMPLATE,
       waitlistSms: s.waitlistSms ?? true,
       sharePlaceTexts: sharePlaceTexts(s),
+      platformPlaceTextsDaily: platformPlaceTexts(s),
     };
   }
 }

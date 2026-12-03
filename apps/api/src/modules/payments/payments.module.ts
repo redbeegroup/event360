@@ -511,6 +511,7 @@ export class OrgPayoutsController {
       '',
       'paid_at,amount_mmk,method,reference,note,voided',
       ...s.payouts.map((p) => [p.paidAt.toISOString(), p.amountMmk, p.method, p.reference, p.note, p.voidedAt ? 'yes' : 'no'].map(esc).join(',')),
+      ...(s.received.length ? ['', 'received_at,amount_mmk,reference', ...s.received.map((r) => [r.receivedAt.toISOString(), r.amountMmk, r.reference].map(esc).join(','))] : []),
     ].join('\n');
     res.type('text/csv').setHeader('Content-Disposition', 'attachment; filename="event360-payouts.csv"');
     res.send(csv);

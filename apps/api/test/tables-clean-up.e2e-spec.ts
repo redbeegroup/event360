@@ -3,7 +3,9 @@
  * Skipped when DATABASE_URL is not set.
  */
 import { countSoFar } from '../src/modules/community/daily-limit';
+import { maskPhone } from '../src/common/util';
 import { normalizeMyanmarPhone } from '../src/modules/auth/phone';
+import { guestOfName } from '../src/modules/tickets/hosting';
 import { bootSharing, type H, type SharingCtx } from './sharing-fixture';
 import { uniquePhone } from './unique-phone';
 
@@ -242,5 +244,153 @@ run('Clean-up: changes close before the start', () => {
     expect((await act(T.host, T.eventId, T.places[0], 'release').expect(409)).body.reasonCode).toBe('TRANSFER_CUTOFF');
     await setEvent(T.eventId, { transferCutoffHours: 0 });
     await act(T.host, T.eventId, T.places[0], 'release').expect(200);
+  });
+});
+
+run('Clean-up: payments received', () => {
+  let ctx: SharingCtx;
+  let F: Record<string, string>, M: Record<string, string>, C2: Record<string, string>, O2: Record<string, string>;
+  let orgId: string;
+  let outsider: H;
+  const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+  const url = (id = orgId) => `/v1/organizations/${id}/payouts/summary`;
+  const at = [new Date(Date.UTC(2026, 10, 20, 5)), new Date(Date.UTC(2026, 10, 21, 5))];
+
+  const accept = async (inviteUrl: string) => {
+    const r = await ctx.http.post(`/v1/auth/invitations/${inviteUrl.split('/invite/')[1]}/accept`).send({ password: 'password-12345', displayName: 'Person' }).expect(200);
+    return bearer(r.body.accessToken as string);
+  };
+  const newOrg = async (slug: string) => {
+    const org = await ctx.http.post('/v1/admin/organizations').set(ctx.A).send({ name: `Received Org ${slug} ${ctx.tag}`, slug: `${slug}-${ctx.tag}`, ownerEmail: `own-${slug}-${ctx.tag}@e2e.test` }).expect(201);
+    return { id: org.body.organization.id as string, owner: await accept(org.body.inviteUrl) };
+  };
+
+  beforeAll(async () => {
+    ctx = await bootSharing();
+    const o = await newOrg('rc');
+    orgId = o.id;
+    O2 = o.owner;
+    const member = async (role: string, n: string) => {
+      const inv = await ctx.http.post(`/v1/organizations/${orgId}/invitations`).set(O2).send({ email: `${n}-rc-${ctx.tag}@e2e.test`, role }).expect(201);
+      return accept(inv.body.inviteUrl);
+    };
+    F = await member('ORG_FINANCE', 'fin');
+    M = await member('ORG_MANAGER', 'mgr');
+    C2 = await member('CREW', 'crew');
+    outsider = await ctx.login();
+    // The admin route only takes a payment when the organization owes money; the list reads the table, so write rows
+    await ctx.prisma.orgPaymentReceived.create({ data: { organizationId: orgId, amountMmk: 50_000n, receivedAt: at[0], reference: 'BANK-OLD', note: 'internal old', createdById: ctx.adminId } });
+    await ctx.prisma.orgPaymentReceived.create({ data: { organizationId: orgId, amountMmk: 125_000n, receivedAt: at[1], reference: 'BANK-NEW', note: 'internal new', createdById: ctx.adminId } });
+  });
+  afterAll(async () => {
+    await ctx?.close();
+  });
+
+  it('payments received are listed newest first', async () => {
+    const r = await ctx.http.get(url()).set(O2).expect(200);
+    expect(r.body.received).toHaveLength(2);
+    expect(r.body.received.map((x: any) => [x.amountMmk, x.reference])).toEqual([[125_000, 'BANK-NEW'], [50_000, 'BANK-OLD']]);
+    expect(r.body.received.map((x: any) => x.receivedAt)).toEqual([at[1].toISOString(), at[0].toISOString()]);
+    for (const x of r.body.received) expect(Object.keys(x).sort()).toEqual(['amountMmk', 'id', 'receivedAt', 'reference']);
+    expect(JSON.stringify(r.body)).not.toContain('internal');
+    expect(JSON.stringify(r.body)).not.toContain(ctx.adminId);
+    // the summary's existing keys stay
+    for (const k of ['earnedMmk', 'eventsNetMmk', 'reconciled', 'directSaleFeesMmk', 'receivedMmk', 'paidOutMmk', 'owedMmk', 'events', 'payouts']) expect(r.body).toHaveProperty(k);
+    const empty = await ctx.http.get(url(ctx.orgId)).set(ctx.O).expect(200);
+    expect(empty.body.received).toEqual([]);
+  });
+
+  it('payments received: owners and finance only', async () => {
+    const same = (await ctx.http.get(url()).set(O2).expect(200)).body.received;
+    expect((await ctx.http.get(url()).set(F).expect(200)).body.received).toEqual(same);
+    expect((await ctx.http.get(`${url()}`.replace('summary', 'summary.csv')).set(F).expect(200)).text).toContain('received_at,amount_mmk,reference');
+    for (const who of [M, C2, outsider.h, ctx.O]) {
+      await ctx.http.get(url()).set(who).expect(403);
+      await ctx.http.get(url().replace('summary', 'summary.csv')).set(who).expect(403);
+    }
+  });
+
+  it('the download lists each payment', async () => {
+    const csv = (await ctx.http.get(url().replace('summary', 'summary.csv')).set(O2).expect(200)).text as string;
+    const lines = csv.split('\n');
+    const i = lines.indexOf('received_at,amount_mmk,reference');
+    expect(i).toBeGreaterThan(0);
+    expect(lines[i - 1]).toBe('');
+    expect(lines.slice(i + 1)).toEqual([`"${at[1].toISOString()}","125000","BANK-NEW"`, `"${at[0].toISOString()}","50000","BANK-OLD"`]);
+    expect(csv).not.toContain('internal');
+    const plain = (await ctx.http.get(url(ctx.orgId).replace('summary', 'summary.csv')).set(ctx.O).expect(200)).text as string;
+    expect(plain).not.toContain('received_at,amount_mmk,reference');
+  });
+});
+
+run('Clean-up: Guest of', () => {
+  let ctx: SharingCtx;
+  beforeAll(async () => {
+    ctx = await bootSharing();
+  });
+  afterAll(async () => {
+    await ctx?.close();
+  });
+
+  const org = (eventId: string) => `/v1/organizations/${ctx.orgId}/events/${eventId}`;
+  const send = (h: H, eventId: string, ticketId: string, to: H, name?: string) =>
+    ctx.http.post(`/v1/me/events/${eventId}/places/send`).set(h.h).send({ places: [{ ticketId, phone: to.phone, ...(name ? { name } : {}) }] }).expect(200);
+  const attendeeRow = async (eventId: string, ticketId: string) => ((await ctx.http.get(`${org(eventId)}/attendees`).set(ctx.O).expect(200)).body as any[]).find((r) => r.id === ticketId);
+  /** The guest_of cell of a ticket's line in the download. */
+  const csvCell = async (eventId: string, ticketId: string) => {
+    const text = (await ctx.http.get(`${org(eventId)}/attendees.csv`).set(ctx.O).expect(200)).text as string;
+    const lines = text.replace(/^﻿/, '').split('\r\n');
+    const head = lines[0].split(',');
+    const line = lines.find((l) => l.startsWith(`"${ticketId.slice(0, 8).toUpperCase()}"`))!;
+    const cells = line.slice(1, -1).split('","');
+    return cells[head.indexOf('guest_of')];
+  };
+  const guestRow = async (eventId: string, ticketId: string) => ((await ctx.http.get(`${org(eventId)}/seating/guests`).set(ctx.O).expect(200)).body as any[]).find((r) => r.id === ticketId);
+  const named = (h: H, displayName: string | null) => ctx.prisma.user.update({ where: { id: h.user.id }, data: { displayName } });
+
+  it('all three lists name the host by one rule', async () => {
+    // A complimentary table: the organizer's name for the guest wins over the guest's profile name
+    const guest = await ctx.login();
+    await named(guest, 'Real Host');
+    const comp = await ctx.compTable(guest.phone);
+    const receiver = await ctx.login();
+    await send(guest, comp.eventId, comp.places[0], receiver, 'Typed Name');
+    expect((await attendeeRow(comp.eventId, comp.places[0])).guestOf).toBe('Daw Mya');
+    expect(await csvCell(comp.eventId, comp.places[0])).toBe('Daw Mya');
+    expect((await guestRow(comp.eventId, comp.places[0])).hostName).toBe('Daw Mya');
+    // the door keeps its own rule: the profile name first
+    const qr = ((await ctx.http.get('/v1/me/tickets').set(receiver.h).expect(200)).body as any[]).find((x) => x.id === comp.places[0]).qr as string;
+    const door = (await ctx.http.post(`/v1/crew/events/${comp.eventId}/scan`).set(ctx.C).send({ qr }).expect(200)).body;
+    expect(door.ticket.hostName).toBe('Real Host');
+
+    // A direct-sale table (a bought ticket has no organizer guest name): the host's profile name
+    const T = await ctx.tableEvent();
+    await named(T.host, 'Profile Host');
+    const g2 = await ctx.login();
+    await send(T.host, T.eventId, T.places[0], g2);
+    expect((await attendeeRow(T.eventId, T.places[0])).guestOf).toBe('Profile Host');
+    expect(await csvCell(T.eventId, T.places[0])).toBe('Profile Host');
+
+    // A host with no name at all: the masked number, in every list
+    await named(T.host, null);
+    const masked = maskPhone(T.host.user.phone);
+    expect(masked).toBeTruthy();
+    expect((await attendeeRow(T.eventId, T.places[0])).guestOf).toBe(masked);
+    expect(await csvCell(T.eventId, T.places[0])).toBe(masked);
+    await ctx.prisma.ticket.update({ where: { id: comp.places[0] }, data: { guestName: null } });
+    await named(guest, null);
+    const maskedGuest = maskPhone(guest.user.phone);
+    expect((await attendeeRow(comp.eventId, comp.places[0])).guestOf).toBe(maskedGuest);
+    expect(await csvCell(comp.eventId, comp.places[0])).toBe(maskedGuest);
+    expect((await guestRow(comp.eventId, comp.places[0])).hostName).toBe(maskedGuest);
+  });
+
+  it('guestOfName is one rule', () => {
+    const host = { displayName: 'Profile', phone: '+959123456789' };
+    expect(guestOfName({ isComplimentary: true, guestName: 'Typed' }, host)).toBe('Typed');
+    expect(guestOfName({ isComplimentary: false, guestName: 'Typed' }, host)).toBe('Profile');
+    expect(guestOfName({ isComplimentary: true, guestName: null }, host)).toBe('Profile');
+    expect(guestOfName({ isComplimentary: true, guestName: null }, { displayName: null, phone: host.phone })).toBe(maskPhone(host.phone));
+    expect(guestOfName({ isComplimentary: false, guestName: null }, { displayName: null, phone: null })).toBe('');
   });
 });

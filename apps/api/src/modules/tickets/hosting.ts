@@ -1,5 +1,6 @@
 import { ConflictException, HttpException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { maskPhone } from '../../common/util';
 
 /**
  * Table ticket sharing: a sent place is a real ticket held by its guest, with the person who sent it recorded as
@@ -31,6 +32,15 @@ export const PLATFORM_TEXTS_KEY = 'place_texts:platform';
 export interface PlaceTextAsk {
   ticketId: string;
   guestId: string;
+}
+
+/**
+ * Who sent a ticket on, as the organizer's lists name them ("Guest of …"): for a guest (complimentary) ticket the
+ * organizer's own name for that guest, else the host's profile name, else their masked number. A bought ticket has
+ * no organizer guest name. The door has its own rule (`CheckinService`) and does not use this.
+ */
+export function guestOfName(t: { isComplimentary: boolean; guestName: string | null }, host: { displayName: string | null; phone: string | null }): string {
+  return (t.isComplimentary && t.guestName) || host.displayName || maskPhone(host.phone) || '';
 }
 
 export type PlaceState = 'NOT_SENT' | 'SENT' | 'OPENED' | 'ARRIVED' | 'GIVEN_AWAY';

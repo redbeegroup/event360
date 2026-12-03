@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import type { Event, EventStatus, Prisma } from '@prisma/client';
 import { makeSlug, maskPhone, mmk } from '../../common/util';
+import { guestOfName } from '../tickets/hosting';
 import { MediaService } from '../media/media.module';
 import { NotifyService } from '../notifications/notify.service';
 import { MicroCache, publicCacheMs } from '../../common/micro-cache';
@@ -664,7 +665,7 @@ export class EventsService implements OnModuleDestroy {
             ...r,
             holder: masked(r.holder),
             shareName,
-            guestOf: host.displayName || (r.isComplimentary && r.guestName) || maskPhone(host.phone) || '',
+            guestOf: guestOfName(r, host),
           }
         : r,
     );

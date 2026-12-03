@@ -7,6 +7,7 @@ import type { Response } from 'express';
 import { Auth, AuthUser, CurrentUser } from '../../common/auth';
 import { ORG_EDITORS, ORG_VIEWERS, OrgAccessService } from '../../common/org-access.service';
 import { maskPhone, mmk } from '../../common/util';
+import { guestOfName } from '../tickets/hosting';
 import { priceView } from '../payments/pricing';
 import { directSalesOfEvent, linePlaces, NOT_REVENUE } from '../payments/revenue';
 import { placeTotals } from '../seating/place-totals';
@@ -181,7 +182,7 @@ export class OrgToolsService {
     // Places a host sent: a trailing guest_of column (the host), only when the event has one; otherwise today's file
     const hosting = tickets.some((t) => t.hostUserId);
     const header = ['ticket', 'holder', 'phone', 'ticket_type', 'price_mmk', 'status', 'order', 'order_status', 'promo_code', 'discount', 'purchased_at_mmt', 'checked_in_at_mmt', 'gate', 'transfers', 'complimentary', 'seat', ...(guide ? ['groups'] : []), ...(hosting ? ['guest_of'] : [])];
-    const guestOf = (t: (typeof tickets)[number]) => (t.hostUserId && t.host ? t.host.displayName || (t.isComplimentary && t.guestName) || maskPhone(t.host.phone) || '' : '');
+    const guestOf = (t: (typeof tickets)[number]) => (t.hostUserId && t.host ? guestOfName(t, t.host) : '');
     const groups = guide ? await effectiveGroups(this.prisma, tickets) : null;
     const lines = tickets.map((t) =>
       [

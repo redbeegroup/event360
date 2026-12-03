@@ -477,8 +477,8 @@ run('Sharing: texts', () => {
     const [G1, G2, G3] = [await ctx.login(), await ctx.login(), await ctx.login()];
     const warn = jest.spyOn(ctx.notify['logger'], 'warn');
     try {
-      // the real ceiling is PLATFORM_DAILY_PLACE_TEXTS; this suite's own (injected) key and ceiling stand in for it
-      expect(ctx.notify.placeTextsCeiling).toBe(PLATFORM_DAILY_PLACE_TEXTS);
+      // the real ceiling is the admin's setting; this suite's own (injected) key and ceiling override stand in for it
+      expect(ctx.notify.placeTextsCeiling).toBeUndefined();
       ctx.notify.placeTextsCeiling = 5;
       await setPlatformCount(4);
       const from = texts.length;
@@ -496,8 +496,105 @@ run('Sharing: texts', () => {
       expect(warn.mock.calls.filter(([m]) => String(m).includes('ceiling'))).toHaveLength(1);
     } finally {
       warn.mockRestore();
-      ctx.notify.placeTextsCeiling = PLATFORM_DAILY_PLACE_TEXTS;
+      ctx.notify.placeTextsCeiling = undefined;
       await setPlatformCount(0);
     }
+  });
+
+  describe('Clean-up: the platform ceiling is a setting', () => {
+    beforeEach(async () => {
+      expect(ctx.notify.placeTextsCeiling).toBeUndefined();
+      expect(ctx.notify.placeTextsKey).toBe(platformKey);
+      await setPlatformCount(0);
+    });
+    afterEach(async () => {
+      ctx.notify.placeTextsCeiling = undefined;
+      await setPlatformCount(0);
+    });
+
+    it('the ceiling comes from the setting', async () => {
+      const T = await ctx.tableEvent();
+      const [G1, G2] = [await ctx.login(), await ctx.login()];
+      smsCfg = { ...BASE, platformPlaceTextsDaily: 3 };
+      await setPlatformCount(2);
+      const from = texts.length;
+      expect((await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G1.phone }], true)).status).toBe(200);
+      expect(textsTo(G1.phone, from)).toHaveLength(1);
+      expect((await send(T.host, T.eventId, [{ ticketId: T.places[1], phone: G2.phone }], true)).status).toBe(200);
+      expect(textsTo(G2.phone, from)).toHaveLength(0);
+      expect(notifyTexts(from)).toHaveLength(1);
+      // a setting saved before this key existed: 500, so one more text at 499 and none past it
+      delete smsCfg!.platformPlaceTextsDaily;
+      await setPlatformCount(PLATFORM_DAILY_PLACE_TEXTS - 1);
+      const G3 = await ctx.login();
+      await send(T.host, T.eventId, [{ ticketId: T.places[2], phone: G3.phone }], true);
+      expect(textsTo(G3.phone, from)).toHaveLength(1);
+      const G4 = await ctx.login();
+      await send(T.host, T.eventId, [{ ticketId: T.places[3], phone: G4.phone }], true);
+      expect(textsTo(G4.phone, from)).toHaveLength(0);
+      // a test's own ceiling wins over the setting
+      smsCfg = { ...BASE, platformPlaceTextsDaily: 0 };
+      ctx.notify.placeTextsCeiling = 100;
+      await setPlatformCount(0);
+      const G5 = await ctx.login();
+      await send(T.host, T.eventId, [{ ticketId: T.places[4], phone: G5.phone }], true);
+      expect(textsTo(G5.phone, from)).toHaveLength(1);
+    });
+
+    it('0 stops these texts', async () => {
+      const T = await ctx.tableEvent();
+      const G = await ctx.login();
+      smsCfg = { ...BASE, platformPlaceTextsDaily: 0 };
+      const from = texts.length;
+      expect((await send(T.host, T.eventId, [{ ticketId: T.places[0], phone: G.phone }], true)).status).toBe(200);
+      expect(notifyTexts(from)).toHaveLength(0);
+      // the host's counts still go up as today
+      expect(await counts([T.places[0]])).toEqual([1]);
+      expect(await counter(todayKey(T.host))).toBe(1);
+    });
+
+    it('only the platform admin sets the text ceiling', async () => {
+      const found = await ctx.prisma.platformSetting.findUnique({ where: { key: 'sms' } });
+      const url = '/v1/admin/settings/sms';
+      const get = async () => (await ctx.http.get(url).set(ctx.A).expect(200)).body.platformPlaceTextsDaily;
+      try {
+        const put = await ctx.http.put(url).set(ctx.A).send({ platformPlaceTextsDaily: 1200, apiKey: 'KEY-ceiling-test', apiSecret: 'SECRET-ceiling', senderId: 'E360', enabled: false }).expect(200);
+        expect(put.body.platformPlaceTextsDaily).toBe(1200);
+        expect(await get()).toBe(1200);
+        expect((await ctx.app.get(SettingsService).smsConfig())!.platformPlaceTextsDaily).toBe(1200);
+        const audit = await ctx.prisma.auditLog.findFirst({ where: { actorId: ctx.adminId, action: 'settings.sms.update' }, orderBy: { createdAt: 'desc' } });
+        expect(audit!.data).toMatchObject({ platformPlaceTextsDaily: 1200 });
+        expect((audit!.data as { changed: string[] }).changed).toContain('platformPlaceTextsDaily');
+        for (const bad of [5001, -1, 1.5, '500', true]) await ctx.http.put(url).set(ctx.A).send({ platformPlaceTextsDaily: bad }).expect(400);
+        expect(await get()).toBe(1200);
+        // a body without the key keeps the value; the ends are allowed
+        await ctx.http.put(url).set(ctx.A).send({ waitlistSms: true }).expect(200);
+        expect(await get()).toBe(1200);
+        await ctx.http.put(url).set(ctx.A).send({ platformPlaceTextsDaily: 0 }).expect(200);
+        expect(await get()).toBe(0);
+        await ctx.http.put(url).set(ctx.A).send({ platformPlaceTextsDaily: 5000 }).expect(200);
+        expect(await get()).toBe(5000);
+        await ctx.http.put(url).set(ctx.A).send({ platformPlaceTextsDaily: 1200 }).expect(200);
+        // a stored setting without the key (saved before it existed): 500
+        const row = await ctx.prisma.platformSetting.findUniqueOrThrow({ where: { key: 'sms' } });
+        const { platformPlaceTextsDaily: _drop, ...rest } = row.value as Record<string, unknown>;
+        void _drop;
+        await ctx.prisma.platformSetting.update({ where: { key: 'sms' }, data: { value: rest as object } });
+        expect(await get()).toBe(500);
+        expect((await ctx.app.get(SettingsService).smsConfig())!.platformPlaceTextsDaily).toBe(500);
+        // not the platform admin
+        const X = await ctx.login();
+        await ctx.http.get(url).set(X.h).expect(403);
+        await ctx.http.put(url).set(X.h).send({ platformPlaceTextsDaily: 1 }).expect(403);
+        await ctx.http.get(url).set(ctx.O).expect(403);
+        await ctx.http.put(url).set(ctx.O).send({ platformPlaceTextsDaily: 1 }).expect(403);
+        await ctx.http.get(url).set(ctx.C).expect(403);
+        await ctx.http.put(url).set(ctx.C).send({ platformPlaceTextsDaily: 1 }).expect(403);
+        expect(await get()).toBe(500);
+      } finally {
+        if (found) await ctx.prisma.platformSetting.update({ where: { key: 'sms' }, data: { value: found.value as object, updatedById: found.updatedById } });
+        else await ctx.prisma.platformSetting.deleteMany({ where: { key: 'sms' } });
+      }
+    });
   });
 });
