@@ -10,6 +10,7 @@ import '../app/places_providers.dart';
 import '../app/places_text.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/dialog_actions.dart';
 import 'places_screen.dart' show noCounter, placesLoadView;
 
 /// Send places to guests: pick the places, one row per place (phone, optional name), then Send. Nothing is ticked when the screen opens:
@@ -113,10 +114,9 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
         builder: (c) => AlertDialog(
           title: Text(t.shSendPlaces),
           content: Text(t.shSendAllBody, key: const Key('sendAllWarning')),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
-            FilledButton(key: const Key('sendAnyway'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shSendAnyway)),
-          ],
+          actions: dialogActions(c,
+              cancel: TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
+              confirm: FilledButton(key: const Key('sendAnyway'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shSendAnyway))),
         ),
       );
       if (go != true || !mounted) return;
@@ -319,10 +319,9 @@ class _PasteDialogState extends State<_PasteDialog> {
       content: SingleChildScrollView(
         child: TextField(key: const Key('pasteField'), controller: _text, autofocus: true, minLines: 4, maxLines: 8, keyboardType: TextInputType.multiline, decoration: InputDecoration(hintText: t.shPasteHint)),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(t.cancel)),
-        FilledButton(key: const Key('pasteApply'), style: E360Buttons.navy, onPressed: () => Navigator.of(context).pop(_text.text), child: Text(t.shPasteApply)),
-      ],
+      actions: dialogActions(context,
+          cancel: TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(t.cancel)),
+          confirm: FilledButton(key: const Key('pasteApply'), style: E360Buttons.navy, onPressed: () => Navigator.of(context).pop(_text.text), child: Text(t.shPasteApply))),
     );
   }
 }

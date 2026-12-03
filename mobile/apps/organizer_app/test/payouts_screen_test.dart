@@ -233,4 +233,18 @@ void main() {
     expect(textOf(tester, 'payoutTile-owed'), contains('Event 360'));
     expect(key('reconcileNote'), findsOneWidget);
   });
+
+  for (final lang in ['en', 'my']) {
+    testWidgets('large text: the app bar title and organization fit inside the bar at 2x, $lang', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openPayouts(tester, lang: lang);
+      final bar = tester.getRect(find.byType(AppBar));
+      final title = tester.getRect(find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first);
+      final org = tester.getRect(key('payoutsOrg'));
+      expect(title.top, greaterThanOrEqualTo(bar.top));
+      expect(org.bottom, lessThanOrEqualTo(bar.bottom), reason: 'the organization line is not clipped by the bar');
+      expect(title.bottom, lessThanOrEqualTo(org.top + 0.5), reason: 'title above the organization, not overlapping');
+    });
+  }
 }

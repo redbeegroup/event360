@@ -10,6 +10,7 @@ import '../app/places_providers.dart';
 import '../app/places_text.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/dialog_actions.dart';
 
 /// "My places": the host's view of the places they hold or sent for one event. It needs a connection: other people's names and numbers
 /// are never saved on the phone.
@@ -215,10 +216,9 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
       builder: (c) => AlertDialog(
         title: Text(t.shTakeBackTitle),
         content: Text(t.shTakeBackBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
-          FilledButton(key: const Key('takeBackConfirm'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shTakeBack)),
-        ],
+        actions: dialogActions(c,
+            cancel: TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
+            confirm: FilledButton(key: const Key('takeBackConfirm'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shTakeBack))),
       ),
     );
     if (ok != true || !mounted) return;
@@ -232,10 +232,9 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
       builder: (c) => AlertDialog(
         title: Text(t.shGiveAwayTitle),
         content: Text(t.shGiveAwayBody, key: const Key('giveAwayWarning')),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
-          FilledButton(key: const Key('giveAwayConfirm'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shGiveAwayConfirm)),
-        ],
+        actions: dialogActions(c,
+            cancel: TextButton(onPressed: () => Navigator.of(c).pop(false), child: Text(t.cancel)),
+            confirm: FilledButton(key: const Key('giveAwayConfirm'), style: E360Buttons.navy, onPressed: () => Navigator.of(c).pop(true), child: Text(t.shGiveAwayConfirm))),
       ),
     );
     if (ok != true || !mounted) return;
@@ -272,41 +271,45 @@ class _PlaceRowState extends ConsumerState<_PlaceRow> {
     final changesClosedText = !p.canTakeBack && p.takeBackBlock == 'PLACE_CHANGES_CLOSED' ? placeReasonText(t, p.takeBackBlock) : null;
     final renameShown = sentOut && p.canRename;
     ButtonStyle small(ButtonStyle s) => s.copyWith(minimumSize: const WidgetStatePropertyAll(Size(64, 44)), padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)));
+    // At large text the label would not fit beside the title without breaking inside a word: it goes on a line of its own.
+    final largeText = MediaQuery.textScalerOf(context).scale(14) / 14 >= 1.3;
+    final titleBlock = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: theme.textTheme.titleMedium),
+      if (p.place != null || seat.isNotEmpty) Text([if (p.place != null && seat.isNotEmpty) seat, type].join(' · '), style: theme.textTheme.bodySmall),
+    ]);
+    final statePill = Container(
+      key: Key('placeState-${p.ticketId}'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: color)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        _Dot(color),
+        const SizedBox(width: 6),
+        Flexible(child: Text(placeStateText(t, p.state), style: theme.textTheme.labelMedium)),
+      ]),
+    );
     return Card(
       key: Key('place-${p.ticketId}'),
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-              flex: 3,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: theme.textTheme.titleMedium),
-                if (p.place != null || seat.isNotEmpty) Text([if (p.place != null && seat.isNotEmpty) seat, type].join(' · '), style: theme.textTheme.bodySmall),
-              ]),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              flex: 2,
-              child: Container(
-                key: Key('placeState-${p.ticketId}'),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: color)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _Dot(color),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(placeStateText(t, p.state), style: theme.textTheme.labelMedium)),
-                ]),
-              ),
-            ),
-          ]),
+          if (largeText) ...[
+            titleBlock,
+            const SizedBox(height: 6),
+            Align(alignment: AlignmentDirectional.centerStart, child: statePill),
+          ] else
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 3, child: titleBlock),
+              const SizedBox(width: 8),
+              // Never narrower than its label: a word is not broken in the middle.
+              statePill,
+            ]),
           if (p.name != null && p.name!.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(p.name!, key: Key('placeName-${p.ticketId}'), style: theme.textTheme.bodyMedium)),
           if (p.phone != null && p.phone!.isNotEmpty) Text(p.phone!, key: Key('placePhone-${p.ticketId}'), style: theme.textTheme.bodySmall),
           if (p.canTakeBack || renameShown || giveAwayShown)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 8, runSpacing: 4, children: [
+              child: Wrap(spacing: 8, runSpacing: 10, children: [
                 if (p.canTakeBack)
                   OutlinedButton(key: Key('placeTakeBack-${p.ticketId}'), style: small(E360Buttons.outline), onPressed: _busy ? null : _takeBack, child: Text(t.shTakeBack)),
                 if (renameShown)
@@ -375,6 +378,11 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
         _nameError = nameError;
       });
     }
+    // Nothing changed: there is nothing to save, so close quietly (the server would answer SAME_GUEST, which only confuses).
+    if (widget.rename && name == (widget.place.name ?? '').trim()) {
+      Navigator.of(context).pop(false);
+      return;
+    }
     setState(() {
       _busy = true;
       _error = _nameError = null;
@@ -421,9 +429,12 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
             controller: _phone,
             keyboardType: TextInputType.phone,
             enabled: !_busy,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
             decoration: InputDecoration(labelText: t.phoneNumber, hintText: '09xxxxxxxxx', helperText: rename ? widget.place.phone : null, errorText: _error, errorMaxLines: 4),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: rename ? 20 : 8),
           TextField(
             key: const Key('sendElseName'),
             controller: _name,
@@ -431,6 +442,9 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
             maxLength: maxGuestNameLength,
             buildCounter: noCounter,
             textCapitalization: TextCapitalization.words,
+            onChanged: (_) {
+              if (_nameError != null) setState(() => _nameError = null);
+            },
             decoration: InputDecoration(labelText: t.shNameOptional, errorText: _nameError, errorMaxLines: 4),
           ),
           if (!rename && widget.view.textsPerPlace > 0) ...[
@@ -446,10 +460,9 @@ class _SendElseDialogState extends ConsumerState<_SendElseDialog> {
           ],
         ]),
       ),
-      actions: [
-        TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(false), child: Text(t.cancel)),
-        FilledButton(key: const Key('sendElseConfirm'), style: E360Buttons.navy, onPressed: _busy ? null : _send, child: Text(rename ? t.profileSave : t.send)),
-      ],
+      actions: dialogActions(context,
+          cancel: TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(false), child: Text(t.cancel)),
+          confirm: FilledButton(key: const Key('sendElseConfirm'), style: E360Buttons.navy, onPressed: _busy ? null : _send, child: Text(rename ? t.profileSave : t.send))),
     );
   }
 }

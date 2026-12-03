@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:event360_core/event360_core.dart';
 import 'package:event360_ui/event360_ui.dart';
 import 'package:flutter/material.dart';
@@ -27,12 +29,14 @@ class PayoutsScreen extends ConsumerWidget {
     final t = L10n.of(context);
     final lang = ref.watch(langProvider);
     final org = ref.watch(currentOrgProvider);
-    final title = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(t.payouts),
+    final title = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(t.payouts, maxLines: 1, overflow: TextOverflow.ellipsis),
       if (org != null) Text(org.name, key: const Key('payoutsOrg'), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
     ]);
+    // Two lines of title do not fit the standard bar at large text: the bar grows with the text (never shorter than the standard one).
+    final barHeight = max(kToolbarHeight, MediaQuery.textScalerOf(context).scale(kToolbarHeight));
     if (org == null || !org.canSeePayouts) {
-      return Scaffold(appBar: AppBar(title: title), body: const SizedBox());
+      return Scaffold(appBar: AppBar(title: title, toolbarHeight: barHeight), body: const SizedBox());
     }
     final provider = payoutSummaryProvider(org.id);
     final summary = ref.watch(provider);
@@ -50,7 +54,7 @@ class PayoutsScreen extends ConsumerWidget {
 
     final data = summary.value;
     return Scaffold(
-      appBar: AppBar(title: title),
+      appBar: AppBar(title: title, toolbarHeight: barHeight),
       body: data == null
           ? (summary.hasError ? loadError(t, () => ref.invalidate(provider), summary.error!) : const Center(child: CircularProgressIndicator()))
           : RefreshIndicator(onRefresh: refresh, child: _Body(summary: data, lang: lang)),
