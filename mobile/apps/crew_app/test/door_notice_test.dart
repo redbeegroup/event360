@@ -160,6 +160,7 @@ Map<String, dynamic> _oldPending(String id) => {'clientId': id, 'qr': 'x.y', 'me
 Future<(NoticeApi, ProviderContainer, String qr)> pumpDevice(WidgetTester tester, {String lang = 'en', Map<String, Object> prefs = const {}, SharedPreferences? sp, NoticeApi? api, SharedPreferences Function(SharedPreferences)? wrap}) async {
   final (qr, key) = await tester.runAsync(() => signedQr(_tid)) as (String, String);
   phoneScreen(tester);
+  CheckinController.resetProcessState(); // a new device, or a restart: nothing of the last run is in memory
   if (sp == null) {
     SharedPreferences.setMockInitialValues({'crew_lang': lang, ...readySession(), ...prefs});
     sp = await SharedPreferences.getInstance();
@@ -1053,5 +1054,163 @@ void main() {
     expect(c.read(checkinProvider).rejected, hasLength(1));
     expect(jsonDecode(rec.getString(_rejectedKey)!) as List, hasLength(1));
     await _expectAfterRestart(tester, rec, rejected: 1);
+  });
+
+  group('round 3', () {
+    testWidgets('an offline check-in whose queue write reports false: banner, retried, and on the disk after a restart', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+      await loadList(tester, c);
+      api.offline = true;
+      rec.falseOn.add(_pendingKey);
+      final out = await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+      await tester.pumpAndSettle();
+      expect(out!.result, 'ACCEPTED', reason: 'the door decision is unchanged');
+      expect(c.read(checkinProvider).syncFailing, isTrue, reason: 'the queue did not reach the disk');
+      expect(find.textContaining('Could not save the sync results'), findsOneWidget);
+      // still offline: the next tick writes it again
+      rec.falseOn.clear();
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).syncFailing, isFalse);
+      await _expectAfterRestart(tester, rec, rejected: 0, pending: 1);
+    });
+
+    testWidgets('a dismissal whose write failed is written again; after a restart the resent scan stays dismissed', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, _) = await pumpDevice(tester,
+          prefs: {..._storedRejected(['A']), _pendingKey: jsonEncode([_oldPending('A')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+      rec.falseOn.add(_dismissedKey);
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(rec.disk.containsKey(_dismissedKey), isFalse);
+      rec.falseOn.clear();
+      api.offline = true; // a tick with no network: the write is still retried
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(rec.disk.containsKey(_dismissedKey), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      final sp = (await tester.runAsync(() => restartFromDisk(rec)))!;
+      final (_, c2, _) = await pumpDevice(tester, sp: sp, api: NoticeApi(MemoryTokenStore()));
+      await tester.runAsync(() => c2.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c2.read(checkinProvider).rejected, isEmpty);
+      expect(_notice, findsNothing);
+    });
+
+    for (final how in ['gate', 'event']) {
+      testWidgets('switched away and back ($how) during an upload: each scan is uploaded once', (tester) async {
+        const otherId = '33333333-3333-3333-3333-333333333333';
+        final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('a-1'), _oldPending('a-2')])});
+        api.result = 'ACCEPTED';
+        await tester.runAsync(() async {
+          api.syncGate = Completer<void>();
+          final f = c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+          final s = c.read(sessionProvider.notifier);
+          if (how == 'gate') {
+            await s.changeEventOrGate();
+            await pumpEventQueueFor();
+            await s.setGate('Side door', 'Gate phone');
+          } else {
+            await s.chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': otherId}));
+            await pumpEventQueueFor();
+            await s.chooseEvent(CrewEvent.fromJson(eventJson()));
+          }
+          await pumpEventQueueFor();
+          // the controller for the event again: its start-up refresh
+          final g = c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+          api.syncGate!.complete();
+          await f;
+          await g;
+          await pumpEventQueueFor();
+          await c.read(checkinProvider.notifier).refresh();
+          await pumpEventQueueFor();
+        });
+        await tester.pumpAndSettle();
+        final ids = api.synced.map((x) => x['clientId']).toList();
+        expect(ids.where((i) => i == 'a-1'), hasLength(1), reason: 'uploaded $ids');
+        expect(ids.where((i) => i == 'a-2'), hasLength(1), reason: 'uploaded $ids');
+        expect(c.read(checkinProvider).conflicts, isEmpty, reason: 'no false "already checked in"');
+        expect(c.read(checkinProvider).pending, isEmpty);
+        expect(jsonDecode(c.read(prefsProvider).getString(_pendingKey)!), isEmpty);
+      });
+    }
+
+    /// Holds the [n]-th write of [key] from now (1-based) until the returned completer completes.
+    Completer<void> holdWrite(RecordingPrefs rec, String key, int n) {
+      final gate = Completer<void>();
+      var seen = 0;
+      rec.beforeSet = (k) {
+        if (k != key) return Future<void>.value();
+        seen++;
+        return seen == n ? gate.future : Future<void>.value();
+      };
+      return gate;
+    }
+
+    Future<void> expectQueuedThenSentOnce(WidgetTester tester, NoticeApi api, ProviderContainer c, RecordingPrefs rec) async {
+      final st = c.read(checkinProvider);
+      expect(st.pending.map((p) => p['qr']).toList(), [isNot('x.y')], reason: 'only the new offline scan is queued: ${st.pending}');
+      expect(st.localChecked.containsKey(_tid), isTrue, reason: 'its mark is kept');
+      final onDisk = jsonDecode(rec.getString(_pendingKey)!) as List;
+      expect(onDisk.map((p) => (p as Map)['clientId']), st.pending.map((p) => p['clientId']));
+      api.offline = false;
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      final ids = api.synced.map((x) => x['clientId']).toList();
+      expect(ids.where((i) => i == 'old-1'), hasLength(1), reason: 'the uploaded batch is not resent: $ids');
+      expect(ids.toSet(), hasLength(ids.length), reason: 'every scan uploaded once: $ids');
+      expect(ids, hasLength(2));
+      expect(c.read(checkinProvider).pending, isEmpty);
+      expect(c.read(checkinProvider).conflicts, isEmpty);
+    }
+
+    testWidgets('an offline scan accepted while the sync writes the queue is kept (accept lands first)', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+      await loadList(tester, c);
+      api.result = 'ACCEPTED';
+      await tester.runAsync(() async {
+        final gate = holdWrite(rec, _pendingKey, 1); // the sync's queue write
+        final f = c.read(checkinProvider.notifier).refresh();
+        await pumpEventQueueFor();
+        api.offline = true;
+        await c.read(checkinProvider.notifier).scan(qr);
+        gate.complete();
+        await f;
+        await pumpEventQueueFor();
+        rec.beforeSet = null;
+      });
+      await tester.pumpAndSettle();
+      await expectQueuedThenSentOnce(tester, api, c, rec);
+    });
+
+    testWidgets('an offline scan accepted while the sync is on the network is kept and the batch not re-added (sync lands first)', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+      await loadList(tester, c);
+      api.result = 'ACCEPTED';
+      await tester.runAsync(() async {
+        api.syncGate = Completer<void>();
+        final gate = holdWrite(rec, _pendingKey, 1); // the offline accept's queue write
+        final f = c.read(checkinProvider.notifier).refresh();
+        await pumpEventQueueFor();
+        api.offline = true;
+        final scan = c.read(checkinProvider.notifier).scan(qr);
+        await pumpEventQueueFor();
+        api.syncGate!.complete();
+        api.syncGate = null;
+        await f;
+        await pumpEventQueueFor();
+        gate.complete();
+        await scan;
+        await pumpEventQueueFor();
+        rec.beforeSet = null;
+      });
+      await tester.pumpAndSettle();
+      await expectQueuedThenSentOnce(tester, api, c, rec);
+    });
   });
 }

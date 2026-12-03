@@ -192,10 +192,20 @@ class CheckinController extends Notifier<CheckinState> {
     if (session?.event == null) return const CheckinState();
     final rawManifest = p.getString(_manifestKey);
     final rawLocal = p.getString(_localKey);
+    final eventId = session!.event!.id;
+    _current[eventId] = this;
+    ref.onDispose(() {
+      if (identical(_current[eventId], this)) _current.remove(eventId);
+    });
+    final answered = _answeredOf(eventId);
     final initial = CheckinState(
-      rejected: _storedRejected(p, _keysOf(session!.event!.id)),
-      syncFailing: _failing(_keysOf(session.event!.id)),
-      pending: [for (final s in (jsonDecode(p.getString(_pendingKey) ?? '[]') as List)) (s as Map).cast<String, dynamic>()],
+      rejected: _storedRejected(p, _keysOf(eventId)),
+      syncFailing: _failing(_keysOf(eventId)),
+      // scans the server has already answered (the cache can still hold them while an older upload finishes) are not queued again
+      pending: [
+        for (final s in (jsonDecode(p.getString(_pendingKey) ?? '[]') as List))
+          if (!answered.contains((s as Map)['clientId'])) s.cast<String, dynamic>(),
+      ],
       manifest: rawManifest == null ? null : CrewManifest.fromJson(jsonDecode(rawManifest) as Map<String, dynamic>),
       localChecked: rawLocal == null
           ? const {}
@@ -266,12 +276,6 @@ class CheckinController extends Notifier<CheckinState> {
     }
   }
 
-  Future<void> _savePending(List<Map<String, dynamic>> pending) =>
-      ref.read(prefsProvider).setString(_pendingKey, jsonEncode(pending));
-
-  Future<void> _saveLocal(Map<String, DateTime> local) =>
-      ref.read(prefsProvider).setString(_localKey, jsonEncode(local.map((k, v) => MapEntry(k, v.toIso8601String()))));
-
   bool _isNetwork(Object e) => e is TimeoutException || (e is ApiException && e.isNetwork);
 
   bool _fetchingList = false, _syncing = false;
@@ -302,6 +306,7 @@ class CheckinController extends Notifier<CheckinState> {
   /// Uploads queued offline scans, then refreshes the counters.
   Future<void> refresh() async {
     try {
+      if (_failing(_keysOf(_eventId))) await _flushUnsaved(); // also with no network
       if (state.pending.isNotEmpty) {
         _syncing = true;
         try {
@@ -312,8 +317,6 @@ class CheckinController extends Notifier<CheckinState> {
         }
         if (!ref.mounted || ref.read(sessionProvider)?.event == null) return; // the session ended during the sync
         unawaited(refreshManifest()); // one refresh right after a sync
-      } else if (_failing(_keysOf(_eventId))) {
-        await _flushUnsaved();
       }
       final s = await _api.crewStats(_eventId);
       state = state.copyWith(stats: s, online: true);
@@ -327,6 +330,34 @@ class CheckinController extends Notifier<CheckinState> {
   /// whole run, so a controller rebuilt for another session still knows.
   static final _unsaved = <String>{};
 
+  /// Events whose queue is being uploaded right now (by whichever controller instance): no other upload of it starts.
+  static final _uploading = <String>{};
+
+  /// Per event, client ids the server has answered and that left the queue: never queued or sent again, even from a
+  /// stale copy of the queue (a controller rebuilt from the cache while the upload was still out). The newest few
+  /// thousand are kept.
+  static final _answered = <String, Set<String>>{};
+  static const _answeredKept = 2000;
+
+  static Set<String> _answeredOf(String eventId) => _answered.putIfAbsent(eventId, () => <String>{});
+
+  static void _markAnswered(String eventId, Iterable<String> ids) {
+    final set = _answeredOf(eventId)..addAll(ids);
+    if (set.length > _answeredKept) set.removeAll(set.take(set.length - _answeredKept).toList());
+  }
+
+  /// The controller now open for each event (an upload that outlives its own instance hands its answers to it).
+  static final _current = <String, CheckinController>{};
+
+  /// What lives only as long as the app process (a test starting a new "device" or a restart clears it).
+  @visibleForTesting
+  static void resetProcessState() {
+    _unsaved.clear();
+    _uploading.clear();
+    _answered.clear();
+    _current.clear();
+  }
+
   static ({String pending, String local, String rejected, String dismissed}) _keysOf(String eventId) => (
         pending: 'crew_pending_$eventId',
         local: 'crew_local_$eventId',
@@ -336,7 +367,7 @@ class CheckinController extends Notifier<CheckinState> {
 
   /// What a sync saves has not all reached the disk.
   static bool _failing(({String pending, String local, String rejected, String dismissed}) k) =>
-      _unsaved.contains(k.pending) || _unsaved.contains(k.local) || _unsaved.contains(k.rejected);
+      _unsaved.contains(k.pending) || _unsaved.contains(k.local) || _unsaved.contains(k.rejected) || _unsaved.contains(k.dismissed);
 
   /// Writes [value] (null removes the key); false when storage did not take it, which is remembered in [_unsaved].
   static Future<bool> _write(SharedPreferences p, String key, String? value) async {
@@ -358,12 +389,24 @@ class CheckinController extends Notifier<CheckinState> {
 
   String? _encodeRejected(List<RejectedScan> r) => r.isEmpty ? null : jsonEncode([for (final x in r) x.toJson()]);
 
+  static String _encodeLocal(Map<String, DateTime> local) => jsonEncode(local.map((k, v) => MapEntry(k, v.toIso8601String())));
+
+  /// Saves the queue and the local marks as they are in the state at the moment of each write (so the last write
+  /// always carries the newest state), and says whether saving is failing.
+  Future<void> _persistQueue(SharedPreferences p, ({String pending, String local, String rejected, String dismissed}) k) async {
+    await _write(p, k.pending, jsonEncode(state.pending));
+    await _write(p, k.local, _encodeLocal(state.localChecked));
+    if (ref.mounted && ref.read(sessionProvider)?.event?.id == k.pending.substring('crew_pending_'.length)) {
+      state = state.copyWith(syncFailing: _failing(k));
+    }
+  }
+
   /// Nothing left to upload, but an earlier save did not reach the disk: write what the cache holds again.
   Future<void> _flushUnsaved() async {
     final p = ref.read(prefsProvider);
     final k = _keysOf(_eventId);
     if (_unsaved.contains(k.rejected)) await _write(p, k.rejected, _encodeRejected(_storedRejected(p, k)));
-    for (final key in [k.pending, k.local]) {
+    for (final key in [k.pending, k.local, k.dismissed]) {
       if (_unsaved.contains(key)) await _write(p, key, p.getString(key));
     }
     if (ref.mounted) state = state.copyWith(syncFailing: _failing(k));
@@ -374,12 +417,31 @@ class CheckinController extends Notifier<CheckinState> {
     final p = ref.read(prefsProvider);
     final eventId = _eventId;
     final k = _keysOf(eventId);
+    final answered = _answeredOf(eventId);
+    if (state.pending.any((s) => answered.contains(s['clientId']))) {
+      state = state.copyWith(pending: [for (final s in state.pending) if (!answered.contains(s['clientId'])) s]);
+    }
+    // One upload of an event's queue at a time, whichever controller instance started it
+    if (_uploading.contains(eventId) || state.pending.isEmpty) return;
+    _uploading.add(eventId);
+    try {
+      await _syncBatch(p, eventId, k);
+    } finally {
+      _uploading.remove(eventId);
+    }
+  }
+
+  Future<void> _syncBatch(SharedPreferences p, String eventId, ({String pending, String local, String rejected, String dismissed}) k) async {
     final batch = [...state.pending];
+    final marksTaken = state.localChecked;
     final results = await _api.crewSync(eventId, [for (final s in batch) Map.of(s)..removeWhere((k, _) => k.startsWith('_'))]);
-    // false: another session or event is open now (the controller and its state may already be rebuilt for it); this
-    // event's answers are still saved, to its own keys, and nothing of it goes into the state shown now
-    bool isLive() => ref.mounted && ref.read(sessionProvider)?.event?.id == eventId;
-    final live = isLive();
+    // The controller open for this event now: this one, a rebuilt one (switched away and back), or none (another
+    // event or no session); the answers go to its state, and always to this event's own keys
+    CheckinController? target() {
+      final c = _current[eventId];
+      return c != null && c.ref.mounted && c.ref.read(sessionProvider)?.event?.id == eventId ? c : null;
+    }
+
     final byId = {for (final r in results) r.clientId: r};
     bool raises(Map<String, dynamic> s) => s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result);
     // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between.
@@ -389,9 +451,8 @@ class CheckinController extends Notifier<CheckinState> {
     final stored = [for (final r in rawStored) if (!dismissed.contains(r.clientId)) r];
     final storedIds = stored.map((r) => r.clientId).toSet();
     final unsaved = [
-      if (live)
-        for (final r in state.rejected)
-          if (!storedIds.contains(r.clientId) && !dismissed.contains(r.clientId)) r,
+      for (final r in target()?.state.rejected ?? const <RejectedScan>[])
+        if (!storedIds.contains(r.clientId) && !dismissed.contains(r.clientId)) r,
     ];
     final known = {...storedIds, ...unsaved.map((r) => r.clientId), ...dismissed};
     final fresh = [
@@ -407,34 +468,52 @@ class CheckinController extends Notifier<CheckinState> {
     final kept = {
       if (!rejectedSaved)
         for (final s in batch)
-          if (raises(s) && !dismissed.contains(s['clientId'])) s['clientId'],
+          if (raises(s) && !dismissed.contains(s['clientId'])) s['clientId'] as String,
     };
-    final done = {for (final s in batch) if (!kept.contains(s['clientId'])) s['clientId']};
+    final done = {for (final s in batch) if (!kept.contains(s['clientId'])) s['clientId'] as String};
+    _markAnswered(eventId, done);
     final newConflicts = [
       for (final s in batch)
         if (done.contains(s['clientId']) && s['_accepted'] == true && notValidAfterSync.contains(byId[s['clientId']]?.result)) byId[s['clientId']]!,
     ];
-    final queued = isLive() ? state.pending : [for (final s in (jsonDecode(p.getString(k.pending) ?? '[]') as List)) (s as Map).cast<String, dynamic>()];
-    final remaining = queued.where((s) => !done.contains(s['clientId'])).toList();
-    await _write(p, k.pending, jsonEncode(remaining));
-    await _write(p, k.local, jsonEncode(const <String, String>{}));
-    if (!live || !isLive()) return;
+    // Marks of the batch's own scans go (the next list has them); marks added or changed since stay
+    bool fromBatch(String id, DateTime at) => marksTaken[id] == at;
+    final c = target();
+    if (c == null) {
+      // Nobody shows this event now: its own keys are brought up to date from the cache
+      final queued = [for (final s in (jsonDecode(p.getString(k.pending) ?? '[]') as List)) (s as Map).cast<String, dynamic>()];
+      await _write(p, k.pending, jsonEncode([for (final s in queued) if (!done.contains(s['clientId'])) s]));
+      final rawLocal = p.getString(k.local);
+      final local = rawLocal == null ? <String, DateTime>{} : (jsonDecode(rawLocal) as Map<String, dynamic>).map((k, v) => MapEntry(k, DateTime.parse(v as String)));
+      await _write(p, k.local, _encodeLocal({for (final e in local.entries) if (!fromBatch(e.key, e.value)) e.key: e.value}));
+      return;
+    }
+    // The queue and the marks: read-modify-write of the current state with no await between (a scan accepted
+    // meanwhile is kept), then saved
+    final st = c.state;
+    c.state = st.copyWith(
+      pending: [for (final s in st.pending) if (!done.contains(s['clientId'])) s],
+      localChecked: {for (final e in st.localChecked.entries) if (!fromBatch(e.key, e.value)) e.key: e.value},
+      online: true,
+    );
+    await c._persistQueue(p, k);
+    // The notice and the banner, once the queue is saved (as before): a dismissal meanwhile only takes what was shown then
+    final now = target();
+    if (now == null) return;
     final dismissedNow = _readDismissed(p.getString(k.dismissed));
-    state = state.copyWith(
-      pending: remaining,
-      conflicts: [...state.conflicts, ...newConflicts],
+    final st2 = now.state;
+    now.state = st2.copyWith(
+      conflicts: [...st2.conflicts, ...newConflicts],
       rejected: rejectedSaved
           ? _storedRejected(p, k)
           : [
-              for (final r in [...state.rejected, ...fresh.where((f) => !state.rejected.any((r) => r.clientId == f.clientId))])
+              for (final r in [...st2.rejected, ...fresh.where((f) => !st2.rejected.any((r) => r.clientId == f.clientId))])
                 if (!dismissedNow.containsKey(r.clientId)) r,
             ],
-      localChecked: const {},
-      online: true,
       syncFailing: _failing(k),
     );
-    _clearWaiters();
-    unawaited(refreshManifest());
+    now._clearWaiters();
+    unawaited(now.refreshManifest());
   }
 
   /// What the notice says about a saved scan the server answered [a]: the name and place shown at the door come from the saved scan.
@@ -561,11 +640,14 @@ class CheckinController extends Notifier<CheckinState> {
       // What the card shows now, kept on the device (never uploaded) for the notice if the server does not accept the scan
       if (t != null) '_shown': {'name': t.holderName, 'seat': t.seat, 'seatMy': t.seatMy},
     };
-    final pending = [...state.pending, item];
-    final local = {...state.localChecked, ticketId: at};
-    await _savePending(pending);
-    await _saveLocal(local);
-    state = state.copyWith(pending: pending, localChecked: local);
+    // Read-modify-write of the current state, with no await between (a sync finishing meanwhile cannot drop this scan
+    // or bring its uploaded batch back), then saved; a failed save shows the banner and is written again later
+    final answered = _answeredOf(_eventId);
+    state = state.copyWith(
+      pending: [for (final s in state.pending) if (!answered.contains(s['clientId'])) s, item],
+      localChecked: {...state.localChecked, ticketId: at},
+    );
+    await _persistQueue(ref.read(prefsProvider), _keysOf(_eventId));
     return ScanOutcome(
       result: 'ACCEPTED',
       ticket: t == null ? null : _ticketFromManifest(t, checkedAt: at),
