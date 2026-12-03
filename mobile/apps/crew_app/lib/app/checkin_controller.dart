@@ -236,7 +236,8 @@ class CheckinController extends Notifier<CheckinState> {
     }
   }
 
-  Future<void> _saveRejected(List<RejectedScan> rejected) => rejected.isEmpty
+  /// False (or an error) when storage did not take it: SharedPreferences mostly reports a failed write by returning false.
+  Future<bool> _saveRejected(List<RejectedScan> rejected) => rejected.isEmpty
       ? ref.read(prefsProvider).remove(_rejectedKey)
       : ref.read(prefsProvider).setString(_rejectedKey, jsonEncode([for (final r in rejected) r.toJson()]));
 
@@ -307,15 +308,22 @@ class CheckinController extends Notifier<CheckinState> {
     // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between
     // Storage is the truth: dismissed scans are gone from it, so they never come back, and a new one is added to it
     final stored = _readRejected(ref.read(prefsProvider).getString(_rejectedKey));
-    final known = {...stored.map((r) => r.clientId), ...state.rejected.map((r) => r.clientId)};
+    final storedIds = stored.map((r) => r.clientId).toSet();
+    // Ones held only in memory (an earlier save failed) are written now too, so none is lost when the state is re-read below
+    final unsaved = [for (final r in state.rejected) if (!storedIds.contains(r.clientId)) r];
+    final known = {...storedIds, ...unsaved.map((r) => r.clientId)};
     final fresh = [
       for (final s in batch)
         if (s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
     ];
-    if (fresh.isNotEmpty) {
+    if (fresh.isNotEmpty || unsaved.isNotEmpty) {
+      bool saved;
       try {
-        await _saveRejected([...stored, ...fresh]);
+        saved = await _saveRejected([...stored, ...unsaved, ...fresh]);
       } catch (_) {
+        saved = false;
+      }
+      if (!saved) {
         // Nowhere to keep them: the queue stays (the next sync tries again), staff see them now and are told syncing is failing
         state = state.copyWith(rejected: [...state.rejected, ...fresh], syncFailing: true);
         return;

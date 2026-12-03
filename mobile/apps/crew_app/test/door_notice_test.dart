@@ -64,6 +64,9 @@ class RecordingPrefs implements SharedPreferences {
   final SharedPreferences inner;
   final writes = <String>[];
   final failOn = <String>{};
+
+  /// Keys whose writes report failure the way SharedPreferences mostly does: by returning false, not throwing.
+  final falseOn = <String>{};
   Future<void> Function(String key)? beforeSet;
   @override
   String? getString(String key) => inner.getString(key);
@@ -73,6 +76,7 @@ class RecordingPrefs implements SharedPreferences {
   Future<bool> setString(String key, String value) {
     writes.add(key);
     if (failOn.contains(key)) return Future.error(Exception('disk full'));
+    if (falseOn.contains(key)) return Future.value(false);
     final hold = beforeSet;
     if (hold == null) return inner.setString(key, value);
     return hold(key).then((_) => inner.setString(key, value));
@@ -687,5 +691,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Could not save the sync results'), findsNothing);
     expect(c.read(checkinProvider).pending, isEmpty);
+    expect(c.read(checkinProvider).rejected, hasLength(1), reason: 'the rejection held only in memory is not lost');
+    expect(jsonDecode(rec.getString(_rejectedKey)!) as List, hasLength(1), reason: 'and it is now stored');
+    expect(_notice, findsOneWidget);
+  });
+
+  testWidgets('a save that reports false counts as failed: the queue stays and the rejection is kept', (tester) async {
+    late RecordingPrefs rec;
+    final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+    await loadList(tester, c);
+    api.offline = true;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    api.offline = false;
+    c.read(checkinProvider.notifier).dismissResult();
+    rec.falseOn.add(_rejectedKey);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).pending, hasLength(1), reason: 'the queue is kept');
+    expect(c.read(checkinProvider).syncFailing, isTrue);
+    expect(c.read(checkinProvider).rejected, hasLength(1));
+    expect(find.textContaining('Could not save the sync results'), findsOneWidget);
+    rec.falseOn.clear();
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).pending, isEmpty);
+    expect(c.read(checkinProvider).rejected, hasLength(1));
+    expect(jsonDecode(rec.getString(_rejectedKey)!) as List, hasLength(1));
   });
 }
