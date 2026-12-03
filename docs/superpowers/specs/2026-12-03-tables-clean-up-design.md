@@ -1,6 +1,6 @@
 # Clean-up after the two table projects — design
 
-Date: 2026-12-03. Status: approved by the owner; build in progress.
+Date: 2026-12-03. Status: approved and built (on dev; prod when the owner asks).
 
 Table seating and sharing a table's tickets are live. This pass closes the leftovers recorded in those two
 designs ("Known and left for later"). One small new setting (the cut-off below); otherwise no new features.
@@ -117,3 +117,46 @@ only; no real texts.
 ## Left to the builder
 
 Names beyond those above, the editor's drag details, the notice's layout, how the unreliable test is hunted.
+
+## Built: what changed during the build
+
+Plan: `docs/superpowers/plans/2026-12-03-tables-clean-up.md`. Screenshots: `docs/design/tables-clean-up/`
+(English and Myanmar; the outdated send-screen shots in `docs/design/table-ticket-sharing/` were replaced).
+
+Changes and additions against the design above:
+- **New events keep their ticket settings.** A cut-off (and the two passing-on settings) chosen on the create form
+  were silently dropped by the server; create now saves all three.
+- **Door app, beyond the notice.** Review of the notice led into the door app's saving and upload code. Fixed there:
+  a rejected scan lost when the phone failed to save it; fine scans re-sent after a failed save; a dismissed notice
+  returning after a crash; one event's data written into another event's storage when staff switch event during an
+  upload; the same batch uploaded twice after switching away and back; an offline check-in dropped when accepted
+  while an earlier batch finished uploading (older fault); failed saves now show the "could not save" banner and
+  are retried; an upload gives up after 60 seconds. The valid/invalid decision, the queue item and the upload body
+  are unchanged. This goes past "the queue is untouched" in the design: the designer's call, told to the owner.
+- **Door app, typed codes.** Tapping outside the code field (for example on a result card) took the typing focus
+  away and later typed or wedge-scanned codes were silently lost (older fault). The field now gets its focus back
+  after a card closes or the notice is dismissed, when staff had been using it.
+- **Buyer app** decides "changes are closed" from the server's answer, not the phone clock, when the server gives one.
+- **Run-through fixes:** large-text layout in the buyer and organizer apps; Change name sheet (error clears while
+  typing, unchanged name just closes); map editor (real seat total during an overlap, overlap message in the
+  portal's language, problems box below the map, a table name with a double quote no longer sticks the drag);
+  the refund notice to a host says that sent places are no longer valid; the "more than owed" message shows the
+  amount owed.
+- The shared whole-table list has 36 cases. The wording sheet gained the new strings; three older phrases were
+  aligned between portal and apps.
+- **The unreliable test** did not reappear in eight loaded runs; the hunt stopped there. During the final checks one
+  run showed 2 failures while another process was using the same local database; a rerun on the same code was clean.
+
+## Known and left for later
+
+- People on the OLD buyer app lose the rename button after the cut-off on an event that uses it (the new app
+  keeps it). The cut-off is off by default.
+- Door: the notice waits for a gap between scans; if the connection drops right after an upload, the same ticket
+  can be accepted offline once more (shown later as "already checked in"); a code typed in the instant after
+  tapping outside the field while a result card is showing is still lost; with a screen reader on the web version
+  the code field loses focus after each typed scan; a device's typed name sometimes shows as "Crew device".
+- Payouts page: lines and total can differ for a moment if a payment is recorded while the page loads.
+- The map editor's drag and the door fixes were walked in a browser, not on real phones or handheld scanners.
+- New Myanmar wording (cut-off hint, overlap message, refund sentence, door notice) is the builders' draft, in
+  `docs/i18n/seating-my-review.csv` for review.
+- Installed apps need new builds to get any of the app changes.
