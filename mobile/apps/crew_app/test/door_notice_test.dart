@@ -464,6 +464,41 @@ void main() {
     });
   });
 
+  group('the keyboard scanner after the notice', () {
+    bool manualFocused(WidgetTester tester) =>
+        tester.widget<EditableText>(find.descendant(of: find.byKey(const Key('manualInput')), matching: find.byType(EditableText))).focusNode.hasFocus;
+
+    testWidgets('the manual input gets its focus back once the notice is dismissed', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isTrue);
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsOneWidget);
+      expect(manualFocused(tester), isFalse, reason: 'nothing under the notice takes keys');
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isTrue, reason: 'a keyboard scanner types into it again');
+      // and it scans
+      await tester.enterText(find.byKey(const Key('manualInput')), 'void.qr');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.runAsync(pumpEventQueueFor);
+      await tester.pumpAndSettle();
+      expect(api.scans, isNotEmpty);
+    });
+
+    testWidgets('focus is not forced onto the input when it did not have it', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      expect(manualFocused(tester), isFalse);
+      await acceptThenSync(tester, api, c, qr);
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isFalse);
+    });
+  });
+
   group('it survives a restart', () {
     testWidgets('shown again after a restart; gone once dismissed', (tester) async {
       final (api, c, qr) = await pumpDevice(tester);

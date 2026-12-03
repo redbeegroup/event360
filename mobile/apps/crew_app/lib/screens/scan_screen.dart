@@ -29,6 +29,21 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   /// Whether this screen is holding the door notice back because its result card is on screen.
   bool _holding = false;
+
+  /// The manual input had focus when the door notice came up (the notice takes it): it gets it back once dismissed,
+  /// so a keyboard-wedge scanner keeps typing into it.
+  bool _refocusAfterNotice = false;
+
+  void _onNoticeDue(bool? was, bool due) {
+    if (due && was != true) {
+      _refocusAfterNotice = _focus.hasFocus;
+    } else if (!due && was == true && _refocusAfterNotice) {
+      _refocusAfterNotice = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
   CheckinController? _ctrl;
 
   /// The notice waits only while a result card is ACTUALLY visible here: its card is shown (the lookup screen clears the card it showed in its own dialog).
@@ -83,6 +98,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     final lang = ref.watch(langProvider);
     final session = ref.watch(sessionProvider);
     final st = ref.watch(checkinProvider);
+    ref.listen(checkinProvider.select((s) => s.noticeDue), _onNoticeDue);
     final event = session?.event;
     if (event == null) return const SizedBox.shrink();
     final last = st.last;
