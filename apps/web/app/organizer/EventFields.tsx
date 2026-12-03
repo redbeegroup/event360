@@ -1,5 +1,6 @@
 import type { CategoryDto, EventDto } from '../lib/types';
 import { pick, toLocalInput } from '../lib/i18n';
+import { PlaceCutoffField } from './PlaceCutoffField';
 
 type Tr = Awaited<ReturnType<typeof import('../lib/i18n').t>>;
 
@@ -100,6 +101,7 @@ export function EventFields({ tr, categories, event }: { tr: Tr; categories: Cat
           <label>{tr.transferCutoff}</label>
           <input name="transferCutoffHours" type="number" min={0} max={168} defaultValue={e?.transferCutoffHours ?? 2} />
         </div>
+        <PlaceCutoffField hours={e?.placeChangesCloseHours ?? null} labels={{ on: tr.tcCloseChanges, hours: tr.tcCloseChangesHours, hint: tr.tcCloseChangesHint }} />
       </div>
       <div className="field">
         <label>{tr.coverImage}</label>

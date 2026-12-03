@@ -19,6 +19,8 @@ interface Summary {
   eventsNetMmk: number;
   reconciled: boolean;
   events: { eventId: string; title: string; grossMmk: number; discountMmk: number; commissionMmk: number; refundsMmk: number; netMmk: number }[];
+  /** One per payment made to Event 360, newest first. Missing on an older API: only receivedMmk is known. */
+  received?: { id: string; receivedAt: string; amountMmk: number; reference: string }[];
   payouts: { id: string; amountMmk: number; paidAt: string; method: string; reference: string | null; note: string | null; voidedAt: string | null; voidReason: string | null }[];
 }
 
@@ -31,6 +33,12 @@ export default async function PayoutsPage({ params, searchParams }: { params: Pr
   const s = await api<Summary>(`/organizations/${orgId}/payouts/summary`);
   const money = (n: number) => fmtMmk(n, tr.lang);
   const owing = s.owedMmk < 0;
+  // One history, newest first: payouts from Event 360 and payments to it (an older API without `received` keeps the total row)
+  const lines = [
+    ...s.payouts.map((p) => ({ kind: 'payout' as const, at: p.paidAt, p })),
+    ...(s.received ?? []).map((r) => ({ kind: 'received' as const, at: r.receivedAt, r })),
+  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  const totalRowOnly = s.received === undefined && (s.receivedMmk ?? 0) > 0;
   return (
     <>
       <PageHeader
@@ -94,29 +102,37 @@ export default async function PayoutsPage({ params, searchParams }: { params: Pr
 
       <h2>{tr.pyHistory}</h2>
       <div className="table-card">
-        {s.payouts.length === 0 && (s.receivedMmk ?? 0) === 0 ? (
+        {lines.length === 0 && !totalRowOnly ? (
           <p className="muted">{tr.pyNone}</p>
         ) : (
           <table>
             <thead><tr><th>{tr.pyDate}</th><th>{tr.pyAmount}</th><th>{tr.pyMethod}</th><th>{tr.pyReference}</th><th>{tr.note}</th></tr></thead>
             <tbody>
-              {s.payouts.map((p) => (
-                <tr key={p.id}>
-                  <td className={p.voidedAt ? 'struck' : undefined}>{fmtDate(p.paidAt, tr.lang)}</td>
-                  <td className={p.voidedAt ? 'struck' : undefined}>{money(p.amountMmk)}</td>
-                  <td className={p.voidedAt ? 'struck' : undefined}>{String((tr as Record<string, unknown>)[`pyMethod${p.method}`] ?? p.method)}</td>
-                  <td className={p.voidedAt ? 'struck' : undefined}>{p.reference ?? ''}</td>
+              {lines.map((l) => l.kind === 'received' ? (
+                <tr key={`r-${l.r.id}`} data-testid={`received-row-${l.r.id}`}>
+                  <td>{fmtDate(l.r.receivedAt, tr.lang)}</td>
+                  <td>{money(l.r.amountMmk)}</td>
+                  <td>{tr.tbPaymentToE360}</td>
+                  <td>{l.r.reference}</td>
+                  <td />
+                </tr>
+              ) : (
+                <tr key={l.p.id}>
+                  <td className={l.p.voidedAt ? 'struck' : undefined}>{fmtDate(l.p.paidAt, tr.lang)}</td>
+                  <td className={l.p.voidedAt ? 'struck' : undefined}>{money(l.p.amountMmk)}</td>
+                  <td className={l.p.voidedAt ? 'struck' : undefined}>{String((tr as Record<string, unknown>)[`pyMethod${l.p.method}`] ?? l.p.method)}</td>
+                  <td className={l.p.voidedAt ? 'struck' : undefined}>{l.p.reference ?? ''}</td>
                   <td>
-                    <span className={p.voidedAt ? 'struck' : undefined}>{p.note ?? ''}</span>
-                    {p.voidedAt && (
+                    <span className={l.p.voidedAt ? 'struck' : undefined}>{l.p.note ?? ''}</span>
+                    {l.p.voidedAt && (
                       <div className="error-text small">
-                        <span className="badge REJECTED">{tr.pyVoided}</span> {fmtDate(p.voidedAt, tr.lang)} · {tr.pyVoidedReason}: {p.voidReason}
+                        <span className="badge REJECTED">{tr.pyVoided}</span> {fmtDate(l.p.voidedAt, tr.lang)} · {tr.pyVoidedReason}: {l.p.voidReason}
                       </div>
                     )}
                   </td>
                 </tr>
               ))}
-              {(s.receivedMmk ?? 0) > 0 && (
+              {totalRowOnly && (
                 <tr data-testid="received-row">
                   <td>—</td>
                   <td>{money(s.receivedMmk!)}</td>

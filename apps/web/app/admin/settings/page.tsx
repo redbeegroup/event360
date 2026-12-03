@@ -17,6 +17,8 @@ interface SmsView {
   waitlistSms: boolean;
   /** 0-3; missing on an older API means 2. */
   sharePlaceTexts?: number;
+  /** 0-5000 for the whole platform; missing on an older API. */
+  platformPlaceTextsDaily?: number;
   otpTemplate: string;
   canStoreSecrets: boolean;
   balance: { balance: number; currency: string } | null;
@@ -125,14 +127,23 @@ export default async function SettingsPage() {
           <label className="check"><input type="checkbox" name="testMode" defaultChecked={sms.testMode} /> {tr.smsTestModeLabel}</label>
           <label className="check"><input type="checkbox" name="waitlistSms" defaultChecked={sms.waitlistSms !== false} /> {tr.smsWaitlistLabel}</label>
           {sms.sharePlaceTexts !== undefined && (
+          <>
             <div className="field">
               <label htmlFor="sharePlaceTexts">{tr.shTextsPerPlace}</label>
               <select id="sharePlaceTexts" name="sharePlaceTexts" style={{ maxWidth: 120 }} defaultValue={String(sms.sharePlaceTexts)}>
                 {[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
               <small className="muted" style={{ display: "block" }}>{tr.shTextsPerPlaceHint}</small>
-              <small className="muted" style={{ display: "block" }}>{tr.shTextLimits}</small>
             </div>
+            {sms.platformPlaceTextsDaily !== undefined && (
+            <div className="field">
+              <label htmlFor="platformPlaceTextsDaily">{tr.tcPlatformTextsDaily}</label>
+              <input id="platformPlaceTextsDaily" name="platformPlaceTextsDaily" type="number" min={0} max={5000} step={1} style={{ maxWidth: 120 }} defaultValue={sms.platformPlaceTextsDaily} />
+              <small className="muted" style={{ display: "block" }}>{tr.tcPlatformTextsDailyHint}</small>
+            </div>
+            )}
+            <small className="muted" style={{ display: "block" }}>{tr.shTextLimits}</small>
+          </>
           )}
         </ActionForm>
       </div>

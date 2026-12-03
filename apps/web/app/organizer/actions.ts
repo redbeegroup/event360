@@ -58,7 +58,8 @@ function eventPayload(fd: FormData, coverImageKey?: string) {
     ...Object.fromEntries(PRACTICAL.map((k) => [k, str(fd, k) ?? ''])),
     ...(age ? { ageMin: Number(age) } : {}),
     ...(fd.has('transferSettings')
-      ? { transfersEnabled: fd.get('transfersEnabled') === 'on', transferCutoffHours: Number(str(fd, 'transferCutoffHours') ?? 2) }
+      ? { transfersEnabled: fd.get('transfersEnabled') === 'on', transferCutoffHours: Number(str(fd, 'transferCutoffHours') ?? 2),
+          placeChangesCloseHours: fd.get('placeChangesClose') === 'on' ? Number(str(fd, 'placeChangesCloseHours') ?? 24) : null }
       : {}),
     ...(venueName
       ? {
@@ -122,6 +123,8 @@ async function changedPayload(orgId: string, id: string, fd: FormData, coverImag
       if (v !== stored[k]) out[k] = v;
       continue;
     }
+    // off is null; an event that never had it has no key, so unticked and never set is not a change
+    if (k === 'placeChangesCloseHours') { if (v !== (stored[k] ?? null)) out[k] = v; continue; }
     if (typeof v === 'number') { if (v !== stored[k]) out[k] = v; continue; }
     if (blank(v) !== blank(stored[k])) out[k] = v;
   }

@@ -69,6 +69,8 @@ export interface EventDto {
   refundPolicyMy?: string | null;
   transfersEnabled?: boolean;
   transferCutoffHours?: number;
+  /** Whole hours before the start when take-back and send-to-someone-else close; missing = off. */
+  placeChangesCloseHours?: number | null;
   sessions?: {
     id: string; title: string; titleMy: string | null; description: string | null; descriptionMy: string | null; location: string | null; startsAt: string; endsAt: string;
     // Conference guide only (switch on)
