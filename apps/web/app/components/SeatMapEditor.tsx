@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { FormState } from '../actions';
 import { expandSeats, SEAT_SPACING, TABLE_MAX_PLACES, TABLE_MIN_PLACES, TABLE_PLACE_GAP, validateLayout, type Layout, type LayoutRow, type LayoutSection, type LayoutTable, type SeatAttr, type TableShape } from '../lib/seat-layout';
-import { moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../lib/table-drag';
+import { canUndoMove, moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../lib/table-drag';
 import { SeatMapView } from './SeatMapView';
 
 type Labels = Record<string, string>;
@@ -160,35 +160,57 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   // Dragging a table in the preview: where it started (for Cancel) and the table moved last (for "Undo move")
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const dragFrom = useRef<{ tableKey: string; x: number; y: number } | null>(null);
+  const dragFrom = useRef<{ tableKey: string; x: number; y: number; wasDirty: boolean } | null>(null);
+  // Pointer moves arrive faster than the map can be redrawn: keep the latest one and apply it once per frame
+  const pendingMove = useRef<{ tableKey: string; p: { x: number; y: number } } | null>(null);
+  const frame = useRef(0);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => () => { if (frame.current) cancelAnimationFrame(frame.current); }, []);
   // True while a table is being dragged. Nothing above the map may change height meanwhile (the map would move under
   // the pointer), so the problem list is shown over the map until the table is dropped.
   const [dragging, setDragging] = useState(false);
-  const [lastMove, setLastMove] = useState<{ tableKey: string; x: number; y: number } | null>(null);
+  const [lastMove, setLastMove] = useState<{ tableKey: string; x: number; y: number; after: string } | null>(null);
   const onTableDrag = (tableKey: string, p: { x: number; y: number }, phase: 'move' | 'end' | 'cancel') => {
     if (!dragFrom.current || dragFrom.current.tableKey !== tableKey) {
       const at = tablePosition(layoutRef.current, tableKey);
       if (!at) return;
-      dragFrom.current = { tableKey, ...at };
+      dragFrom.current = { tableKey, ...at, wasDirty: dirtyRef.current };
     }
     const from = dragFrom.current;
     if (phase === 'move') {
-      setLayout((prev) => moveTable(prev, tableKey, p));
-      setDirty(true);
+      pendingMove.current = { tableKey, p };
       setDragging(true);
+      if (!frame.current) {
+        frame.current = requestAnimationFrame(() => {
+          frame.current = 0;
+          const m = pendingMove.current;
+          pendingMove.current = null;
+          if (!m) return;
+          setLayout((prev) => moveTable(prev, m.tableKey, m.p));
+          setDirty(true);
+        });
+      }
       return;
     }
+    if (frame.current) cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    pendingMove.current = null;
     dragFrom.current = null;
     setDragging(false);
     setResult(null);
     if (phase === 'cancel') {
       setLayout((prev) => undoMove(prev, from));
+      setDirty(from.wasDirty);
       return;
     }
     const final = moveTable(layoutRef.current, tableKey, p);
     const at = tablePosition(final, tableKey)!;
     setLayout(final);
-    if (at.x !== from.x || at.y !== from.y) setLastMove(from);
+    if (at.x !== from.x || at.y !== from.y) {
+      setDirty(true);
+      setLastMove({ tableKey, x: from.x, y: from.y, after: JSON.stringify(final) });
+    } else setDirty(from.wasDirty);
   };
   const undoLastMove = () => {
     if (!lastMove) return;
@@ -197,7 +219,8 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     setDirty(true);
     setResult(null);
   };
-  const canUndoMove = !!lastMove && !!tablePosition(layout, lastMove.tableKey);
+  // "Undo move" applies to the last drag only while nothing else has changed the map since
+  const canUndo = useMemo(() => !!lastMove && !dragging && canUndoMove(layout, lastMove), [lastMove, layout, dragging]);
 
   const edit = (fn: (l: Layout) => void) => {
     setLayout((prev) => {
@@ -614,7 +637,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
           </div>
           <div className="row" style={{ margin: '8px 0' }}>
             <span className="muted small">{L.tcDragHint}</span>
-            <button type="button" className="secondary" disabled={!canUndoMove} onClick={undoLastMove}>{L.tcUndoMove}</button>
+            <button type="button" className="secondary" disabled={!canUndo} onClick={undoLastMove}>{L.tcUndoMove}</button>
           </div>
           <div className="row muted small">
             <span style={{ color: '#d97706' }}>● {L.smRestricted}</span>
@@ -628,7 +651,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
                 {problems.map((p) => <div key={p}>{p}</div>)}
               </div>
             )}
-            <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={onTableDrag} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={check.ok || liveOverlap ? onTableDrag : undefined} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
             </div>
           )}
         </div>

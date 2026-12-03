@@ -35,12 +35,15 @@ export function tablePosition(l: Layout, tableKey: string): { x: number; y: numb
  * kept so that every place of the table stays inside the canvas. Returns a copy; the input is not changed.
  */
 export function moveTable(l: Layout, tableKey: string, to: { x: number; y: number }): Layout {
+  if (![to.x, to.y, l.width, l.height].every(Number.isFinite)) return l;
   const out = clone(l);
   const f = find(out, tableKey);
   if (!f) return out;
-  // How far the table's places reach from its centre, in layout coordinates (the same wherever the table sits)
-  const centre = expandTables(l).find((t) => t.key === tableKey);
-  const seats = expandSeats(l).filter((s) => s.tableKey === tableKey);
+  // How far the table's places reach from its centre, in layout coordinates (the same wherever the table sits).
+  // Measured on a one-table layout: the whole map need not be expanded for every pointer move.
+  const one: Layout = { ...l, sections: [{ ...f.sec, tables: [f.t] }] };
+  const centre = expandTables(one)[0];
+  const seats = expandSeats(one);
   let loX = 0, hiX = 0, loY = 0, hiY = 0;
   if (centre && seats.length) {
     loX = Math.min(...seats.map((s) => s.x - centre.cx));
@@ -53,6 +56,7 @@ export function moveTable(l: Layout, tableKey: string, to: { x: number; y: numbe
   const cx = clamp(to.x, m - loX, l.width - m - hiX);
   const cy = clamp(to.y, m - loY, l.height - m - hiY);
   const local = rot(cx - f.sec.x, cy - f.sec.y, -(f.sec.rotation ?? 0));
+  if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) return l;
   f.t.x = Math.round(local.x);
   f.t.y = Math.round(local.y);
   return out;
@@ -67,6 +71,14 @@ export function undoMove(l: Layout, last: { tableKey: string; x: number; y: numb
     f.t.y = last.y;
   }
   return out;
+}
+
+/**
+ * "Undo move" is offered only while the map is exactly as that drag left it: `after` is the layout (as JSON) right after
+ * the drop, so any other edit (typing, adding or removing a table, a section change, an import) turns it off.
+ */
+export function canUndoMove(l: Layout, last: { tableKey: string; x: number; y: number; after: string }): boolean {
+  return tablePosition(l, last.tableKey) !== null && JSON.stringify(l) === last.after;
 }
 
 const OVERLAP = /^Section "([^"]*)": tables "([^"]*)" and "([^"]*)" overlap$/;

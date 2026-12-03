@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as api from '../src/modules/seating/layout';
 import * as web from '../../web/app/lib/seat-layout';
-import { moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../../web/app/lib/table-drag';
+import { canUndoMove, moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../../web/app/lib/table-drag';
 
 const ballroom = () => JSON.parse(readFileSync(join(__dirname, '../src/modules/seating/__fixtures__/ballroom.json'), 'utf8'));
 const problemsOf = (l: unknown) => {
@@ -77,5 +77,52 @@ describe('dragging a table (maths)', () => {
     const undone = undoMove(moved, { tableKey: 'T:3', ...before });
     expect(undone).toEqual(l);
     expect(undoMove(l, { tableKey: 'T:99', x: 1, y: 1 })).toEqual(l); // table gone: nothing happens
+  });
+
+  it('a move that is not finite changes nothing', () => {
+    const l = ballroom();
+    const copy = JSON.parse(JSON.stringify(l));
+    for (const to of [{ x: NaN, y: 10 }, { x: 10, y: Infinity }, { x: -Infinity, y: NaN }]) {
+      const r = moveTable(l, 'T:1', to);
+      expect(r).toEqual(copy);
+      expect(JSON.stringify(r)).not.toContain('null');
+    }
+    const bad = { ...l, width: NaN };
+    expect(moveTable(bad, 'T:1', { x: 10, y: 10 })).toEqual(bad);
+  });
+
+  describe('undo only applies to the last drag while nothing else changed', () => {
+    const dragged = () => {
+      const l = ballroom();
+      const from = tablePosition(l, 'T:3')!;
+      const moved = moveTable(l, 'T:3', { x: 700, y: 800 });
+      return { moved, last: { tableKey: 'T:3', ...from, after: JSON.stringify(moved) } };
+    };
+    it('is available right after the drag', () => {
+      const { moved, last } = dragged();
+      expect(canUndoMove(moved, last)).toBe(true);
+    });
+    it('drag, then type a position: disabled', () => {
+      const { moved, last } = dragged();
+      const typed = JSON.parse(JSON.stringify(moved));
+      typed.sections.find((s: any) => s.key === 'T').tables.find((t: any) => t.label === '3').x += 5;
+      expect(canUndoMove(typed, last)).toBe(false);
+    });
+    it('drag, remove the table, add one with the same label: disabled', () => {
+      const { moved, last } = dragged();
+      const e = JSON.parse(JSON.stringify(moved));
+      const sec = e.sections.find((s: any) => s.key === 'T');
+      const old = sec.tables.find((t: any) => t.label === '3');
+      sec.tables = sec.tables.filter((t: any) => t.label !== '3');
+      expect(canUndoMove(e, last)).toBe(false);
+      sec.tables.push({ label: '3', shape: 'ROUND', places: 4, x: old.x, y: old.y });
+      expect(canUndoMove(e, last)).toBe(false);
+    });
+    it('drag, rotate the section: disabled', () => {
+      const { moved, last } = dragged();
+      const r = JSON.parse(JSON.stringify(moved));
+      r.sections.find((s: any) => s.key === 'T').rotation = 30;
+      expect(canUndoMove(r, last)).toBe(false);
+    });
   });
 });

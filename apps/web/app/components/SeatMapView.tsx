@@ -229,6 +229,24 @@ export function SeatMapView({
     if (g.kind === 'table' && g.moved) onTableDragRef.current?.(g.key, lastTableP.current, 'cancel');
   };
 
+  /** Set when Escape ended a drag: the rest of that press (move, release, click) must do nothing. */
+  const escaped = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || gesture.current.kind !== 'table') return;
+      cancelTableDrag();
+      gesture.current = { kind: 'none' };
+      escaped.current = true;
+      suppressClick.current = true;
+      for (const id of pointers.current.keys()) {
+        try { svgRef.current?.releasePointerCapture(id); } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType !== 'touch' && e.button !== 0) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -300,6 +318,10 @@ export function SeatMapView({
   const endPointer = (e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.delete(e.pointerId);
+    if (escaped.current && pointers.current.size === 0) {
+      escaped.current = false;
+      setTimeout(() => (suppressClick.current = false), 60);
+    }
     const g = gesture.current;
     if (g.kind === 'pinch') {
       // Stay in 'pinch' until every finger is up, so the trailing lift cannot start a pan or a click.
