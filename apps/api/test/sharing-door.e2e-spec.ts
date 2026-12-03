@@ -858,6 +858,27 @@ run("Sharing: door and organizer views", () => {
       expect(await ids(q)).toContain(T.places[1]);
   });
 
+  it("door search finds an ordinary ticket by three digits that start with 0", async () => {
+    // The numbers the suites use carry the process id; one run in ten has it start with 0, which is how this showed
+    const free = await ctx.freeEvent(4);
+    const B = await ctx.login(`097012${uniquePhone().slice(-6)}`);
+    await ctx.http
+      .post(`/v1/events/${free.eventId}/registrations`)
+      .set(B.h)
+      .send({ ticketTypeId: free.ttId, quantity: 1 })
+      .expect(201);
+    const [bt] = await ctx.prisma.ticket.findMany({
+      where: { holderUserId: B.user.id, ticketType: { eventId: free.eventId } },
+    });
+    const ids = async (q: string) => (await search(free.eventId, q)).map((x) => x.id as string);
+    expect(await ids("012")).toContain(bt.id);
+    expect(await ids("7012")).toContain(bt.id);
+    // The local form of the whole start still works (the stored number has no leading 0)
+    expect(await ids("09701")).toContain(bt.id);
+    // Two digits are still too few
+    expect(await ids("01")).not.toContain(bt.id);
+  });
+
   it("an offline manual check-in recorded before the place changed hands is not applied", async () => {
     const T = await ctx.tableEvent();
     const G = await ctx.login();

@@ -492,8 +492,10 @@ export class CheckinService {
   async search(eventId: string, q: string, guide: boolean) {
     const term = q.trim();
     if (term.length < 2) return [];
-    let digits = term.replace(/\D/g, '');
-    if (digits.startsWith('0')) digits = digits.slice(1);
+    // Stored numbers are "+959…": a query in the local form ("09…") matches without its leading 0. The digits as
+    // typed are tried too, so a piece from inside a number that happens to start with 0 ("012") is still found.
+    const typed = term.replace(/\D/g, '');
+    const digits = typed.startsWith('0') ? typed.slice(1) : typed;
     const code = /^[0-9a-f-]{4,}$/i.test(term) ? term.toLowerCase() : null;
     // A holder who got the place through a host (hosted now, or given away fully to them): the organizer and the
     // door already see the first and the last four digits, so any other piece of digits would let staff rebuild the
@@ -510,7 +512,8 @@ export class CheckinService {
         u.display_name ILIKE ${'%' + term + '%'}
         OR t.guest_name ILIKE ${'%' + term + '%'}
         OR t.share_name ILIKE ${'%' + term + '%'}
-        OR (${digits.length >= 3} AND u.phone LIKE ${'%' + digits + '%'} AND NOT ${CAME_THROUGH_HOST_SQL(Prisma.raw('t'))})
+        OR (((${digits.length >= 3} AND u.phone LIKE ${'%' + digits + '%'}) OR (${typed.length >= 3} AND u.phone LIKE ${'%' + typed + '%'}))
+            AND NOT ${CAME_THROUGH_HOST_SQL(Prisma.raw('t'))})
         OR (${full !== null || last4 !== null} AND ${CAME_THROUGH_HOST_SQL(Prisma.raw('t'))}
             AND (u.phone = ${full ?? ''} OR (${last4 !== null} AND RIGHT(u.phone, 4) = ${last4 ?? ''})))
         OR (${code !== null} AND t.id::text LIKE ${(code ?? '') + '%'})
