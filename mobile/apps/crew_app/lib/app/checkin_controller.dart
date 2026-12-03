@@ -219,6 +219,7 @@ class CheckinController extends Notifier<CheckinState> {
           ? const {}
           : (jsonDecode(rawLocal) as Map<String, dynamic>).map((k, v) => MapEntry(k, DateTime.parse(v as String))),
     );
+    _recordUnqueuedMarks(p, eventId, initial);
     if (ref.read(autoSyncProvider)) {
       _timers.add(Timer.periodic(const Duration(seconds: 20), (_) => refresh()));
       _timers.add(Timer.periodic(const Duration(minutes: 2), (_) => refreshManifest()));
@@ -233,6 +234,17 @@ class CheckinController extends Notifier<CheckinState> {
       }
     });
     return initial;
+  }
+
+  /// A mark whose scan is not in the queue and that is not recorded as uploaded (its record never reached the disk, or
+  /// cannot be read) was uploaded in an earlier run: it is recorded as such, so the first list fetched in this run
+  /// clears it. A mark whose scan is still queued is left alone (a mark's time is its scan's time).
+  static void _recordUnqueuedMarks(SharedPreferences p, String eventId, CheckinState st) {
+    final queued = {for (final s in st.pending) s['scannedAt']};
+    final uploaded = _keptOf(p, eventId);
+    for (final e in st.localChecked.entries) {
+      if (!queued.contains(e.value.toUtc().toIso8601String()) && uploaded[e.key]?.at != e.value) uploaded[e.key] = (at: e.value, answer: 0);
+    }
   }
 
   Event360Api get _api => ref.read(apiProvider);
@@ -289,8 +301,9 @@ class CheckinController extends Notifier<CheckinState> {
   bool _fetchingList = false, _syncing = false;
   int _syncEpoch = 0;
 
-  /// When the newest list fetched in this run was generated (a list read back from disk is not compared: a device clock or fixture can differ).
-  DateTime? _fetchedAt;
+  /// Per event, when the newest list saved in this run was generated (server time), whichever controller saved it: an
+  /// older one arriving late never replaces it. A list read back from disk is not compared (a fixture can differ).
+  static final _newestList = <String, DateTime>{};
 
   /// Downloads the ticket list + key for offline use. One fetch at a time, none while a sync runs, and a list
   /// fetched before a sync finished (or older than the one held) never replaces the saved one.
@@ -305,12 +318,16 @@ class CheckinController extends Notifier<CheckinState> {
     final follows = _answers[eventId] ?? 0; // the uploads this fetch follows
     try {
       final m = await _api.crewManifest(eventId).timeout(manifestTimeout);
-      if (epoch != _syncEpoch || (_fetchedAt != null && m.generatedAt.isBefore(_fetchedAt!))) return;
-      _fetchedAt = m.generatedAt;
+      // Saved only by a controller still open for the event it was fetched for, and never over a newer list
+      bool live() => ref.mounted && ref.read(sessionProvider)?.event?.id == eventId;
+      if (!live()) return;
+      final newest = _newestList[eventId];
+      if (epoch != _syncEpoch || (newest != null && m.generatedAt.isBefore(newest))) return;
+      _newestList[eventId] = m.generatedAt;
       final p = ref.read(prefsProvider);
-      final saved = await p.setString(_manifestKey, jsonEncode(m.toJson()));
-      if (!ref.mounted) return;
-      if (!saved || ref.read(sessionProvider)?.event?.id != eventId) {
+      final saved = await p.setString('crew_manifest_$eventId', jsonEncode(m.toJson()));
+      if (!live()) return;
+      if (!saved) {
         state = state.copyWith(manifest: m, online: true); // as before; marks are cleared only with a list on the disk
         return;
       }
@@ -398,6 +415,7 @@ class CheckinController extends Notifier<CheckinState> {
     _current.clear();
     _answers.clear();
     _kept.clear();
+    _newestList.clear();
   }
 
   /// Per event, how many uploads have answered in this run. A list clears the kept marks of the uploads that answered
@@ -814,6 +832,8 @@ class CheckinController extends Notifier<CheckinState> {
   /// Undo needs the server (it's the source of truth across gates).
   Future<CrewTicket> undo(String ticketId) async {
     final t = await _api.crewUndo(_eventId, ticketId);
+    // A list fetched now follows the undo: it clears a mark still kept for the ticket, so it can be checked in again
+    unawaited(refreshManifest());
     state = state.copyWith(clearLast: state.last?.ticket?.id == ticketId);
     await refresh();
     return t;

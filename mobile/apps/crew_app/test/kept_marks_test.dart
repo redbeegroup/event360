@@ -32,7 +32,7 @@ class _ServerApi extends NoticeApi {
   /// Every list download fails like a dropped connection.
   bool listDown = false;
 
-  /// When set, a list already generated waits for it before it reaches the device.
+  /// When set, the next list (only that one) waits for it after it was generated, before it reaches the device.
   Completer<void>? listGate;
   int lists = 0;
 
@@ -59,8 +59,18 @@ class _ServerApi extends NoticeApi {
       }
     }
     final m = CrewManifest.fromJson(jsonDecode(jsonEncode(j)) as Map<String, dynamic>);
-    if (listGate != null) await listGate!.future;
+    final gate = listGate;
+    listGate = null;
+    if (gate != null) await gate.future;
     return m;
+  }
+
+  /// The check-in is undone on the server.
+  @override
+  Future<CrewTicket> crewUndo(String eventId, String ticketId) async {
+    final t = await super.crewUndo(eventId, ticketId);
+    serverChecked.remove(ticketId);
+    return t;
   }
 
   @override
@@ -234,15 +244,14 @@ void main() {
         await s.chooseEvent(CrewEvent.fromJson(eventJson()));
         await pumpEventQueueFor();
         // the rebuilt controller fetches a list: generated before the server took the upload
-        api.listGate = Completer<void>();
+        final early = api.listGate = Completer<void>();
         final list = _ctrl(c).refreshManifest();
         await pumpEventQueueFor();
         api.listDown = true; // the lists the upload triggers are lost
         api.syncGate!.complete();
         await upload;
         await pumpEventQueueFor();
-        api.listGate!.complete();
-        api.listGate = null;
+        early.complete();
         await list;
         await pumpEventQueueFor();
       });
@@ -253,6 +262,117 @@ void main() {
       await _listComes(tester, api, c);
       expect(c.read(checkinProvider).localChecked, isEmpty);
       expect(_marksIn(c.read(prefsProvider)), isEmpty);
+    });
+
+    testWidgets('an undo on this device while a mark is kept: a list is fetched at once and the guest can come back in', (tester) async {
+      final (api, c, qr) = await _device(tester);
+      await _offlineScan(tester, api, c, qr);
+      await _uploadThenListFails(tester, api, c);
+      api.offline = false;
+      api.listDown = false;
+      final lists = api.lists;
+      await tester.runAsync(() async {
+        await _ctrl(c).undo(_x);
+        await pumpEventQueueFor();
+      });
+      await tester.pumpAndSettle();
+      expect(api.lists, greaterThan(lists), reason: 'a list fetched right after the undo');
+      expect(c.read(checkinProvider).localChecked, isEmpty, reason: 'no "checked in offline" badge left by the kept mark');
+      expect((await _offlineScan(tester, api, c, qr))!.result, 'ACCEPTED', reason: 're-entry after the undo');
+    });
+
+    testWidgets('another controller\'s slow, older list never overwrites a newer saved one', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await _device(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+      await _offlineScan(tester, api, c, qr);
+      api.offline = false;
+      // a second controller for the same event on the same device storage (the one now open for the event)
+      final other = ProviderContainer(overrides: [
+        prefsProvider.overrideWithValue(rec),
+        apiProvider.overrideWithValue(api),
+        autoSyncProvider.overrideWithValue(false),
+        scanDebounceProvider.overrideWithValue(Duration.zero),
+      ]);
+      addTearDown(other.dispose);
+      await tester.runAsync(() async {
+        // the first controller's list download: generated now (before the upload), slow to arrive
+        final slow = api.listGate = Completer<void>();
+        final old = _ctrl(c).refreshManifest();
+        await pumpEventQueueFor();
+        // the other controller uploads; the list after it is saved and clears the mark
+        other.read(checkinProvider);
+        await other.read(checkinProvider.notifier).refresh();
+        await pumpEventQueueFor();
+        await other.read(checkinProvider.notifier).refreshManifest();
+        await pumpEventQueueFor();
+        expect(other.read(checkinProvider).manifest!.tickets.single.status, 'CHECKED_IN');
+        expect(other.read(checkinProvider).localChecked, isEmpty);
+        slow.complete();
+        await old;
+        await pumpEventQueueFor();
+      });
+      await tester.pumpAndSettle();
+      final onDisk = jsonDecode(rec.disk['crew_manifest_$eventId'] as String) as Map<String, dynamic>;
+      expect(((onDisk['tickets'] as List).single as Map)['status'], 'CHECKED_IN', reason: 'the newer list stays saved');
+      await tester.pumpWidget(const SizedBox.shrink());
+      final sp = (await tester.runAsync(() => restartFromDisk(rec)))!;
+      final (_, c2, _) = await pumpDevice(tester, sp: sp, api: _ServerApi());
+      expect((await _offlineScan(tester, c2.read(apiProvider) as _ServerApi, c2, qr))!.result, 'ALREADY_CHECKED_IN', reason: 'never accepted twice after a restart');
+    });
+
+    testWidgets('a list that arrives after the session moved to another event is not saved (not under either event)', (tester) async {
+      const otherId = '33333333-3333-3333-3333-333333333333';
+      final (api, c, _) = await _device(tester);
+      final p = c.read(prefsProvider);
+      final before = p.getString('crew_manifest_$eventId');
+      await tester.runAsync(() async {
+        final slow = api.listGate = Completer<void>();
+        final old = _ctrl(c).refreshManifest();
+        await pumpEventQueueFor();
+        await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': otherId}));
+        await pumpEventQueueFor();
+        slow.complete();
+        await old;
+        await pumpEventQueueFor();
+      });
+      await tester.pumpAndSettle();
+      expect(p.getString('crew_manifest_$otherId'), isNull, reason: 'this event\'s list never lands under the other event');
+      expect(p.getString('crew_manifest_$eventId'), before);
+    });
+
+    testWidgets('the record of uploaded marks never reached the disk: after a restart the first list clears the mark', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await _device(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+      await _offlineScan(tester, api, c, qr);
+      rec.falseOn.add('crew_kept_$eventId');
+      await _uploadThenListFails(tester, api, c);
+      expect(rec.disk.containsKey('crew_kept_$eventId'), isFalse);
+      expect(jsonDecode(rec.disk['crew_pending_$eventId'] as String), isEmpty, reason: 'the shortened queue is on the disk');
+      await tester.pumpWidget(const SizedBox.shrink());
+      final sp = (await tester.runAsync(() => restartFromDisk(rec)))!;
+      final api2 = _ServerApi()..serverChecked.addAll(api.serverChecked);
+      final (_, c2, _) = await pumpDevice(tester, sp: sp, api: api2);
+      api2.publicKey = api.publicKey;
+      expect(c2.read(checkinProvider).localChecked.keys, [_x]);
+      expect((await _offlineScan(tester, api2, c2, qr))!.result, 'ALREADY_CHECKED_IN', reason: 'kept until a list');
+      await _listComes(tester, api2, c2);
+      expect(c2.read(checkinProvider).localChecked, isEmpty, reason: 'its scan is not queued: uploaded in an earlier run');
+      expect(_marksIn(sp), isEmpty);
+    });
+
+    testWidgets('a restart with the scan still queued: a list leaves its mark alone', (tester) async {
+      late RecordingPrefs rec;
+      final (api, c, qr) = await _device(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+      await _offlineScan(tester, api, c, qr);
+      await tester.pumpWidget(const SizedBox.shrink());
+      final sp = (await tester.runAsync(() => restartFromDisk(rec)))!;
+      final api2 = _ServerApi();
+      final (_, c2, _) = await pumpDevice(tester, sp: sp, api: api2);
+      api2.publicKey = api.publicKey;
+      expect(c2.read(checkinProvider).pending, hasLength(1));
+      await _listComes(tester, api2, c2);
+      expect(c2.read(checkinProvider).localChecked.keys, [_x], reason: 'not uploaded yet');
+      expect((await _offlineScan(tester, api2, c2, qr))!.result, 'ALREADY_CHECKED_IN');
     });
   });
 }

@@ -78,6 +78,7 @@ class SharingApi extends FakeCrewApi {
 
 Future<SharingApi> pumpSharing(WidgetTester tester, {Map<String, Object> prefs = const {}, bool autoSync = false}) async {
   phoneScreen(tester);
+  CheckinController.resetProcessState(); // a new device: nothing of an earlier test's run is in memory
   SharedPreferences.setMockInitialValues({'crew_lang': 'en', ...prefs});
   final sp = await SharedPreferences.getInstance();
   final api = SharingApi(MemoryTokenStore());

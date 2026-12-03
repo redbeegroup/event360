@@ -55,6 +55,7 @@ class TableCrewApi extends FakeCrewApi {
 
 Future<TableCrewApi> pumpTables(WidgetTester tester, String lang) async {
   phoneScreen(tester);
+  CheckinController.resetProcessState(); // a new device: nothing of an earlier test's run is in memory
   SharedPreferences.setMockInitialValues({...readySession(), 'crew_lang': lang});
   final sp = await SharedPreferences.getInstance();
   final api = TableCrewApi(MemoryTokenStore());

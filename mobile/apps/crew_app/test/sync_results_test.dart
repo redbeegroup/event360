@@ -37,6 +37,7 @@ class SyncApi extends FakeCrewApi {
 Future<(SyncApi, ProviderContainer)> syncedWith(WidgetTester tester, String result, {String? reason, String lang = 'en'}) async {
   final (qr, key) = await tester.runAsync(() => signedQr(_tid)) as (String, String);
   phoneScreen(tester);
+  CheckinController.resetProcessState(); // a new device: nothing of an earlier test's run is in memory
   SharedPreferences.setMockInitialValues({'crew_lang': lang, ...readySession()});
   final sp = await SharedPreferences.getInstance();
   final api = SyncApi(MemoryTokenStore());
