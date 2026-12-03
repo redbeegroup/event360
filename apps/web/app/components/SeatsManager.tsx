@@ -13,6 +13,7 @@ import {
 } from '../organizer/actions';
 import { seatError, cleanPhone } from '../lib/seat-errors';
 import { expandSeats, type Layout } from '../lib/seat-layout';
+import { selectionMapOf, toggleWholeTable, wholeTableGroup, type Unit } from '../lib/table-selection';
 import { DirectSaleForm, DirectSaleList, type DirectSaleRowView } from './DirectSales';
 import { DEFAULT_SEAT_COLORS, SeatMapView } from './SeatMapView';
 
@@ -155,29 +156,26 @@ export function SeatsManager({
   const bySeat = useMemo(() => new Map(seats.map((s) => [s.seatKey, s])), [seats]);
 
   const unitOf = useMemo(() => new Map(types.map((t) => [t.id, t.unit === 'TABLE' ? 'TABLE' : 'SEAT'] as const)), [types]);
-  /** Every place of every table by table key, and the table of each table place. */
-  const { placesOfTable, tableOfSeat } = useMemo(() => {
-    const placesOfTable = new Map<string, string[]>();
-    const tableOfSeat = new Map<string, string>();
+  /** Every place of every table by table key (for the outline click). */
+  const placesOfTable = useMemo(() => {
+    const m = new Map<string, string[]>();
     for (const s of expandSeats(layout)) {
       if (!s.tableKey) continue;
-      tableOfSeat.set(s.seatKey, s.tableKey);
-      const list = placesOfTable.get(s.tableKey);
+      const list = m.get(s.tableKey);
       if (list) list.push(s.seatKey);
-      else placesOfTable.set(s.tableKey, [s.seatKey]);
+      else m.set(s.tableKey, [s.seatKey]);
     }
-    return { placesOfTable, tableOfSeat };
+    return m;
   }, [layout]);
-  /** A table is whole when its places carry a ticket type priced per table. */
-  const isWhole = (tableKey: string) => (placesOfTable.get(tableKey) ?? []).some((k) => unitOf.get(bySeat.get(k)?.ticketTypeId ?? '') === 'TABLE');
+  /** The whole-table rule (shared with the apps): a place whose own type is priced per table acts on its table. */
+  const selMap = useMemo(
+    () => selectionMapOf(layout, (k): Unit => (unitOf.get(bySeat.get(k)?.ticketTypeId ?? '') as Unit | undefined) ?? null),
+    [layout, unitOf, bySeat],
+  );
   /** The keys a selection really takes: every place of a table that is sold whole. */
   const expand = (ks: Iterable<string>) => {
     const out = new Set<string>();
-    for (const k of ks) {
-      const tk = tableOfSeat.get(k);
-      if (tk && isWhole(tk)) for (const p of placesOfTable.get(tk) ?? []) out.add(p);
-      else out.add(k);
-    }
+    for (const k of ks) for (const p of wholeTableGroup(selMap, k)) out.add(p);
     return out;
   };
 
@@ -268,11 +266,7 @@ export function SeatsManager({
   const toggle = (key: string) => {
     setMsg(null);
     setSelected((cur) => {
-      const n = new Set(cur);
-      const group = [...expand([key])];
-      if (n.has(key)) group.forEach((k) => n.delete(k));
-      else group.forEach((k) => n.add(k));
-      return n;
+      return toggleWholeTable(selMap, cur, key);
     });
   };
   const selectMany = (keys: string[], add: boolean) => {
@@ -300,8 +294,8 @@ export function SeatsManager({
     for (const k of selected) {
       const s = bySeat.get(k);
       if (!s?.ticketTypeId) untyped++;
-      const tk = tableOfSeat.get(k);
-      if (tk && isWhole(tk)) wholeTables.add(tk);
+      const tk = selMap.tableOf(k);
+      if (tk && selMap.unitOf(k) === 'TABLE') wholeTables.add(tk);
       if (s?.status === 'AVAILABLE') available++;
       else if (s?.status === 'GUEST_HOLD') {
         heldN++;

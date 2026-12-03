@@ -74,7 +74,7 @@ describe.each([
 });
 
 describe('fixture copies', () => {
-  it.each(['theatre.json', 'ballroom.json', 'ballroom.expanded.json'])('Flutter ui fixture copy of %s is byte-identical', (n) => {
+  it.each(['theatre.json', 'ballroom.json', 'ballroom.expanded.json', 'table-selection.cases.json'])('Flutter ui fixture copy of %s is byte-identical', (n) => {
     const src = readFileSync(join(__dirname, '../src/modules/seating/__fixtures__', n));
     const copy = readFileSync(join(__dirname, '../../../mobile/packages/ui/test/fixtures', n));
     expect(copy.equals(src)).toBe(true);
