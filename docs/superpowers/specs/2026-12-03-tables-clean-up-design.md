@@ -144,8 +144,10 @@ Changes and additions against the design above:
   amount owed.
 - The shared whole-table list has 36 cases. The wording sheet gained the new strings; three older phrases were
   aligned between portal and apps.
-- **The unreliable test** did not reappear in eight loaded runs; the hunt stopped there. During the final checks one
-  run showed 2 failures while another process was using the same local database; a rerun on the same code was clean.
+- **The unreliable test** was found in the final checks, after eight loaded hunt runs had not shown it: the door
+  search dropped a leading 0 from the typed digits, so a three-digit piece of a number starting with 0 found
+  nothing. The test numbers carry the process id, so about one run in ten hit it. Fixed in the search, with a test
+  that pins it.
 
 ## Known and left for later
 
