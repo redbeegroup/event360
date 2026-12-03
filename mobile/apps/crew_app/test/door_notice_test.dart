@@ -8,6 +8,7 @@ import 'package:crew_app/l10n/app_localizations.dart';
 import 'package:crew_app/main.dart';
 import 'package:crew_app/widgets/qr_scanner_view.dart';
 import 'package:event360_core/event360_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -607,6 +608,71 @@ void main() {
       await tester.runAsync(pumpEventQueueFor);
       await tester.pumpAndSettle();
       expect(api.scans, isNotEmpty);
+    });
+
+    /// A typed scan as a keyboard-wedge scanner sends it: text into the focused input, then Enter.
+    Future<void> wedgeScan(WidgetTester tester, String code) async {
+      tester.testTextInput.enterText(code);
+      await tester.runAsync(() async {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await pumpEventQueueFor();
+      });
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a result card closed with a mouse click (which unfocuses the field) gives the scanner its input back', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      api.offline = true;
+      await wedgeScan(tester, qr);
+      expect(find.byKey(const Key('result')), findsOneWidget);
+      expect(manualFocused(tester), isTrue);
+      await tester.tap(find.byKey(const Key('result')), kind: PointerDeviceKind.mouse); // staff close the card
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('result')), findsNothing);
+      expect(manualFocused(tester), isTrue, reason: 'the next scan must reach the input');
+    });
+
+    testWidgets('the input was in use but lost focus to a click before the notice came: focus comes back after dismissing', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      api.offline = true;
+      await wedgeScan(tester, qr);
+      c.read(checkinProvider.notifier).dismissResult(); // the card hides itself
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('attendance')), kind: PointerDeviceKind.mouse); // a click elsewhere on the screen
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isFalse, reason: 'a click outside a text field unfocuses it (web, desktop, mouse)');
+      api.offline = false;
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      await tester.tap(_dismissAny, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isTrue, reason: 'the scanner types into the input again');
+    });
+
+    testWidgets('a field used elsewhere since (the lookup screen): the scan input does not take the focus after the notice', (tester) async {
+      final (api, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find guest'));
+      await tester.pumpAndSettle();
+      bool lookupFocused() =>
+          tester.widget<EditableText>(find.descendant(of: find.byKey(const Key('lookupInput')), matching: find.byType(EditableText))).focusNode.hasFocus;
+      expect(lookupFocused(), isTrue);
+      await acceptThenSync(tester, api, c, qr);
+      expect(_notice, findsOneWidget);
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('lookupInput')), findsOneWidget);
+      final owner = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TextField>();
+      expect(owner?.key, isNot(const Key('manualInput')), reason: 'staff were in the lookup; the scan input does not take the focus');
     });
 
     testWidgets('focus is not forced onto the input when it did not have it', (tester) async {

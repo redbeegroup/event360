@@ -30,15 +30,44 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// Whether this screen is holding the door notice back because its result card is on screen.
   bool _holding = false;
 
-  /// The manual input had focus when the door notice came up (the notice takes it): it gets it back once dismissed,
-  /// so a keyboard-wedge scanner keeps typing into it.
-  bool _refocusAfterNotice = false;
+  /// Door staff are using the manual input (a keyboard-wedge scanner types into it): it was the last control focused
+  /// here. Followed as focus moves, not read when the notice comes: a click outside a text field (closing a result
+  /// card with a mouse, or any tap on the web) drops its focus without staff choosing anything else, and the notice
+  /// takes it too; neither changes this. Focusing another control (the lookup field, a dialog's button) does.
+  bool _inputInUse = false;
+
+  void _followFocus() {
+    final f = FocusManager.instance.primaryFocus;
+    if (f == null || f is FocusScopeNode) return; // focus dropped to nothing in particular
+    _inputInUse = identical(f, _focus);
+  }
+
+  /// After the notice or a result card has gone: the input gets its focus back if staff were using it, once the frame
+  /// (and the tap's own focus handling) has settled. Never on a screen where staff had not been typing (no surprise
+  /// keyboard on a phone), and not while another screen is on top.
+  void _restoreInput() {
+    if (!_inputInUse) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_inputInUse || _focus.hasFocus) return;
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      final st = ref.read(checkinProvider);
+      if (st.noticeDue || st.last != null) return;
+      _focus.requestFocus();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_followFocus);
+  }
 
   /// Accepted results clear themselves so the next guest can step up; problems stay until tapped. This covers every
   /// result shown here, also one left by the lookup screen.
   void _onResult(ScanOutcome? was, ScanOutcome? now) {
     if (identical(was, now)) return;
     _hide?.cancel();
+    if (now == null) _restoreInput(); // the card was closed (a click on it may have taken the input's focus)
     if (now == null || !now.accepted) return;
     _hide = Timer(const Duration(seconds: 4), () {
       if (mounted && identical(ref.read(checkinProvider).last, now)) ref.read(checkinProvider.notifier).dismissResult();
@@ -46,14 +75,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 
   void _onNoticeDue(bool? was, bool due) {
-    if (due && was != true) {
-      _refocusAfterNotice = _focus.hasFocus;
-    } else if (!due && was == true && _refocusAfterNotice) {
-      _refocusAfterNotice = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focus.requestFocus();
-      });
-    }
+    if (!due && was == true) _restoreInput();
   }
   CheckinController? _ctrl;
 
@@ -74,6 +96,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_followFocus);
     _syncHold(false);
     _hide?.cancel();
     _input.dispose();
