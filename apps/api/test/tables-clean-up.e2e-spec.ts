@@ -123,6 +123,41 @@ run('Clean-up: changes close before the start', () => {
     expect(await audits()).toBe(before);
   });
 
+  it('create carries the cut-off and the passing-on settings', async () => {
+    const cats = await ctx.http.get('/v1/categories').expect(200);
+    const start = new Date(Date.now() + 9 * 86400e3);
+    const body = (n: string, extra: object = {}) => ({
+      categoryId: cats.body[0].children[0].id,
+      title: `Create cutoff ${n} ${ctx.tag}`,
+      format: 'IN_PERSON',
+      startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 3 * HOUR).toISOString(),
+      ...extra,
+    });
+    const create = (n: string, extra: object = {}, h: Record<string, string> = ctx.O) =>
+      ctx.http.post(`/v1/organizations/${ctx.orgId}/events`).set(h).send(body(n, extra));
+
+    const a = (await create('a', { placeChangesCloseHours: 24 }).expect(201)).body;
+    expect(a.placeChangesCloseHours).toBe(24);
+    expect((await ctx.http.get(staffUrl(ctx.orgId, a.id)).set(ctx.O).expect(200)).body.placeChangesCloseHours).toBe(24);
+    expect((await event(a.id)).placeChangesCloseHours).toBe(24);
+
+    const b = (await create('b').expect(201)).body;
+    expect(Object.keys(b)).not.toContain('placeChangesCloseHours');
+    expect(Object.keys((await ctx.http.get(staffUrl(ctx.orgId, b.id)).set(ctx.O).expect(200)).body)).not.toContain('placeChangesCloseHours');
+    expect(await event(b.id)).toMatchObject({ placeChangesCloseHours: null, transfersEnabled: true, transferCutoffHours: 2 });
+
+    const c = (await create('c', { transfersEnabled: false, transferCutoffHours: 7 }).expect(201)).body;
+    expect(await event(c.id)).toMatchObject({ transfersEnabled: false, transferCutoffHours: 7, placeChangesCloseHours: null });
+
+    const d = (await create('d', { placeChangesCloseHours: null }).expect(201)).body;
+    expect((await event(d.id)).placeChangesCloseHours).toBeNull();
+
+    for (const bad of [169, -1, 1.5, '12']) await create('bad', { placeChangesCloseHours: bad }).expect(400);
+    await create('bad', { transferCutoffHours: 169 }).expect(400);
+    await create('bad', { placeChangesCloseHours: 5 }, ctx.C).expect(403);
+  });
+
   it('take-back and send-to close at the cut-off', async () => {
     const T = await closing(2, 2 * HOUR + 5 * 60e3);
     const [P1, P2, P3] = T.places;
@@ -298,6 +333,36 @@ run('Clean-up: payments received', () => {
     for (const k of ['earnedMmk', 'eventsNetMmk', 'reconciled', 'directSaleFeesMmk', 'receivedMmk', 'paidOutMmk', 'owedMmk', 'events', 'payouts']) expect(r.body).toHaveProperty(k);
     const empty = await ctx.http.get(url(ctx.orgId)).set(ctx.O).expect(200);
     expect(empty.body.received).toEqual([]);
+  });
+
+  it('received[] sums to receivedMmk after payments recorded through the admin route', async () => {
+    const o = await newOrg('rt');
+    // The route only takes money an organizer owes: give this organization a direct-sale fee to pay (the fee journal as the app writes it)
+    const { randomUUID } = await import('crypto');
+    const journalId = randomUUID();
+    await ctx.prisma.ledgerEntry.createMany({
+      data: [
+        { journalId, account: `organizer_payable:${o.id}`, debitMmk: 30_000n, creditMmk: 0n, refType: 'direct_sale_fee', refId: journalId },
+        { journalId, account: 'platform_commission', debitMmk: 0n, creditMmk: 30_000n, refType: 'direct_sale_fee', refId: journalId },
+      ],
+    });
+    const post = (amountMmk: number, reference: string) =>
+      ctx.http.post(`/v1/admin/finance/organizations/${o.id}/payments-received`).set(ctx.A).send({ amountMmk, receivedAt: new Date().toISOString(), reference });
+    const r1 = (await post(12_000, 'BANK-T1').expect(201)).body;
+    await post(8_000, 'BANK-T2').expect(201);
+    await post(30_000, 'BANK-TOO-MUCH').expect(409);
+
+    const s = (await ctx.http.get(url(o.id)).set(o.owner).expect(200)).body;
+    expect(s.received).toHaveLength(2);
+    expect(s.received.map((x: any) => x.id)).toContain(r1.id);
+    expect(s.received.reduce((n: number, x: any) => n + x.amountMmk, 0)).toBe(s.receivedMmk);
+    expect(s.receivedMmk).toBe(20_000);
+    expect(s.owedMmk).toBe(-10_000);
+    // the row and its org_payment journal agree
+    const j = await ctx.prisma.ledgerEntry.findMany({ where: { refType: 'org_payment', refId: r1.id } });
+    expect(j.map((l) => [l.account, l.debitMmk, l.creditMmk]).sort()).toEqual(
+      [['payouts_cash', 12_000n, 0n], [`organizer_payable:${o.id}`, 0n, 12_000n]].sort(),
+    );
   });
 
   it('payments received: owners and finance only', async () => {

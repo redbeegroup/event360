@@ -381,6 +381,10 @@ export class EventsService implements OnModuleDestroy {
         startsAt,
         endsAt,
         ...pick(dto, PRACTICAL),
+        // undefined falls back to the column defaults (Prisma ignores undefined); the cut-off is off (null) unless sent
+        transfersEnabled: dto.transfersEnabled,
+        transferCutoffHours: dto.transferCutoffHours,
+        placeChangesCloseHours: dto.placeChangesCloseHours ?? null,
         ...(dto.venue ? { venue: { create: dto.venue } } : {}),
       },
       include: staffInclude,
