@@ -17,6 +17,7 @@ import 'crew_test.dart';
 const _tid = 'aaaaaaaa-0000-0000-0000-000000000001';
 const _rejectedKey = 'crew_rejected_$eventId';
 const _pendingKey = 'crew_pending_$eventId';
+const _dismissedKey = 'crew_dismissed_$eventId';
 
 /// Today's upload keys of one offline scan (a gate is set by [readySession]).
 const _uploadKeys = {'clientId', 'qr', 'method', 'deviceId', 'scannedAt', 'gate'};
@@ -669,6 +670,54 @@ void main() {
     final stored = jsonDecode(rec.getString(_rejectedKey)!) as List;
     expect(stored.map((j) => (j as Map)['clientId']), ['new-1']);
     expect(_notice, findsOneWidget, reason: 'the newly rejected scan is shown');
+  });
+
+  group('a dismissed scan never comes back', () {
+    testWidgets('the app died between the rejection write and the queue write; dismissed, restarted, resent', (tester) async {
+      // what the device holds after the crash: the rejection was saved, the queue was not shortened
+      final (_, c, _) = await pumpDevice(tester, prefs: {..._storedRejected(['A']), _pendingKey: jsonEncode([_oldPending('A')])});
+      expect(_notice, findsOneWidget);
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(_notice, findsNothing);
+      final sp = c.read(prefsProvider);
+      // restart, then the queue is sent again and the server says no again
+      await tester.pumpWidget(const SizedBox.shrink());
+      final (api, c2, _) = await pumpDevice(tester, sp: sp, api: NoticeApi(MemoryTokenStore()));
+      await tester.runAsync(() => c2.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(api.syncs, 1);
+      expect(c2.read(checkinProvider).pending, isEmpty);
+      expect(c2.read(checkinProvider).rejected, isEmpty);
+      expect(_notice, findsNothing);
+      expect(sp.getString(_rejectedKey), isNull);
+    });
+
+    testWidgets('a new rejection beside a dismissed one is still shown', (tester) async {
+      final (_, c, _) = await pumpDevice(tester, prefs: {
+        ..._storedRejected(['A']),
+        _pendingKey: jsonEncode([_oldPending('A'), _oldPending('B')]),
+      });
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['B']);
+      expect(_notice, findsOneWidget);
+    });
+
+    testWidgets('dismissed ids are dropped after 7 days, in every event', (tester) async {
+      final old = DateTime.now().subtract(const Duration(days: 8)).toUtc().toIso8601String();
+      final recent = DateTime.now().subtract(const Duration(days: 1)).toUtc().toIso8601String();
+      const other = 'crew_dismissed_33333333-3333-3333-3333-333333333333';
+      final (_, c, _) = await pumpDevice(tester, prefs: {
+        _dismissedKey: jsonEncode({'old': old, 'recent': recent}),
+        other: jsonEncode({'old-other': old}),
+      });
+      final sp = c.read(prefsProvider);
+      expect((jsonDecode(sp.getString(_dismissedKey)!) as Map).keys, ['recent']);
+      expect(sp.getString(other), isNull);
+    });
   });
 
   testWidgets('if the rejected scans cannot be saved, the queue stays and staff are told', (tester) async {

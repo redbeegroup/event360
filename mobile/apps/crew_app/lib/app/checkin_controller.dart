@@ -172,6 +172,9 @@ class CheckinController extends Notifier<CheckinState> {
   String get _localKey => 'crew_local_$_eventId';
   String get _rejectedKey => 'crew_rejected_$_eventId';
 
+  /// Client ids of dismissed scans (id → when dismissed): a resend the server rejects again is never shown again.
+  String get _dismissedKey => 'crew_dismissed_$_eventId';
+
   @override
   CheckinState build() {
     final session = ref.watch(sessionProvider);
@@ -212,7 +215,7 @@ class CheckinController extends Notifier<CheckinState> {
   CrewSession get _session => ref.read(sessionProvider)!;
 
   /// Rejected scans stay stored per event until dismissed; so names do not sit on a device for ever, entries older than
-  /// 7 days (of any event) are dropped at start-up.
+  /// 7 days (of any event) are dropped at start-up, and so are the ids of dismissed scans.
   void _dropOldRejected(SharedPreferences p) {
     final cutoff = DateTime.now().subtract(const Duration(days: 7));
     for (final key in p.getKeys().where((k) => k.startsWith('crew_rejected_')).toList()) {
@@ -225,7 +228,28 @@ class CheckinController extends Notifier<CheckinState> {
         p.setString(key, jsonEncode([for (final r in kept) r.toJson()]));
       }
     }
+    for (final key in p.getKeys().where((k) => k.startsWith('crew_dismissed_')).toList()) {
+      final all = _readDismissed(p.getString(key));
+      final kept = {for (final e in all.entries) if (e.value.isAfter(cutoff)) e.key: e.value};
+      if (kept.length == all.length) continue;
+      if (kept.isEmpty) {
+        p.remove(key);
+      } else {
+        p.setString(key, _encodeDismissed(kept));
+      }
+    }
   }
+
+  Map<String, DateTime> _readDismissed(String? raw) {
+    if (raw == null) return {};
+    try {
+      return {for (final e in (jsonDecode(raw) as Map).entries) e.key as String: DateTime.parse(e.value as String)};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  String _encodeDismissed(Map<String, DateTime> d) => jsonEncode(d.map((k, v) => MapEntry(k, v.toUtc().toIso8601String())));
 
   List<RejectedScan> _readRejected(String? raw) {
     if (raw == null) return const [];
@@ -311,7 +335,8 @@ class CheckinController extends Notifier<CheckinState> {
     final storedIds = stored.map((r) => r.clientId).toSet();
     // Ones held only in memory (an earlier save failed) are written now too, so none is lost when the state is re-read below
     final unsaved = [for (final r in state.rejected) if (!storedIds.contains(r.clientId)) r];
-    final known = {...storedIds, ...unsaved.map((r) => r.clientId)};
+    final dismissed = _readDismissed(ref.read(prefsProvider).getString(_dismissedKey)).keys.toSet();
+    final known = {...storedIds, ...unsaved.map((r) => r.clientId), ...dismissed};
     final fresh = [
       for (final s in batch)
         if (s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
@@ -331,10 +356,11 @@ class CheckinController extends Notifier<CheckinState> {
     }
     await _savePending(remaining);
     await _saveLocal(const {});
+    final dismissedNow = _readDismissed(ref.read(prefsProvider).getString(_dismissedKey));
     state = state.copyWith(
       pending: remaining,
       conflicts: conflicts,
-      rejected: _readRejected(ref.read(prefsProvider).getString(_rejectedKey)),
+      rejected: [for (final r in _readRejected(ref.read(prefsProvider).getString(_rejectedKey))) if (!dismissedNow.containsKey(r.clientId)) r],
       localChecked: const {},
       online: true,
       syncFailing: false,
@@ -362,11 +388,17 @@ class CheckinController extends Notifier<CheckinState> {
     );
   }
 
-  /// Door staff told the team: everything shown is dismissed at once.
+  /// Door staff have seen the notice: everything shown is dismissed at once, and its ids are kept so a resend never shows it again.
   void dismissNotice() {
     final shown = state.rejected.map((r) => r.clientId).toSet();
-    final rest = _readRejected(ref.read(prefsProvider).getString(_rejectedKey)).where((r) => !shown.contains(r.clientId)).toList();
+    final p = ref.read(prefsProvider);
+    final rest = _readRejected(p.getString(_rejectedKey)).where((r) => !shown.contains(r.clientId)).toList();
     state = state.copyWith(rejected: rest);
+    if (shown.isNotEmpty) {
+      final now = DateTime.now();
+      final dismissed = {..._readDismissed(p.getString(_dismissedKey)), for (final id in shown) id: now};
+      unawaited(p.setString(_dismissedKey, _encodeDismissed(dismissed)).then((_) {}, onError: (_) {}));
+    }
     unawaited(_saveRejected(rest).then((_) {}, onError: (_) {}));
     _clearWaiters();
   }
