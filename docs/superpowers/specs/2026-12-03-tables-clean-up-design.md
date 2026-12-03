@@ -1,6 +1,6 @@
 # Clean-up after the two table projects — design
 
-Date: 2026-12-03. Status: waiting for the owner's approval.
+Date: 2026-12-03. Status: approved by the owner; build in progress.
 
 Table seating and sharing a table's tickets are live. This pass closes the leftovers recorded in those two
 designs ("Known and left for later"). One small new setting (the cut-off below); otherwise no new features.
