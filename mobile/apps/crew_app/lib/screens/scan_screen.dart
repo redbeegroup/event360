@@ -266,16 +266,22 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Row(children: [
               Expanded(
-                child: TextField(
-                  key: const Key('manualInput'),
-                  controller: _input,
-                  focusNode: _focus,
-                  decoration: InputDecoration(isDense: true, hintText: t.typeOrScan, prefixIcon: const Icon(Icons.keyboard)),
-                  onSubmitted: (v) {
-                    _input.clear();
-                    _handle(v);
-                    _focus.requestFocus();
-                  },
+                // While staff use the input, a tap or click elsewhere on this screen leaves its focus where it is (a
+                // keyboard scanner's next code must reach it, also while a result card shows); otherwise the
+                // framework's own tap-outside behaviour applies. Choosing another control or screen still moves it.
+                child: Actions(
+                  actions: {EditableTextTapOutsideIntent: _KeepFocusWhileInUse(() => _inputInUse)},
+                  child: TextField(
+                    key: const Key('manualInput'),
+                    controller: _input,
+                    focusNode: _focus,
+                    decoration: InputDecoration(isDense: true, hintText: t.typeOrScan, prefixIcon: const Icon(Icons.keyboard)),
+                    onSubmitted: (v) {
+                      _input.clear();
+                      _handle(v);
+                      _focus.requestFocus();
+                    },
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -293,5 +299,17 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         ),
       ]),
     );
+  }
+}
+
+/// The manual input's tap-outside action: nothing while staff use the input, the framework's default otherwise.
+class _KeepFocusWhileInUse extends Action<EditableTextTapOutsideIntent> {
+  _KeepFocusWhileInUse(this.inUse);
+  final bool Function() inUse;
+
+  @override
+  Object? invoke(EditableTextTapOutsideIntent intent) {
+    if (inUse()) return null;
+    return callingAction?.invoke(intent);
   }
 }

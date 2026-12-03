@@ -635,7 +635,7 @@ void main() {
       expect(manualFocused(tester), isTrue, reason: 'the next scan must reach the input');
     });
 
-    testWidgets('the input was in use but lost focus to a click before the notice came: focus comes back after dismissing', (tester) async {
+    testWidgets('the input was in use but lost focus before the notice came: focus comes back after dismissing', (tester) async {
       final (api, c, qr) = await pumpDevice(tester);
       await loadList(tester, c);
       await tester.tap(find.byKey(const Key('manualInput')));
@@ -646,7 +646,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('attendance')), kind: PointerDeviceKind.mouse); // a click elsewhere on the screen
       await tester.pumpAndSettle();
-      expect(manualFocused(tester), isFalse, reason: 'a click outside a text field unfocuses it (web, desktop, mouse)');
+      expect(manualFocused(tester), isTrue, reason: 'a click outside the input no longer takes its focus while it is in use');
+      FocusManager.instance.primaryFocus!.unfocus(); // focus dropped without staff choosing another control (as a browser can)
+      await tester.pumpAndSettle();
+      expect(manualFocused(tester), isFalse);
       api.offline = false;
       await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
       await tester.pumpAndSettle();
