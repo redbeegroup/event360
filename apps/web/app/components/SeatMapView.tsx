@@ -25,6 +25,12 @@ export interface SeatMapViewProps {
   onRowClick?: (sectionKey: string, rowLabel: string) => void;
   /** A click on a table's outline (not on one of its places). */
   onTableClick?: (sectionKey: string, tableLabel: string) => void;
+  /**
+   * Opt-in (only the map editor passes it): a table can be dragged by its outline. Called with the layout coordinates of
+   * the table's centre while it is dragged ('move'), when it is dropped ('end') and when the drag is interrupted
+   * ('cancel'). Absent, tables only click and the map pans as before.
+   */
+  onTableDrag?: (tableKey: string, p: { x: number; y: number }, phase: 'move' | 'end' | 'cancel') => void;
   /** Per table key ("<section>:<label>"): a tooltip, and an outline colour (e.g. the ticket type of a table sold whole). */
   tableMarks?: Record<string, { title?: string; stroke?: string }>;
   /** Rubber-band selection result. `add` is true with Shift/Ctrl/Cmd held. Needs `boxSelect` other than 'off'. */
@@ -62,6 +68,7 @@ export function SeatMapView({
   onSectionClick,
   onRowClick,
   onTableClick,
+  onTableDrag,
   tableMarks,
   onSelectMany,
   zoomable = true,
@@ -199,21 +206,37 @@ export function SeatMapView({
   type Gesture =
     | { kind: 'none' }
     | { kind: 'pan'; cx: number; cy: number; vx: number; vy: number; moved: boolean }
+    | { kind: 'table'; key: string; cx: number; cy: number; ox: number; oy: number; moved: boolean }
     | { kind: 'box'; cx: number; cy: number; x: number; y: number; add: boolean; moved: boolean }
     | { kind: 'pinch'; dist: number; k: number };
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<Gesture>({ kind: 'none' });
+
+  const onTableDragRef = useRef(onTableDrag);
+  onTableDragRef.current = onTableDrag;
+  /** Set by a table outline's pointer-down (which runs before the map's own) to start a table drag instead of a pan. */
+  const tableDown = useRef<{ key: string; x: number; y: number } | null>(null);
+  const lastTableP = useRef({ x: 0, y: 0 });
 
   const pinchDist = () => {
     const [a, b] = [...pointers.current.values()];
     return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
   };
 
+  /** A table drag that cannot go on (second finger, lost pointer): tell the owner so it can put the table back. */
+  const cancelTableDrag = () => {
+    const g = gesture.current;
+    if (g.kind === 'table' && g.moved) onTableDragRef.current?.(g.key, lastTableP.current, 'cancel');
+  };
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType !== 'touch' && e.button !== 0) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pendingTable = tableDown.current;
+    tableDown.current = null;
     if (zoomable && pointers.current.size === 2) {
       setBand(null);
+      cancelTableDrag();
       gesture.current = { kind: 'pinch', dist: pinchDist().d, k: clampView(viewRef.current.k, 0, 0).k };
       suppressClick.current = true;
       for (const id of pointers.current.keys()) {
@@ -222,6 +245,11 @@ export function SeatMapView({
       return;
     }
     if (pointers.current.size > 1) return;
+    if (pendingTable && onTableDragRef.current) {
+      const p = toLocal(e.clientX, e.clientY);
+      gesture.current = { kind: 'table', key: pendingTable.key, cx: e.clientX, cy: e.clientY, ox: p.x - pendingTable.x, oy: p.y - pendingTable.y, moved: false };
+      return;
+    }
     const boxOk = !!onSelectMany && (boxSelect === 'always' || (boxSelect === 'shift' && e.shiftKey));
     if (boxOk) {
       const p = toLocal(e.clientX, e.clientY);
@@ -235,6 +263,7 @@ export function SeatMapView({
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     // A mouse button released outside the map never reaches us: drop the stuck gesture
     if (e.pointerType === 'mouse' && e.buttons === 0 && gesture.current.kind !== 'none') {
+      cancelTableDrag();
       gesture.current = { kind: 'none' };
       pointers.current.clear();
       setBand(null);
@@ -255,7 +284,11 @@ export function SeatMapView({
       g.moved = true;
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     }
-    if (g.kind === 'pan') {
+    if (g.kind === 'table') {
+      const p = toLocal(e.clientX, e.clientY);
+      lastTableP.current = { x: p.x - g.ox, y: p.y - g.oy };
+      onTableDragRef.current?.(g.key, lastTableP.current, 'move');
+    } else if (g.kind === 'pan') {
       const ppu = pxPerUnit();
       setViewClamped(viewRef.current.k, g.vx - (e.clientX - g.cx) / ppu, g.vy - (e.clientY - g.cy) / ppu);
     } else {
@@ -283,6 +316,15 @@ export function SeatMapView({
     if (!g.moved) return;
     suppressClick.current = true;
     setTimeout(() => (suppressClick.current = false), 60);
+    if (g.kind === 'table') {
+      if (cancelled) onTableDragRef.current?.(g.key, lastTableP.current, 'cancel');
+      else {
+        const p = toLocal(e.clientX, e.clientY);
+        lastTableP.current = { x: p.x - g.ox, y: p.y - g.oy };
+        onTableDragRef.current?.(g.key, lastTableP.current, 'end');
+      }
+      return;
+    }
     if (g.kind === 'box' && !cancelled) {
       const p = toLocal(e.clientX, e.clientY);
       const [xa, xb] = [Math.min(g.x, p.x), Math.max(g.x, p.x)];
@@ -363,7 +405,11 @@ export function SeatMapView({
           fill: '#f3f1fa',
           stroke: mark?.stroke ?? '#8b86a3',
           strokeWidth: mark?.stroke ? 3 : 1.5,
-          style: onTableClick ? { cursor: 'pointer' } : undefined,
+          style: onTableClick || onTableDrag ? { ...(onTableClick ? { cursor: 'pointer' } : {}), ...(onTableDrag ? { touchAction: 'none' as const, cursor: 'grab' } : {}) } : undefined,
+          onPointerDown: onTableDrag ? (e: React.PointerEvent) => {
+            if (e.pointerType !== 'touch' && e.button !== 0) return;
+            tableDown.current = { key: t.key, x: t.cx, y: t.cy };
+          } : undefined,
           onClick: onTableClick ? () => onTableClick(t.sectionKey, t.label) : undefined,
         };
         return (

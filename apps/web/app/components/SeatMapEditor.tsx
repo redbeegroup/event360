@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { FormState } from '../actions';
 import { expandSeats, SEAT_SPACING, TABLE_MAX_PLACES, TABLE_MIN_PLACES, TABLE_PLACE_GAP, validateLayout, type Layout, type LayoutRow, type LayoutSection, type LayoutTable, type SeatAttr, type TableShape } from '../lib/seat-layout';
+import { moveTable, onlyOverlaps, overlappingTables, tablePosition, undoMove } from '../lib/table-drag';
 import { SeatMapView } from './SeatMapView';
 
 type Labels = Record<string, string>;
@@ -130,6 +131,16 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const lastValid = useRef<Layout | null>(null);
   if (check.ok) lastValid.current = check.layout;
   const problems = check.ok ? [] : check.problems;
+  // While the only problems are overlapping tables the map can still be drawn: the preview shows the layout as it is
+  // being changed (e.g. mid-drag) with the overlapping tables marked red; any other problem keeps the last valid map.
+  const liveOverlap = !check.ok && onlyOverlaps(problems);
+  const previewLayout = check.ok || liveOverlap ? layout : lastValid.current;
+  const tableMarks = useMemo(() => {
+    const marks: Record<string, { stroke: string }> = {};
+    if (liveOverlap) for (const k of overlappingTables(problems)) marks[k] = { stroke: '#d92d20' };
+    return marks;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [check]);
   const seatCount = useMemo(() => (check.ok ? expandSeats(check.layout).length : 0), [check]);
   const active = layout.sections.find((s) => s.key === activeKey) ?? null;
   const pickedLabel = picked && picked.sec === active?.key ? picked.label : null;
@@ -145,6 +156,48 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
     const n = p.match(/table #(\d+)/);
     if (n) badIndexes.add(Number(n[1]) - 1);
   }
+
+  // Dragging a table in the preview: where it started (for Cancel) and the table moved last (for "Undo move")
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const dragFrom = useRef<{ tableKey: string; x: number; y: number } | null>(null);
+  // True while a table is being dragged. Nothing above the map may change height meanwhile (the map would move under
+  // the pointer), so the problem list is shown over the map until the table is dropped.
+  const [dragging, setDragging] = useState(false);
+  const [lastMove, setLastMove] = useState<{ tableKey: string; x: number; y: number } | null>(null);
+  const onTableDrag = (tableKey: string, p: { x: number; y: number }, phase: 'move' | 'end' | 'cancel') => {
+    if (!dragFrom.current || dragFrom.current.tableKey !== tableKey) {
+      const at = tablePosition(layoutRef.current, tableKey);
+      if (!at) return;
+      dragFrom.current = { tableKey, ...at };
+    }
+    const from = dragFrom.current;
+    if (phase === 'move') {
+      setLayout((prev) => moveTable(prev, tableKey, p));
+      setDirty(true);
+      setDragging(true);
+      return;
+    }
+    dragFrom.current = null;
+    setDragging(false);
+    setResult(null);
+    if (phase === 'cancel') {
+      setLayout((prev) => undoMove(prev, from));
+      return;
+    }
+    const final = moveTable(layoutRef.current, tableKey, p);
+    const at = tablePosition(final, tableKey)!;
+    setLayout(final);
+    if (at.x !== from.x || at.y !== from.y) setLastMove(from);
+  };
+  const undoLastMove = () => {
+    if (!lastMove) return;
+    setLayout((prev) => undoMove(prev, lastMove));
+    setLastMove(null);
+    setDirty(true);
+    setResult(null);
+  };
+  const canUndoMove = !!lastMove && !!tablePosition(layout, lastMove.tableKey);
 
   const edit = (fn: (l: Layout) => void) => {
     setLayout((prev) => {
@@ -346,6 +399,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
       return;
     }
     setLayout(v.layout);
+    setLastMove(null);
     setActiveKey(v.layout.sections[0]?.key ?? null);
     setSelected(new Set());
     setDirty(true);
@@ -531,11 +585,11 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
 
       <div className="seat-editor-main">
         <div className="card">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="row" style={{ justifyContent: 'space-between', minHeight: 30 }}>
             <strong data-testid="seat-total">{L.smSeatTotal}: {seatCount.toLocaleString('en')}</strong>
             {dirty && <span className="badge PENDING">{L.smUnsaved}</span>}
           </div>
-          {problems.length > 0 && (
+          {problems.length > 0 && !dragging && (
             <div className="error" data-testid="problems">
               <strong>{L.smProblems}</strong>
               <ul className="fine-list">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
@@ -558,13 +612,24 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
             <button type="button" className="secondary" disabled={!selected.size} onClick={clearMarks}>{L.smClearMarks}</button>
             <button type="button" className="secondary" disabled={!selected.size} onClick={() => setSelected(new Set())}>{L.smClearSelection}</button>
           </div>
+          <div className="row" style={{ margin: '8px 0' }}>
+            <span className="muted small">{L.tcDragHint}</span>
+            <button type="button" className="secondary" disabled={!canUndoMove} onClick={undoLastMove}>{L.tcUndoMove}</button>
+          </div>
           <div className="row muted small">
             <span style={{ color: '#d97706' }}>● {L.smRestricted}</span>
             <span style={{ color: '#1d6fd8' }}>● {L.smWheelchair}</span>
           </div>
-          {problems.length > 0 && <div className="muted small" data-testid="stale-preview">{L.tbPreviewStale}</div>}
-          {lastValid.current && (
-            <SeatMapView layout={lastValid.current} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+          {problems.length > 0 && !liveOverlap && !dragging && <div className="muted small" data-testid="stale-preview">{L.tbPreviewStale}</div>}
+          {previewLayout && (
+            <div style={{ position: 'relative' }}>
+            {dragging && problems.length > 0 && (
+              <div className="error" data-testid="drag-problems" style={{ position: 'absolute', left: 8, bottom: 8, right: 8, zIndex: 2, pointerEvents: 'none', margin: 0 }}>
+                {problems.map((p) => <div key={p}>{p}</div>)}
+              </div>
+            )}
+            <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={onTableDrag} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            </div>
           )}
         </div>
 
