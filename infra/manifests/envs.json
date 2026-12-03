@@ -31,7 +31,7 @@
     "prod": {
       "namespace": "event360-prod",
       "domain": "event360.app",
-      "imageTag": "f7fddff3bac54fdf18d87b376ee8b67cf289317c",
+      "imageTag": "62ebf56bde6acbcbcab1e1ed7380ef9e45c8a3a0",
       "otpDevEcho": false,
       "paymentsMock": false,
       "replicas": {
