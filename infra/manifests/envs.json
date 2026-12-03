@@ -5,7 +5,7 @@
     "dev": {
       "namespace": "event360-dev",
       "domain": "dev.event360.app",
-      "imageTag": "3e4995e5103ef65effba680fd10084d125504f42",
+      "imageTag": "69d74654f4cd0fdb0d79a44ca5054af83400e0d5",
       "otpDevEcho": true,
       "paymentsMock": true,
       "replicas": {
