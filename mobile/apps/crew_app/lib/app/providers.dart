@@ -74,21 +74,36 @@ class SessionNotifier extends Notifier<CrewSession?> {
     return raw == null ? null : CrewSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
 
-  /// The device name staff last gave. The session forgets its name to send a code session back to the gate setup, and
-  /// is removed on sign-out; the name fields are filled from this, so a name typed once is not replaced by the
-  /// "Crew device" fallback when staff only change the gate or sign in again.
+  /// The device name staff last typed (trimmed; never the fallback). The session forgets its name to send a code session
+  /// back to the gate setup, and is removed on sign-out; the name fields are filled from this, so a name typed once is
+  /// not replaced by the fallback when staff only change the gate or sign in again. A field left empty is remembered
+  /// as empty (it shows its hint again).
   static const _nameKey = 'crew_device_name';
 
+  /// The name a device gets when staff leave the field empty.
+  static const fallbackDeviceName = 'Crew device';
+
   String get lastDeviceName {
+    final kept = ref.read(prefsProvider).getString(_nameKey);
+    if (kept != null) return kept;
     final s = state?.deviceName ?? '';
-    return s.isNotEmpty ? s : ref.read(prefsProvider).getString(_nameKey) ?? '';
+    return s == fallbackDeviceName ? '' : s;
+  }
+
+  /// Remembers what staff typed in a name field and returns the name the device uses.
+  Future<String> _typedName(String typed) async {
+    final name = typed.trim();
+    final p = ref.read(prefsProvider);
+    name.isEmpty ? await p.remove(_nameKey) : await p.setString(_nameKey, name);
+    return name.isEmpty ? fallbackDeviceName : name;
   }
 
   Future<void> _set(CrewSession? s) async {
-    final name = s != null && s.deviceName.isNotEmpty ? s.deviceName : state?.deviceName ?? '';
-    state = s;
+    // A name typed before this was remembered (an older install) is kept before the session forgets it
+    final old = state?.deviceName ?? '';
     final p = ref.read(prefsProvider);
-    if (name.isNotEmpty && p.getString(_nameKey) != name) await p.setString(_nameKey, name);
+    if (p.getString(_nameKey) == null && old.isNotEmpty && old != fallbackDeviceName && (s == null || s.deviceName.isEmpty)) await p.setString(_nameKey, old);
+    state = s;
     if (s == null) {
       await p.remove(_key);
     } else {
@@ -101,14 +116,21 @@ class SessionNotifier extends Notifier<CrewSession?> {
     await _set(CrewSession(mode: 'account', deviceName: state?.deviceName ?? ''));
   }
 
-  Future<void> redeemCode(String code, String deviceName) async {
-    final r = await ref.read(apiProvider).crewRedeem(code.trim(), deviceName.trim());
-    await _set(CrewSession(mode: 'code', event: r.event, gate: r.gate ?? '', deviceName: deviceName.trim()));
+  /// [typedName] is the name field as staff left it (empty: the fallback name).
+  Future<void> redeemCode(String code, String typedName) async {
+    final typed = typedName.trim();
+    final r = await ref.read(apiProvider).crewRedeem(code.trim(), typed.isEmpty ? fallbackDeviceName : typed);
+    final name = await _typedName(typedName);
+    await _set(CrewSession(mode: 'code', event: r.event, gate: r.gate ?? '', deviceName: name));
   }
 
   Future<void> chooseEvent(CrewEvent e) async => _set(state!.copyWith(event: e));
 
-  Future<void> setGate(String gate, String deviceName) async => _set(state!.copyWith(gate: gate.trim(), deviceName: deviceName.trim()));
+  /// [typedName] is the name field as staff left it (empty: the fallback name).
+  Future<void> setGate(String gate, String typedName) async {
+    final name = await _typedName(typedName);
+    await _set(state!.copyWith(gate: gate.trim(), deviceName: name));
+  }
 
   /// Back to event/gate selection (account) or gate setup (code).
   Future<void> changeEventOrGate() async => _set(state!.isCode ? state!.copyWith(deviceName: '') : state!.copyWith(clearEvent: true));

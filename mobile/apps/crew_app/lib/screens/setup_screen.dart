@@ -52,7 +52,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
           style: E360Buttons.gold,
           icon: const Icon(Icons.qr_code_scanner),
           label: Text(t.startScanning),
-          onPressed: () => ref.read(sessionProvider.notifier).setGate(_gate.text, _device.text.trim().isEmpty ? 'Crew device' : _device.text),
+          onPressed: () => ref.read(sessionProvider.notifier).setGate(_gate.text, _device.text),
         ),
       ]),
     );

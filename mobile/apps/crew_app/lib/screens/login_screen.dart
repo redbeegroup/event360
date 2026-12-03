@@ -100,7 +100,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
             style: E360Buttons.gold,
             onPressed: _busy
                 ? null
-                : () => _run(() => session.redeemCode(extractEventCode(_code.text) ?? _code.text, _device.text.trim().isEmpty ? 'Crew device' : _device.text)),
+                : () => _run(() => session.redeemCode(extractEventCode(_code.text) ?? _code.text, _device.text)),
             child: Text(t.useCode),
           ),
         ]),

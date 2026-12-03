@@ -51,7 +51,7 @@ void main() {
       expect(find.text('Side door · Gate phone'), findsOneWidget, reason: 'not "Crew device"');
     });
 
-    testWidgets('a name never typed still falls back to "Crew device"', (tester) async {
+    testWidgets('a name never typed still falls back to "Crew device", which is never kept as the typed name', (tester) async {
       await pumpCrew(tester);
       await tester.tap(find.text('Event code'));
       await tester.pumpAndSettle();
@@ -59,6 +59,32 @@ void main() {
       await tester.tap(find.text('Start with this code'));
       await tester.pumpAndSettle();
       expect(find.text('Side door · Crew device'), findsOneWidget);
+      await _menu(tester, 'Change event or gate');
+      expect(_fieldText(tester, 1), '', reason: 'the field stays empty and shows its hint');
+      expect(find.text('e.g. Gate A phone'), findsOneWidget);
+      await tester.tap(find.text('Start scanning'));
+      await tester.pumpAndSettle();
+      await _menu(tester, 'Sign out');
+      await tester.tap(find.text('Event code'));
+      await tester.pumpAndSettle();
+      expect(_fieldText(tester, 1), '', reason: 'nor at sign-in');
+    });
+
+    testWidgets('only the trimmed typed text is kept; a name cleared by staff is not brought back', (tester) async {
+      await pumpCrew(tester, prefs: readySession());
+      await _menu(tester, 'Change event or gate');
+      await tester.enterText(find.byType(TextField).at(1), '  Door 3 tablet  ');
+      await tester.tap(find.text('Start scanning'));
+      await tester.pumpAndSettle();
+      expect(find.text('Side door · Door 3 tablet'), findsOneWidget);
+      await _menu(tester, 'Change event or gate');
+      expect(_fieldText(tester, 1), 'Door 3 tablet');
+      await tester.enterText(find.byType(TextField).at(1), '');
+      await tester.tap(find.text('Start scanning'));
+      await tester.pumpAndSettle();
+      expect(find.text('Side door · Crew device'), findsOneWidget);
+      await _menu(tester, 'Change event or gate');
+      expect(_fieldText(tester, 1), '', reason: 'staff emptied it; the hint shows');
     });
   });
 }
