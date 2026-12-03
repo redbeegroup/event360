@@ -81,12 +81,47 @@ export function canUndoMove(l: Layout, last: { tableKey: string; x: number; y: n
   return tablePosition(l, last.tableKey) !== null && JSON.stringify(l) === last.after;
 }
 
+// The validator reports an overlap as: Section "<key>": tables "<a>" and "<b>" overlap. Keys and labels may contain
+// double quotes, so the text is never split by pattern: it is classified by its fixed ends, and the two tables are
+// found by matching the text against the layout's own sections and labels.
+const OVERLAP_HEAD = 'Section "';
+const OVERLAP_MID = '": tables "';
+const OVERLAP_TAIL = '" overlap';
+const isOverlap = (p: string) => p.startsWith(OVERLAP_HEAD) && p.endsWith(OVERLAP_TAIL) && p.includes(`${OVERLAP_MID}`) && p.includes('" and "');
+
+/** Table keys ("<section>:<label>") named by one overlap problem, found in `l`; null when `l` has no such pair. */
+function overlapKeys(p: string, l: Layout): [string, string] | null {
+  for (const sec of l.sections) {
+    if (sec.kind !== 'TABLES' || !sec.tables) continue;
+    const head = `${OVERLAP_HEAD}${sec.key}${OVERLAP_MID}`;
+    if (!p.startsWith(head)) continue;
+    const rest = p.slice(head.length, p.length - OVERLAP_TAIL.length);
+    for (const a of sec.tables) {
+      const pre = `${a.label}" and "`;
+      if (!rest.startsWith(pre)) continue;
+      const b = sec.tables.find((t) => t.label === rest.slice(pre.length));
+      if (b) return [`${sec.key}:${a.label}`, `${sec.key}:${b.label}`];
+    }
+  }
+  return null;
+}
+
+/** Old fallback for when no layout is at hand: only exact for keys and labels without double quotes. */
 const OVERLAP = /^Section "([^"]*)": tables "([^"]*)" and "([^"]*)" overlap$/;
 
-/** Table keys ("<section>:<label>") named by the validator's overlap problems. */
-export function overlappingTables(problems: string[]): Set<string> {
+/**
+ * Table keys ("<section>:<label>") named by the validator's overlap problems. Pass the layout the problems came
+ * from: the keys are then read from it, whatever characters labels hold.
+ */
+export function overlappingTables(problems: string[], l?: Layout): Set<string> {
   const out = new Set<string>();
   for (const p of problems) {
+    const ks = l ? overlapKeys(p, l) : null;
+    if (ks) {
+      out.add(ks[0]);
+      out.add(ks[1]);
+      continue;
+    }
     const m = OVERLAP.exec(p);
     if (m) {
       out.add(`${m[1]}:${m[2]}`);
@@ -98,5 +133,5 @@ export function overlappingTables(problems: string[]): Set<string> {
 
 /** True when there are problems and every one of them is a table overlap (the map can still be drawn). */
 export function onlyOverlaps(problems: string[]): boolean {
-  return problems.length > 0 && problems.every((p) => OVERLAP.test(p));
+  return problems.length > 0 && problems.every(isOverlap);
 }

@@ -137,7 +137,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
   const previewLayout = check.ok || liveOverlap ? layout : lastValid.current;
   const tableMarks = useMemo(() => {
     const marks: Record<string, { stroke: string }> = {};
-    if (liveOverlap) for (const k of overlappingTables(problems)) marks[k] = { stroke: '#d92d20' };
+    if (liveOverlap) for (const k of overlappingTables(problems, layout)) marks[k] = { stroke: '#d92d20' };
     return marks;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [check]);
@@ -651,7 +651,7 @@ export function SeatMapEditor({ initial, onSave, onImport, onPublish, labels: L,
                 {problems.map((p) => <div key={p}>{p}</div>)}
               </div>
             )}
-            <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={check.ok || liveOverlap ? onTableDrag : undefined} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
+            <SeatMapView layout={previewLayout} fitContent fitSignal={fitSignal} selected={selected} onToggle={toggleSeat} onSectionClick={setActiveKey} onTableClick={pickTable} onTableDrag={check.ok || liveOverlap || dragging ? onTableDrag : undefined} tableMarks={tableMarks} showRowLabels lang={lang} ariaLabel={L.smSeatMap} stageLabel={L.smStage} />
             </div>
           )}
         </div>

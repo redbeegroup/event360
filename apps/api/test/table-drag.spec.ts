@@ -68,6 +68,28 @@ describe('dragging a table (maths)', () => {
     expect(onlyOverlaps([])).toBe(false);
   });
 
+  it('an overlap is still seen when a table label contains a double quote', () => {
+    const l = ballroom();
+    const t1 = web.expandTables(l).find((t) => t.key === 'T:1')!;
+    const labelled = JSON.parse(JSON.stringify(l));
+    labelled.sections.find((s: any) => s.key === 'T').tables.find((t: any) => t.label === '1').label = 'A"1';
+    expect(web.validateLayout(labelled).ok).toBe(true);
+    const onto = moveTable(labelled, 'T:2', { x: t1.cx + 5, y: t1.cy });
+    const problems = problemsOf(onto);
+    expect(problems).toEqual(['Section "T": tables "A"1" and "2" overlap']);
+    expect(onlyOverlaps(problems)).toBe(true);
+    expect([...overlappingTables(problems, onto)].sort()).toEqual(['T:2', 'T:A"1']);
+    // a section key with quotes and a label that imitates the message text
+    const odd = JSON.parse(JSON.stringify(labelled));
+    odd.sections.find((s: any) => s.key === 'T').tables.find((t: any) => t.label === '2').label = 'x" and "y';
+    const onto2 = moveTable(odd, 'T:x" and "y', { x: t1.cx + 5, y: t1.cy });
+    const p2 = problemsOf(onto2);
+    expect(onlyOverlaps(p2)).toBe(true);
+    expect([...overlappingTables(p2, onto2)].sort()).toEqual(['T:A"1', 'T:x" and "y']);
+    // other problems are still not overlaps
+    expect(onlyOverlaps([...problems, 'Layout width and height must be numbers'])).toBe(false);
+  });
+
   it('undo restores the table to where it was before the move, in one step', () => {
     const l = ballroom();
     const before = tablePosition(l, 'T:3')!;
