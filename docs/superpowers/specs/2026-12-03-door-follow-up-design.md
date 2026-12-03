@@ -1,6 +1,6 @@
 # Door app follow-up — design (short)
 
-Date: 2026-12-03. Status: approved by the owner; build in progress.
+Date: 2026-12-03. Status: approved and built (on dev; prod when the owner asks).
 
 Closes the door leftovers recorded in `2026-12-03-tables-clean-up-design.md`. Door app only (`mobile/apps/crew_app`).
 
@@ -29,3 +29,27 @@ card shows; clearing marks on a timer guesses at the network).
 Tests first for 1–3; independent review of the diff; a browser walk with mouse and touch (typed code while a result
 card shows; offline accept, upload, connection dropped before the new list, same ticket refused offline).
 Dev first; prod when the owner asks.
+
+## Built: what changed during the build
+
+Screenshots of the browser walk: `docs/design/door-follow-up/`. Door app tests: 217.
+
+- **Item 2** uses no clocks: each event counts its upload answers, and a list clears the marks of the uploads that
+  had answered before its fetch started. The record of uploaded marks is stored beside the marks; a mark with no
+  queued scan and no record is cleared by the first list after a restart.
+- **Added from review:** an undo fetches a fresh list at once (so re-entry is possible straight away); a late, older
+  list can no longer overwrite a newer saved one, and a list is always saved under its own event (it could be saved
+  under another event's key after a switch).
+- **Item 3:** the cause was the name field coming up empty after changing the gate or signing in again with the
+  code; the app remembers the last name typed on the device. "Crew device" itself is never remembered.
+- **Item 4 (not fixed):** with web accessibility on, the web framework's own text field loses focus after the first
+  Enter; a one-field app outside our code does the same. Nothing changed for it.
+
+## Known and left for later
+
+- After staff type a code once on a phone (web build), tapping elsewhere no longer closes the on-screen keyboard;
+  the phone's back or Done button does. The owner's alternative: let finger taps close it again.
+- Marks of scans the server rejected stay until the next list (the table's arrived count can be one high for up to
+  two minutes).
+- Screen reader on the web build: every typed code after the first is lost until the field is clicked again.
+- Walked in a desktop browser with mouse and emulated touch, not on real phones or handheld scanners.
