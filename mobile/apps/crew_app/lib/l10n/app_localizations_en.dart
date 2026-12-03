@@ -308,4 +308,8 @@ class L10nEn extends L10n {
 
   @override
   String get tcWhyTransferred => 'the ticket was passed on to someone else';
+
+  @override
+  String get tcSyncFailing =>
+      'Could not save the sync results on this phone. Tell your organizer.';
 }

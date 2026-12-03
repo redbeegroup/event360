@@ -624,6 +624,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'the ticket was passed on to someone else'**
   String get tcWhyTransferred;
+
+  /// No description provided for @tcSyncFailing.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the sync results on this phone. Tell your organizer.'**
+  String get tcSyncFailing;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

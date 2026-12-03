@@ -93,6 +93,7 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
         ),
       );
     } finally {
+      ctrl.dismissResult(); // the card was shown in the dialog; the scan screen has nothing of it to show
       ctrl.releaseNotice();
     }
     if (!mounted) return;

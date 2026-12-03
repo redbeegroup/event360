@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crew_app/app/checkin_controller.dart';
 import 'package:crew_app/app/providers.dart';
 import 'package:crew_app/main.dart';
+import 'package:crew_app/widgets/qr_scanner_view.dart';
 import 'package:event360_core/event360_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,12 +58,56 @@ class NoticeApi extends FakeCrewApi {
   }
 }
 
-Future<(NoticeApi, ProviderContainer, String qr)> pumpDevice(WidgetTester tester, {String lang = 'en', Map<String, Object> prefs = const {}, SharedPreferences? sp, NoticeApi? api}) async {
+/// Prefs that remember the order of writes, can fail a key (storage full) and can hold a write back.
+class RecordingPrefs implements SharedPreferences {
+  RecordingPrefs(this.inner);
+  final SharedPreferences inner;
+  final writes = <String>[];
+  final failOn = <String>{};
+  Future<void> Function(String key)? beforeSet;
+  @override
+  String? getString(String key) => inner.getString(key);
+  @override
+  Set<String> getKeys() => inner.getKeys();
+  @override
+  Future<bool> setString(String key, String value) {
+    writes.add(key);
+    if (failOn.contains(key)) return Future.error(Exception('disk full'));
+    final hold = beforeSet;
+    if (hold == null) return inner.setString(key, value);
+    return hold(key).then((_) => inner.setString(key, value));
+  }
+
+  @override
+  Future<bool> remove(String key) {
+    writes.add('-$key');
+    return inner.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(invocation.memberName.toString());
+}
+
+String _stored(String clientId, {DateTime? at, String name = 'Aung Aung'}) => jsonEncode({
+      'clientId': clientId,
+      'result': 'INVALID',
+      'reason': 'changed_hands',
+      'shownName': name,
+      'shownSeat': 'Balcony · Row C · Seat 12',
+      'scannedAt': (at ?? DateTime.now().subtract(const Duration(hours: 2))).toUtc().toIso8601String(),
+    });
+
+Map<String, Object> _storedRejected(List<String> ids, {DateTime? at}) => {_rejectedKey: '[${ids.map((i) => _stored(i, at: at)).join(',')}]'};
+
+Map<String, dynamic> _oldPending(String id) => {'clientId': id, 'qr': 'x.y', 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
+
+Future<(NoticeApi, ProviderContainer, String qr)> pumpDevice(WidgetTester tester, {String lang = 'en', Map<String, Object> prefs = const {}, SharedPreferences? sp, NoticeApi? api, SharedPreferences Function(SharedPreferences)? wrap}) async {
   final (qr, key) = await tester.runAsync(() => signedQr(_tid)) as (String, String);
   phoneScreen(tester);
   if (sp == null) {
     SharedPreferences.setMockInitialValues({'crew_lang': lang, ...readySession(), ...prefs});
     sp = await SharedPreferences.getInstance();
+    if (wrap != null) sp = wrap(sp);
   }
   final a = api ?? NoticeApi(MemoryTokenStore());
   await tester.pumpWidget(ProviderScope(
@@ -79,6 +125,8 @@ Future<(NoticeApi, ProviderContainer, String qr)> pumpDevice(WidgetTester tester
   a.publicKey = key;
   return (a, ProviderScope.containerOf(tester.element(find.byType(CrewApp))), qr);
 }
+
+Future<void> pumpEventQueueFor() => Future<void>.delayed(const Duration(milliseconds: 50));
 
 Future<void> loadList(WidgetTester tester, ProviderContainer c) => tester.runAsync(() => c.read(checkinProvider.notifier).refreshManifest());
 
@@ -332,9 +380,8 @@ void main() {
       expect(_notice, findsOneWidget);
     });
 
-    testWidgets('the lookup card dialog holds it until it closes', (tester) async {
-      final old = {'clientId': 'old-1', 'qr': 'x.y', 'method': 'QR', 'deviceId': 'd', 'scannedAt': '2027-01-15T10:40:00.000Z', '_accepted': true};
-      final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([old])});
+    testWidgets('the lookup card dialog holds it until it closes, then it shows on the lookup screen', (tester) async {
+      final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])});
       await tester.tap(find.byTooltip('Find guest'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('lookupInput')), 'Aung');
@@ -345,16 +392,15 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Check in').last);
       await tester.pumpAndSettle();
       expect(find.text('Checked in'), findsOneWidget);
-      // the card is still up, but the scan screen's own result is gone: only the dialog holds the notice
-      c.read(checkinProvider.notifier).dismissResult();
       await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
       await tester.pumpAndSettle();
       expect(c.read(checkinProvider).rejected, hasLength(1));
       expect(find.text('Checked in'), findsOneWidget);
-      expect(_notice, findsNothing);
-      await tester.tapAt(const Offset(5, 5)); // close the card
+      expect(_notice, findsNothing, reason: 'the card is open');
+      await tester.tapAt(const Offset(5, 5)); // close the card, as staff do
       await tester.pumpAndSettle();
-      expect(_notice, findsOneWidget);
+      expect(find.byKey(const Key('lookupInput')), findsOneWidget, reason: 'still on the lookup screen');
+      expect(_notice, findsOneWidget, reason: 'no card is on screen any more');
       expect(c.read(checkinProvider).noticeHolds, 0);
       expect(api.syncs, greaterThan(0));
     });
@@ -439,31 +485,91 @@ void main() {
     });
 
     testWidgets('it is written before the queue is shortened', (tester) async {
-      final (api, c, qr) = await pumpDevice(tester);
+      late RecordingPrefs rec;
+      final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
       await loadList(tester, c);
       api.offline = true;
       await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
       api.offline = false;
-      var sawBoth = false;
-      final sp = c.read(prefsProvider);
-      // the answer arrives; by the time the queue is empty on disk the rejection is already there
+      rec.writes.clear();
       await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
-      final queue = jsonDecode(sp.getString(_pendingKey)!) as List;
-      sawBoth = queue.isEmpty && sp.getString(_rejectedKey) != null;
-      expect(sawBoth, isTrue);
+      final r = rec.writes.indexOf(_rejectedKey), q = rec.writes.indexOf(_pendingKey);
+      expect(r, isNonNegative);
+      expect(q, isNonNegative);
+      expect(r, lessThan(q), reason: 'writes were ${rec.writes}');
       await tester.pumpAndSettle();
     });
 
-    testWidgets('another event opened: the old event\'s notice is dropped', (tester) async {
-      final (api, c, qr) = await pumpDevice(tester);
-      await loadList(tester, c);
-      await acceptThenSync(tester, api, c, qr);
-      expect(c.read(prefsProvider).getString(_rejectedKey), isNotNull);
+    testWidgets('another event opened: the old event\'s notice stays stored', (tester) async {
+      final (_, c, _) = await pumpDevice(tester, prefs: _storedRejected(['r1']));
+      expect(_notice, findsOneWidget);
       await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson({...eventJson(), 'id': '33333333-3333-3333-3333-333333333333'}));
       await tester.pumpAndSettle();
-      expect(c.read(prefsProvider).getString(_rejectedKey), isNull);
-      expect(c.read(checkinProvider).rejected, isEmpty);
+      expect(c.read(prefsProvider).getString(_rejectedKey), isNotNull);
       expect(_notice, findsNothing);
+      await c.read(sessionProvider.notifier).chooseEvent(CrewEvent.fromJson(eventJson()));
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget, reason: 'back on that event, the notice is still due');
+    });
+
+    testWidgets('an automatic sign-out keeps them; the next session on that event shows the notice first', (tester) async {
+      final (_, c, _) = await pumpDevice(tester, prefs: _storedRejected(['r1']));
+      await c.read(sessionProvider.notifier).signOut(); // what a 401 does
+      await tester.pumpAndSettle();
+      expect(c.read(sessionProvider), isNull);
+      expect(c.read(prefsProvider).getString(_rejectedKey), isNotNull);
+      expect(_notice, findsNothing);
+      await c.read(sessionProvider.notifier).redeemCode('K7QM-4XRT', 'Gate phone');
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      expect(find.text('Shown: Aung Aung'), findsOneWidget);
+      expect(find.byKey(const Key('manualInput')).hitTestable(), findsNothing);
+    });
+
+    for (final action in ['Change event or gate', 'Sign out']) {
+      testWidgets('manual "$action" waits for the notice to be dismissed', (tester) async {
+        final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])});
+        api.holderNow = null;
+        // a result card is open (and a rejected scan came in meanwhile), so the notice is held and the menu can be reached
+        await tester.runAsync(() => c.read(checkinProvider.notifier).scan('void.qr'));
+        await tester.pumpAndSettle();
+        await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+        await tester.pumpAndSettle();
+        expect(c.read(checkinProvider).rejected, hasLength(1));
+        expect(_notice, findsNothing);
+        await tester.tap(find.byType(PopupMenuButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(c.read(sessionProvider), isNotNull, reason: 'not yet');
+        expect(c.read(sessionProvider)!.deviceName, 'Gate phone');
+        c.read(checkinProvider.notifier).dismissResult();
+        await tester.pumpAndSettle();
+        expect(_notice, findsOneWidget, reason: 'shown first');
+        expect(c.read(sessionProvider)?.deviceName, 'Gate phone');
+        await tester.tap(_dismiss);
+        await tester.pumpAndSettle();
+        if (action == 'Sign out') {
+          expect(c.read(sessionProvider), isNull);
+        } else {
+          expect(c.read(sessionProvider)!.deviceName, isEmpty);
+        }
+        expect(c.read(prefsProvider).getString(_rejectedKey), isNull);
+      });
+    }
+
+    testWidgets('entries older than 7 days are dropped at start-up, in every event', (tester) async {
+      final old = DateTime.now().subtract(const Duration(days: 8));
+      const other = 'crew_rejected_33333333-3333-3333-3333-333333333333';
+      final (_, c, _) = await pumpDevice(tester, prefs: {
+        _rejectedKey: '[${_stored('fresh')},${_stored('stale', at: old)}]',
+        other: '[${_stored('stale-other', at: old)}]',
+      });
+      expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['fresh']);
+      expect((jsonDecode(c.read(prefsProvider).getString(_rejectedKey)!) as List), hasLength(1));
+      expect(c.read(prefsProvider).getString(other), isNull);
+      expect(_notice, findsOneWidget);
+      expect(find.text('Shown: Aung Aung'), findsOneWidget);
     });
   });
 
@@ -523,5 +629,63 @@ void main() {
     await tester.tap(_dismissAny);
     await tester.pumpAndSettle();
     expect(_notice, findsNothing);
+  });
+
+  testWidgets('a QR presented while the notice is up produces no check-in and no card', (tester) async {
+    final (api, c, qr) = await pumpDevice(tester, prefs: _storedRejected(['r1']));
+    expect(_notice, findsOneWidget);
+    final scanner = tester.widget<QrScannerView>(find.byType(QrScannerView, skipOffstage: false));
+    expect(scanner.paused, isTrue, reason: 'the camera is paused under the notice');
+    scanner.onCode(qr);
+    await tester.pumpAndSettle();
+    expect(api.scans, isEmpty);
+    expect(c.read(checkinProvider).last, isNull);
+    expect(c.read(checkinProvider).pending, isEmpty);
+    expect(find.byKey(const Key('result')), findsNothing);
+  });
+
+  testWidgets('a dismissed scan never returns and a new one is never lost (dismiss during a sync)', (tester) async {
+    late RecordingPrefs rec;
+    final (api, c, _) = await pumpDevice(tester,
+        prefs: {..._storedRejected(['r1']), _pendingKey: jsonEncode([_oldPending('new-1')])}, wrap: (sp) => rec = RecordingPrefs(sp));
+    expect(_notice, findsOneWidget);
+    api.holderNow = null;
+    await tester.runAsync(() async {
+      // created in the real-async zone, where the sync runs
+      final release = Completer<void>();
+      rec.beforeSet = (key) => key == _pendingKey ? release.future : Future<void>.value();
+      final f = c.read(checkinProvider.notifier).refresh();
+      await pumpEventQueueFor();
+      c.read(checkinProvider.notifier).dismissNotice(); // staff tap while the sync is still writing
+      release.complete();
+      await f;
+    });
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).rejected.map((r) => r.clientId), ['new-1']);
+    final stored = jsonDecode(rec.getString(_rejectedKey)!) as List;
+    expect(stored.map((j) => (j as Map)['clientId']), ['new-1']);
+    expect(_notice, findsOneWidget, reason: 'the newly rejected scan is shown');
+  });
+
+  testWidgets('if the rejected scans cannot be saved, the queue stays and staff are told', (tester) async {
+    late RecordingPrefs rec;
+    final (api, c, qr) = await pumpDevice(tester, wrap: (sp) => rec = RecordingPrefs(sp));
+    await loadList(tester, c);
+    api.offline = true;
+    await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+    api.offline = false;
+    c.read(checkinProvider.notifier).dismissResult();
+    rec.failOn.add(_rejectedKey);
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).pending, hasLength(1), reason: 'the queue is kept, as now');
+    expect(c.read(checkinProvider).pending.single.containsKey('_shown'), isTrue);
+    expect(find.textContaining('Could not save the sync results'), findsOneWidget);
+    // staff still see the rejected scan now, and once it can be saved the banner goes
+    rec.failOn.clear();
+    await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not save the sync results'), findsNothing);
+    expect(c.read(checkinProvider).pending, isEmpty);
   });
 }

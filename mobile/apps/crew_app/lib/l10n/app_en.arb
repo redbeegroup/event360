@@ -166,5 +166,6 @@
  "@tcNoticeNow": {"placeholders": {"name": {"type": "String"}}},
  "tcNoticeNoName": "Name not saved",
  "tcNoticeDismiss": "I've told the door team",
- "tcWhyTransferred": "the ticket was passed on to someone else"
+ "tcWhyTransferred": "the ticket was passed on to someone else",
+ "tcSyncFailing": "Could not save the sync results on this phone. Tell your organizer."
 }

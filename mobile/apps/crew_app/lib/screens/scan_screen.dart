@@ -27,8 +27,28 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   final _focus = FocusNode();
   Timer? _hide;
 
+  /// Whether this screen is holding the door notice back because its result card is on screen.
+  bool _holding = false;
+  CheckinController? _ctrl;
+
+  /// The notice waits only while a result card is ACTUALLY visible here: its card is shown (the lookup screen clears the card it showed in its own dialog).
+  void _syncHold(bool visible) {
+    if (visible == _holding) return;
+    _holding = visible;
+    final ctrl = _ctrl ?? ref.read(checkinProvider.notifier);
+    _ctrl = ctrl;
+    Future.microtask(() {
+      try {
+        visible ? ctrl!.holdNotice() : ctrl!.releaseNotice();
+      } catch (_) {
+        // the controller went away with its session
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _syncHold(false);
     _hide?.cancel();
     _input.dispose();
     _focus.dispose();
@@ -36,6 +56,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 
   Future<void> _handle(String raw) async {
+    // While the door notice is up nothing is scanned: no check-in, no result card
+    if (ref.read(checkinProvider).noticeDue) return;
     final ctrl = ref.read(checkinProvider.notifier);
     try {
       final out = await ctrl.scan(raw);
@@ -64,6 +86,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     final event = session?.event;
     if (event == null) return const SizedBox.shrink();
     final last = st.last;
+    _syncHold(last != null);
     final total = st.registered;
     final pct = total == 0 ? 0.0 : (st.checkedIn / total).clamp(0.0, 1.0);
     final theme = Theme.of(context);
@@ -80,6 +103,14 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           dividerColor: Colors.transparent,
           leading: Icon(Icons.cloud_off, color: warnInk),
           content: Text(t.offlineBanner(st.pending.length), style: TextStyle(color: warnInk, fontWeight: FontWeight.w600)),
+          actions: [TextButton(onPressed: () => ref.read(checkinProvider.notifier).refresh(), child: Text(t.retry))],
+        ),
+      if (st.syncFailing)
+        MaterialBanner(
+          backgroundColor: warnBg,
+          dividerColor: Colors.transparent,
+          leading: Icon(Icons.error_outline, color: warnInk),
+          content: Text(t.tcSyncFailing, style: TextStyle(color: warnInk, fontWeight: FontWeight.w600)),
           actions: [TextButton(onPressed: () => ref.read(checkinProvider.notifier).refresh(), child: Text(t.retry))],
         ),
       if (st.conflicts.isNotEmpty)
@@ -105,8 +136,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'lang') await ref.read(langProvider.notifier).toggle();
-              if (v == 'switch') await ref.read(sessionProvider.notifier).changeEventOrGate();
-              if (v == 'out') await ref.read(sessionProvider.notifier).signOut();
+              if (v == 'switch') await afterNotice(ref, () => ref.read(sessionProvider.notifier).changeEventOrGate());
+              if (v == 'out') await afterNotice(ref, () => ref.read(sessionProvider.notifier).signOut());
             },
             itemBuilder: (_) => [
               PopupMenuItem(value: 'lang', child: Text(t.language)),
@@ -144,7 +175,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           ...banners,
         Expanded(
           child: Stack(fit: StackFit.expand, children: [
-            QrScannerView(onCode: _handle, paused: st.busy),
+            QrScannerView(onCode: _handle, paused: st.busy || st.noticeDue),
             if (st.busy) const Center(child: CircularProgressIndicator()),
             if (last == null)
               Positioned(

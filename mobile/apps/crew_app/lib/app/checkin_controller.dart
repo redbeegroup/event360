@@ -6,6 +6,7 @@ import 'package:event360_core/event360_core.dart';
 import 'package:event360_ticketing/event360_ticketing.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'providers.dart';
 
@@ -95,6 +96,7 @@ class CheckinState {
     this.busy = false,
     this.rejected = const [],
     this.noticeHolds = 0,
+    this.syncFailing = false,
   });
 
   final bool online;
@@ -116,11 +118,15 @@ class CheckinState {
   /// Rejected scans not yet dismissed (stored on the device, so the notice comes back after a restart).
   final List<RejectedScan> rejected;
 
-  /// Screens that are showing a result card of their own (the notice waits for them).
+  /// Result cards or dialogs actually on screen right now (the notice waits for them): the scan screen while its
+  /// card is shown, the lookup screen while its card dialog is open.
   final int noticeHolds;
 
-  /// The full-screen notice is due: something to say, and no result card open.
-  bool get noticeDue => rejected.isNotEmpty && last == null && noticeHolds == 0;
+  /// Saving the results of a sync failed (storage full): the queue is kept and syncing keeps failing until it is fixed.
+  final bool syncFailing;
+
+  /// The full-screen notice is due: something to say, and no result card or dialog on screen.
+  bool get noticeDue => rejected.isNotEmpty && noticeHolds == 0;
 
   int get checkedIn => (stats?.checkedIn ?? 0) + pending.where((p) => p['_accepted'] == true).length;
   int get registered => stats?.registered ?? manifest?.tickets.where((t) => t.status == 'VALID' || t.status == 'CHECKED_IN').length ?? 0;
@@ -137,6 +143,7 @@ class CheckinState {
     bool? busy,
     List<RejectedScan>? rejected,
     int? noticeHolds,
+    bool? syncFailing,
   }) =>
       CheckinState(
         online: online ?? this.online,
@@ -149,6 +156,7 @@ class CheckinState {
         busy: busy ?? this.busy,
         rejected: rejected ?? this.rejected,
         noticeHolds: noticeHolds ?? this.noticeHolds,
+        syncFailing: syncFailing ?? this.syncFailing,
       );
 }
 
@@ -164,9 +172,6 @@ class CheckinController extends Notifier<CheckinState> {
   String get _localKey => 'crew_local_$_eventId';
   String get _rejectedKey => 'crew_rejected_$_eventId';
 
-  /// The event whose rejected scans this controller holds; another event (or none) drops them.
-  String? _noticeEvent;
-
   @override
   CheckinState build() {
     final session = ref.watch(sessionProvider);
@@ -175,10 +180,7 @@ class CheckinController extends Notifier<CheckinState> {
     }
     _timers.clear();
     final p = ref.read(prefsProvider);
-    // Rejected scans belong to the event they were found for: the session ending or another event opened drops them
-    final previous = _noticeEvent;
-    _noticeEvent = session?.event?.id;
-    if (previous != null && previous != _noticeEvent) p.remove('crew_rejected_$previous');
+    _dropOldRejected(p);
     if (session?.event == null) return const CheckinState();
     final rawManifest = p.getString(_manifestKey);
     final rawLocal = p.getString(_localKey);
@@ -208,6 +210,22 @@ class CheckinController extends Notifier<CheckinState> {
 
   Event360Api get _api => ref.read(apiProvider);
   CrewSession get _session => ref.read(sessionProvider)!;
+
+  /// Rejected scans stay stored per event until dismissed; so names do not sit on a device for ever, entries older than
+  /// 7 days (of any event) are dropped at start-up.
+  void _dropOldRejected(SharedPreferences p) {
+    final cutoff = DateTime.now().subtract(const Duration(days: 7));
+    for (final key in p.getKeys().where((k) => k.startsWith('crew_rejected_')).toList()) {
+      final all = _readRejected(p.getString(key));
+      final kept = all.where((r) => r.scannedAt.isAfter(cutoff)).toList();
+      if (kept.length == all.length) continue;
+      if (kept.isEmpty) {
+        p.remove(key);
+      } else {
+        p.setString(key, jsonEncode([for (final r in kept) r.toJson()]));
+      }
+    }
+  }
 
   List<RejectedScan> _readRejected(String? raw) {
     if (raw == null) return const [];
@@ -287,16 +305,33 @@ class CheckinController extends Notifier<CheckinState> {
     final sent = batch.map((s) => s['clientId']).toSet();
     final remaining = state.pending.where((s) => !sent.contains(s['clientId'])).toList();
     // Rejected scans are saved before the queue is shortened: the notice is never lost to a restart in between
-    final known = state.rejected.map((r) => r.clientId).toSet();
-    final rejected = [
-      ...state.rejected,
+    // Storage is the truth: dismissed scans are gone from it, so they never come back, and a new one is added to it
+    final stored = _readRejected(ref.read(prefsProvider).getString(_rejectedKey));
+    final known = {...stored.map((r) => r.clientId), ...state.rejected.map((r) => r.clientId)};
+    final fresh = [
       for (final s in batch)
         if (s['_accepted'] == true && noticeAfterSync.contains(byId[s['clientId']]?.result) && !known.contains(s['clientId'])) _rejectedScan(s, byId[s['clientId']]!),
     ];
-    if (rejected.length != state.rejected.length) await _saveRejected(rejected);
+    if (fresh.isNotEmpty) {
+      try {
+        await _saveRejected([...stored, ...fresh]);
+      } catch (_) {
+        // Nowhere to keep them: the queue stays (the next sync tries again), staff see them now and are told syncing is failing
+        state = state.copyWith(rejected: [...state.rejected, ...fresh], syncFailing: true);
+        return;
+      }
+    }
     await _savePending(remaining);
     await _saveLocal(const {});
-    state = state.copyWith(pending: remaining, conflicts: conflicts, rejected: rejected, localChecked: const {}, online: true);
+    state = state.copyWith(
+      pending: remaining,
+      conflicts: conflicts,
+      rejected: _readRejected(ref.read(prefsProvider).getString(_rejectedKey)),
+      localChecked: const {},
+      online: true,
+      syncFailing: false,
+    );
+    _clearWaiters();
     unawaited(refreshManifest());
   }
 
@@ -321,8 +356,30 @@ class CheckinController extends Notifier<CheckinState> {
 
   /// Door staff told the team: everything shown is dismissed at once.
   void dismissNotice() {
-    state = state.copyWith(rejected: const []);
-    ref.read(prefsProvider).remove(_rejectedKey);
+    final shown = state.rejected.map((r) => r.clientId).toSet();
+    final rest = _readRejected(ref.read(prefsProvider).getString(_rejectedKey)).where((r) => !shown.contains(r.clientId)).toList();
+    state = state.copyWith(rejected: rest);
+    unawaited(_saveRejected(rest).then((_) {}, onError: (_) {}));
+    _clearWaiters();
+  }
+
+  final _waiters = <Completer<void>>[];
+
+  void _clearWaiters() {
+    if (state.rejected.isNotEmpty) return;
+    for (final w in _waiters) {
+      if (!w.isCompleted) w.complete();
+    }
+    _waiters.clear();
+  }
+
+  /// Completes at once when nothing is waiting to be dismissed; else once door staff have dismissed the notice
+  /// (changing the event or signing out by hand goes through it first).
+  Future<void> whenNoticeDismissed() {
+    if (state.rejected.isEmpty) return Future.value();
+    final w = Completer<void>();
+    _waiters.add(w);
+    return w.future;
   }
 
   /// A screen shows a result card of its own; the notice waits until it is released.
@@ -497,3 +554,9 @@ class CheckinController extends Notifier<CheckinState> {
 }
 
 final checkinProvider = NotifierProvider<CheckinController, CheckinState>(CheckinController.new);
+
+/// Runs [action] after any rejected scans not yet dismissed have been (the notice is shown first).
+Future<void> afterNotice(WidgetRef ref, Future<void> Function() action) async {
+  await ref.read(checkinProvider.notifier).whenNoticeDismissed();
+  await action();
+}

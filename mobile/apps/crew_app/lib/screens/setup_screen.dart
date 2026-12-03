@@ -3,6 +3,7 @@ import 'package:event360_ui/event360_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app/checkin_controller.dart';
 import '../app/format.dart';
 import '../app/providers.dart';
 import '../l10n/app_localizations.dart';
@@ -33,8 +34,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(t.setupTitle), actions: [
         if (s?.isCode == false)
-          IconButton(tooltip: t.chooseEvent, icon: const Icon(Icons.swap_horiz), onPressed: () => ref.read(sessionProvider.notifier).changeEventOrGate()),
-        IconButton(tooltip: t.signOut, icon: const Icon(Icons.logout), onPressed: () => ref.read(sessionProvider.notifier).signOut()),
+          IconButton(tooltip: t.chooseEvent, icon: const Icon(Icons.swap_horiz), onPressed: () => afterNotice(ref, () => ref.read(sessionProvider.notifier).changeEventOrGate())),
+        IconButton(tooltip: t.signOut, icon: const Icon(Icons.logout), onPressed: () => afterNotice(ref, () => ref.read(sessionProvider.notifier).signOut())),
       ]),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         if (s?.event != null) ...[

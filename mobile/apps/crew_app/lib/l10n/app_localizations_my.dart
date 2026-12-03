@@ -310,4 +310,8 @@ class L10nMy extends L10n {
 
   @override
   String get tcWhyTransferred => 'လက်မှတ်ကို အခြားသူထံ လွှဲပေးလိုက်ပြီး';
+
+  @override
+  String get tcSyncFailing =>
+      'စင့်ခ်ရလဒ်များကို ဤဖုန်းတွင် သိမ်း၍ မရပါ။ စီစဉ်သူကို အကြောင်းကြားပါ။';
 }
