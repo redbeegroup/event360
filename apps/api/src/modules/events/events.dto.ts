@@ -71,6 +71,8 @@ export class CreateEventDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(5000) refundPolicyMy?: string;
   @ApiPropertyOptional({ description: 'Ticket holders may pass tickets to someone else' }) @IsOptional() @IsBoolean() transfersEnabled?: boolean;
   @ApiPropertyOptional({ description: 'No transfers this many hours before the start' }) @IsOptional() @IsInt() @Min(0) @Max(168) transferCutoffHours?: number;
+  @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 168, description: 'Taking a shared place back and sending it to someone else close this many hours before the start; null = off' })
+  @IsOptional() @IsInt() @Min(0) @Max(168) placeChangesCloseHours?: number | null;
 }
 
 export class UpdateEventDto extends PartialType(CreateEventDto) {}

@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { changeHands, COUNTED_FOR_SQL, COUNTED_OWNER_SQL, countedFor, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, heldOrHosted, PLACES_PER_REQUEST, placeState } from './hosting';
+import { changeHands, changesCloseAt, changesClosed, changesClosedError, COUNTED_FOR_SQL, COUNTED_OWNER_SQL, countedFor, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, heldOrHosted, PLACES_PER_REQUEST, placeState } from './hosting';
 
 describe('hosting', () => {
   const opened = new Date('2026-12-01T10:00:00Z');
@@ -67,5 +67,46 @@ describe('hosting', () => {
       const mine = new ConflictException({ reasonCode: 'ALREADY_CHECKED_IN' });
       await expect(changeHands(txWith(0).tx, read, { hostUserId: null }, async () => mine)).rejects.toBe(mine);
     });
+  });
+});
+
+describe('the cut-off for changes to shared places', () => {
+  const startsAt = new Date('2026-12-10T10:00:00Z');
+  const endsAt = new Date('2026-12-10T14:00:00Z');
+  const hours = 2;
+  const closeAt = startsAt.getTime() - hours * 3600e3;
+
+  it('changesClosed is false without a setting', () => {
+    const e = { startsAt, placeChangesCloseHours: null };
+    for (const now of [new Date(0), new Date(startsAt.getTime() - 1), startsAt, endsAt, new Date('2030-01-01T00:00:00Z')]) expect(changesClosed(e, now)).toBe(false);
+    expect(changesCloseAt(e)).toBeNull();
+  });
+
+  it('the cut-off is inclusive', () => {
+    const e = { startsAt, placeChangesCloseHours: hours };
+    expect(changesCloseAt(e)).toEqual(new Date(closeAt));
+    expect(changesClosed(e, new Date(closeAt))).toBe(true);
+    expect(changesClosed(e, new Date(closeAt - 1))).toBe(false);
+    expect(changesClosed(e, new Date(closeAt + 1))).toBe(true);
+  });
+
+  it('0 closes at the start', () => {
+    const e = { startsAt, placeChangesCloseHours: 0 };
+    expect(changesCloseAt(e)).toEqual(startsAt);
+    expect(changesClosed(e, new Date(startsAt.getTime() - 1))).toBe(false);
+    expect(changesClosed(e, startsAt)).toBe(true);
+  });
+
+  it('it stays closed for the whole run', () => {
+    const e = { startsAt, placeChangesCloseHours: hours };
+    expect(changesClosed(e, new Date(startsAt.getTime() + 3600e3))).toBe(true);
+    expect(changesClosed(e, endsAt)).toBe(true);
+    expect(changesClosed(e, new Date(endsAt.getTime() + 86400e3))).toBe(true);
+  });
+
+  it('the refusal is a 409 with its own code', () => {
+    const err = changesClosedError();
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toEqual({ message: expect.any(String), reasonCode: 'PLACE_CHANGES_CLOSED' });
   });
 });

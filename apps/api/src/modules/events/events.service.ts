@@ -173,6 +173,8 @@ export class EventsService implements OnModuleDestroy {
       ...(opts.full ? this.details(e, !!opts.staff) : {}),
       // Staff only, and only once cancelled: decides whether the organizer may still undo direct sales
       ...(opts.staff && e.cancelledAt ? { cancelledAt: e.cancelledAt } : {}),
+      // Staff only, and only when the cut-off for changes to shared places is on (the public detail never shows it)
+      ...(opts.staff && e.placeChangesCloseHours !== null ? { placeChangesCloseHours: e.placeChangesCloseHours } : {}),
       ticketTypes: tickets,
       groupDiscounts: e.groupDiscounts,
       soldOut: tickets.length > 0 && tickets.every((t) => t.remaining === 0),

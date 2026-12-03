@@ -115,3 +115,18 @@ export async function changeHands(tx: Prisma.TransactionClient, read: PlaceRead,
     qrVersion: read.qrVersion + (bumpQr ? 1 : 0),
   };
 }
+
+/**
+ * The organizer's optional cut-off for changes to shared places: from `startsAt - hours` on (inclusive, and for the
+ * whole run) a host can no longer take a place back or send it to someone else. Null hours = off, always open.
+ * Sending an unsent place, renaming a guest and giving a place away fully are never affected.
+ */
+type CutOff = { startsAt: Date; placeChangesCloseHours: number | null };
+export function changesCloseAt(e: CutOff): Date | null {
+  return e.placeChangesCloseHours === null ? null : new Date(e.startsAt.getTime() - e.placeChangesCloseHours * 3600e3);
+}
+export function changesClosed(e: CutOff, now: Date = new Date()): boolean {
+  const at = changesCloseAt(e);
+  return at !== null && now.getTime() >= at.getTime();
+}
+export const changesClosedError = () => new ConflictException({ message: 'Changes to sent places are closed for this event', reasonCode: 'PLACE_CHANGES_CLOSED' });

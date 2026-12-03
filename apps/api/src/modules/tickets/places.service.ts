@@ -15,12 +15,12 @@ import { tableKeyOfSeatKey } from '../seating/tables';
 import { PrismaService } from '../prisma/prisma.service';
 import { endPlaybackWithoutTicket } from '../streaming/entitlement';
 import { SEATED_TX, shareLockEvent } from '../seating/seat-claims';
-import { changeHands, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, DAILY_TEXTS_PER_NUMBER, placeChanged, PlaceTextAsk, PlaceRead, placeState, PlaceState } from './hosting';
+import { changeHands, changesCloseAt, changesClosed, changesClosedError, countedFor, DAILY_PLACE_CHANGES, DAILY_PLACE_TEXTS, DAILY_PLACES_SENT, DAILY_TEXTS_PER_NUMBER, placeChanged, PlaceTextAsk, PlaceRead, placeState, PlaceState } from './hosting';
 import { SendPlacesDto, SendPlaceToDto } from './places.dto';
 import { TicketsService } from './tickets.service';
 
 type Tx = Prisma.TransactionClient;
-type EventState = Pick<Event, 'status' | 'startsAt' | 'endsAt' | 'transfersEnabled' | 'transferCutoffHours'>;
+type EventState = Pick<Event, 'status' | 'startsAt' | 'endsAt' | 'transfersEnabled' | 'transferCutoffHours' | 'placeChangesCloseHours'>;
 type Loaded = Ticket & { ticketType: { eventId: string; event: Event } };
 
 const notFound = () => new NotFoundException({ message: 'Place not found', reasonCode: 'PLACE_NOT_FOUND' });
@@ -45,6 +45,10 @@ export interface PlaceView {
   phone: string | null;
   canSend: boolean;
   canTakeBack: boolean;
+  /** Only when the event has a cut-off for changes: a host may still rename a sent place that can no longer be taken back. */
+  canRename?: boolean;
+  /** Only when the event has a cut-off: why a place that could be taken back cannot be. */
+  takeBackBlock?: 'PLACE_CHANGES_CLOSED' | null;
   canRelease: boolean;
   releaseBlock: string | null;
   textsLeft: number;
@@ -52,6 +56,8 @@ export interface PlaceView {
 }
 export interface PlacesView {
   event: { id: string; slug: string; title: string; titleMy: string | null; startsAt: Date; endsAt: Date; status: string };
+  /** Only when the organizer set a cut-off: when taking back and sending to someone else close. */
+  changesCloseAt?: Date;
   places: PlaceView[];
   tables: TableOutline[];
   textsPerPlace: number;
@@ -160,7 +166,7 @@ export class PlacesService {
     await shareLockEvent(tx, eventId);
     const event: EventState = await tx.event.findUniqueOrThrow({
       where: { id: eventId },
-      select: { status: true, startsAt: true, endsAt: true, transfersEnabled: true, transferCutoffHours: true },
+      select: { status: true, startsAt: true, endsAt: true, transfersEnabled: true, transferCutoffHours: true, placeChangesCloseHours: true },
     });
     const orders = [...new Set(orderIds)].sort();
     await tx.$queryRaw`SELECT id FROM orders WHERE id = ANY(${orders}::uuid[]) AND status = 'PAID' ORDER BY id FOR SHARE`;
@@ -301,11 +307,13 @@ export class PlacesService {
   async takeBack(userId: string, eventId: string, ticketId: string): Promise<{ ok: true }> {
     const t = await this.hosted(userId, eventId, ticketId, true);
     if (ended(t.ticketType.event)) throw eventEnded();
+    if (changesClosed(t.ticketType.event)) throw changesClosedError();
     const own = await this.callerPhone(userId);
     await this.prisma.$transaction(async (tx) => {
       const { event } = await this.lock(tx, userId, own, [], eventId, [t.orderId]);
       if (ended(event)) throw eventEnded();
       if (await PlacesService.everIn(tx, ticketId)) throw checkedIn();
+      if (changesClosed(event)) throw changesClosedError();
       await PlacesService.countChanges(tx, userId);
       await PlacesService.takeBackOne(tx, readOf(t));
     }, SEATED_TX);
@@ -324,11 +332,14 @@ export class PlacesService {
     const t = await this.hosted(userId, eventId, ticketId, true);
     if (ended(t.ticketType.event)) throw eventEnded();
     const holder = await this.prisma.user.findUnique({ where: { id: t.holderUserId }, select: { phone: true } });
+    // A rename is decided before the cut-off: it changes nothing about who holds the place
     if (holder?.phone === phone) return this.rename(t, dto.name);
+    if (changesClosed(t.ticketType.event)) throw changesClosedError();
     const { newGuest, texts } = await this.prisma.$transaction(async (tx) => {
       const { ids, event } = await this.lock(tx, userId, own, [phone], eventId, [t.orderId]);
       if (ended(event)) throw eventEnded();
       if (await PlacesService.everIn(tx, ticketId)) throw checkedIn();
+      if (changesClosed(event)) throw changesClosedError();
       await PlacesService.countSent(tx, userId, 1);
       await PlacesService.countChanges(tx, userId);
       const back = await PlacesService.takeBackOne(tx, readOf(t));
@@ -388,7 +399,7 @@ export class PlacesService {
   async view(userId: string, eventId: string): Promise<PlacesView> {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, slug: true, title: true, titleMy: true, startsAt: true, endsAt: true, status: true, transfersEnabled: true, transferCutoffHours: true },
+      select: { id: true, slug: true, title: true, titleMy: true, startsAt: true, endsAt: true, status: true, transfersEnabled: true, transferCutoffHours: true, placeChangesCloseHours: true },
     });
     if (!event) throw notFound();
     const rows = await this.prisma.ticket.findMany({
@@ -414,6 +425,8 @@ export class PlacesService {
     const seating = this.moduleRef.get(EventSeatsService, { strict: false });
     const outlines = new Map((await seating.tableOutlinesOfEvent(eventId)).map((o) => [o.key, o]));
     const isEnded = ended(event);
+    const closeAt = changesCloseAt(event);
+    const closed = changesClosed(event);
     const perPlace = await this.textsPerPlace();
     const textsLeftToday = perPlace ? Math.max(0, DAILY_PLACE_TEXTS - (await countSoFar(this.prisma, PlacesService.textsKey(userId)))) : 0;
 
@@ -438,6 +451,7 @@ export class PlacesService {
       const state = placeState(t) as Exclude<PlaceState, 'GIVEN_AWAY'>;
       const { outline, shared } = base(t);
       const hosted = !!t.hostUserId;
+      const canRename = hosted && state !== 'ARRIVED' && !isEnded && !everIn.has(t.id);
       const block = hosted ? (state === 'ARRIVED' ? 'ALREADY_CHECKED_IN' : (TicketsService.transferBlock(t, event)?.reasonCode ?? null)) : null;
       out.push({
         label: t.seatLabel,
@@ -449,7 +463,8 @@ export class PlacesService {
           name: hosted ? t.shareName : null,
           phone: hosted ? maskPhone(t.holder.phone) : null,
           canSend: state === 'NOT_SENT' && !isEnded,
-          canTakeBack: hosted && state !== 'ARRIVED' && !isEnded && !everIn.has(t.id),
+          canTakeBack: canRename && !closed,
+          ...(closeAt ? { canRename, takeBackBlock: canRename && closed ? ('PLACE_CHANGES_CLOSED' as const) : null } : {}),
           canRelease: hosted && block === null,
           releaseBlock: block,
           textsLeft: Math.max(0, perPlace - t.shareSmsCount),
@@ -463,7 +478,7 @@ export class PlacesService {
         label: h.ticket.seatLabel,
         id: h.ticketId,
         outline,
-        place: { ...shared, state: 'GIVEN_AWAY', name: null, phone: maskPhone(receivers.get(h.toUserId)), canSend: false, canTakeBack: false, canRelease: false, releaseBlock: null, textsLeft: 0, isComplimentary: h.ticket.isComplimentary },
+        place: { ...shared, state: 'GIVEN_AWAY', name: null, phone: maskPhone(receivers.get(h.toUserId)), canSend: false, canTakeBack: false, ...(closeAt ? { canRename: false, takeBackBlock: null } : {}), canRelease: false, releaseBlock: null, textsLeft: 0, isComplimentary: h.ticket.isComplimentary },
       });
     }
     // Seat order (natural: "A2" before "A10"), then the places without a seat by id
@@ -471,6 +486,7 @@ export class PlacesService {
     const keys = new Set(out.flatMap((r) => (r.outline ? [r.outline.key] : [])));
     return {
       event: { id: event.id, slug: event.slug, title: event.title, titleMy: event.titleMy, startsAt: event.startsAt, endsAt: event.endsAt, status: event.status },
+      ...(closeAt ? { changesCloseAt: closeAt } : {}),
       places: out.map((r) => r.place),
       tables: [...outlines.values()].filter((o) => keys.has(o.key)),
       textsPerPlace: perPlace,

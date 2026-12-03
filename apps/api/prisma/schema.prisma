@@ -328,6 +328,7 @@ model Event {
   refundPolicyMy           String?          @map("refund_policy_my")
   transfersEnabled         Boolean          @default(true) @map("transfers_enabled")
   transferCutoffHours      Int              @default(2) @map("transfer_cutoff_hours") // no transfers this close to the start
+  placeChangesCloseHours   Int?             @map("place_changes_close_hours") // null = off; take-back and send-to close this many hours before the start
   /// Conference guide switch: groups, day notes and holder info cards are only shown when on.
   conferenceGuide          Boolean          @default(false) @map("conference_guide")
   /// Event community (attendee list, companies, needs and leads). Everything is hidden while off; data is kept.
