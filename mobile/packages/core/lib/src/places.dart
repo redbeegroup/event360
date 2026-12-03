@@ -41,11 +41,13 @@ class PlaceItem {
     this.phone,
     this.canSend = false,
     this.canTakeBack = false,
+    bool? canRename,
+    this.takeBackBlock,
     this.canRelease = false,
     this.releaseBlock,
     this.textsLeft = 0,
     this.isComplimentary = false,
-  });
+  }) : canRename = canRename ?? canTakeBack;
 
   final String ticketId;
   final String? seatLabel, seatLabelMy;
@@ -60,6 +62,13 @@ class PlaceItem {
   /// The name the host typed for the guest (never the guest's profile name) and the guest's masked number; null when not sent.
   final String? name, phone;
   final bool canSend, canTakeBack, canRelease;
+
+  /// Whether the guest's name may be changed. Rename is allowed exactly when take-back is, unless the server says otherwise
+  /// (after the organizer's cut-off take-back closes and rename stays): a missing key reads as [canTakeBack].
+  final bool canRename;
+
+  /// Why take-back is closed by the organizer's cut-off (`PLACE_CHANGES_CLOSED`), null when it is not or the event has no cut-off.
+  final String? takeBackBlock;
 
   /// Why the place cannot be given away fully (a reason code such as `ALREADY_CHECKED_IN`), null when it can or does not apply.
   final String? releaseBlock;
@@ -83,6 +92,8 @@ class PlaceItem {
       phone: _s(j['phone']),
       canSend: _b(j['canSend']),
       canTakeBack: _b(j['canTakeBack']),
+      canRename: j['canRename'] is bool ? j['canRename'] as bool : null,
+      takeBackBlock: _s(j['takeBackBlock']),
       canRelease: _b(j['canRelease']),
       releaseBlock: _s(j['releaseBlock']),
       textsLeft: _i(j['textsLeft']),
@@ -129,7 +140,11 @@ class PlacesView {
     required this.tables,
     required this.textsPerPlace,
     required this.textsLeftToday,
+    this.changesCloseAt,
   });
+
+  /// When the organizer's cut-off closes take-back and send-to-someone-else; null when the event has none.
+  final DateTime? changesCloseAt;
 
   final String eventId, eventSlug, eventTitle;
   final String? eventTitleMy;
@@ -162,6 +177,7 @@ class PlacesView {
       tables: [for (final t in (j['tables'] as List? ?? const [])) PlacesTable.fromJson(t as Map<String, dynamic>)],
       textsPerPlace: _i(j['textsPerPlace']),
       textsLeftToday: _i(j['textsLeftToday']),
+      changesCloseAt: j['changesCloseAt'] is String ? DateTime.tryParse(j['changesCloseAt'] as String) : null,
     );
   }
 }

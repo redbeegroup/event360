@@ -627,8 +627,22 @@ class PayoutRow {
       );
 }
 
+/// One payment the organization made to Event 360 (a line of the payouts summary).
+class ReceivedPayment {
+  const ReceivedPayment({required this.id, required this.amountMmk, required this.receivedAt, required this.reference});
+  final String id, reference;
+  final int amountMmk;
+  final DateTime receivedAt;
+  factory ReceivedPayment.fromJson(Map<String, dynamic> j) => ReceivedPayment(
+        id: j['id'] as String? ?? '',
+        amountMmk: _i(j['amountMmk']),
+        receivedAt: _dt(j['receivedAt']),
+        reference: j['reference'] as String? ?? '',
+      );
+}
+
 class PayoutSummary {
-  PayoutSummary({required this.earnedMmk, required this.paidOutMmk, required this.owedMmk, required this.reconciled, required this.events, required this.payouts, this.directSaleFeesMmk = 0, this.receivedMmk = 0, this.directSales});
+  PayoutSummary({required this.earnedMmk, required this.paidOutMmk, required this.owedMmk, required this.reconciled, required this.events, required this.payouts, this.directSaleFeesMmk = 0, this.receivedMmk = 0, this.directSales, this.received = const [], this.hasReceivedLines = false});
   final int earnedMmk, paidOutMmk, owedMmk;
 
   /// Fees taken for direct sales (already out of [owedMmk]) and payments Event 360 received from the organization (already in it).
@@ -639,6 +653,11 @@ class PayoutSummary {
   final bool reconciled;
   final List<PayoutEventRow> events;
   final List<PayoutRow> payouts;
+
+  /// Payments the organization made to Event 360, newest first. An older server sends none ([hasReceivedLines] false): then only
+  /// the [receivedMmk] total is known.
+  final List<ReceivedPayment> received;
+  final bool hasReceivedLines;
   factory PayoutSummary.fromJson(Map<String, dynamic> j) => PayoutSummary(
         earnedMmk: _i(j['earnedMmk']),
         paidOutMmk: _i(j['paidOutMmk']),
@@ -648,6 +667,8 @@ class PayoutSummary {
         payouts: [for (final p in (j['payouts'] as List? ?? const []).cast<Map<String, dynamic>>()) PayoutRow.fromJson(p)],
         directSaleFeesMmk: _i(j['directSaleFeesMmk']),
         receivedMmk: _i(j['receivedMmk']),
+        received: [for (final r in (j['received'] as List? ?? const []).whereType<Map<String, dynamic>>()) ReceivedPayment.fromJson(r)],
+        hasReceivedLines: j['received'] is List,
         directSales: j['directSales'] is Map<String, dynamic> ? _payoutDirect(j['directSales'] as Map<String, dynamic>) : null,
       );
 
