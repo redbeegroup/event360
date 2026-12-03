@@ -182,6 +182,9 @@ class CheckinController extends Notifier<CheckinState> {
       t.cancel();
     }
     _timers.clear();
+    // A new session (a 401, another event): anything held for the old one is let go and never runs
+    _releaseWaiters(false);
+    ref.onDispose(() => _releaseWaiters(false));
     final p = ref.read(prefsProvider);
     _dropOldRejected(p);
     if (session?.event == null) return const CheckinState();
@@ -403,21 +406,26 @@ class CheckinController extends Notifier<CheckinState> {
     _clearWaiters();
   }
 
-  final _waiters = <Completer<void>>[];
+  final _waiters = <Completer<bool>>[];
 
   void _clearWaiters() {
-    if (state.rejected.isNotEmpty) return;
-    for (final w in _waiters) {
-      if (!w.isCompleted) w.complete();
-    }
-    _waiters.clear();
+    if (state.rejected.isEmpty) _releaseWaiters(true);
   }
 
-  /// Completes at once when nothing is waiting to be dismissed; else once door staff have dismissed the notice
-  /// (changing the event or signing out by hand goes through it first).
-  Future<void> whenNoticeDismissed() {
-    if (state.rejected.isEmpty) return Future.value();
-    final w = Completer<void>();
+  void _releaseWaiters(bool dismissed) {
+    final ws = [..._waiters];
+    _waiters.clear();
+    for (final w in ws) {
+      if (!w.isCompleted) w.complete(dismissed);
+    }
+  }
+
+  /// True at once when nothing is waiting to be dismissed; else true once door staff have dismissed the notice
+  /// (changing the event or signing out by hand goes through it first), or false if the session resets first: the
+  /// held action is then dropped, never run in a later session.
+  Future<bool> whenNoticeDismissed() {
+    if (state.rejected.isEmpty) return Future.value(true);
+    final w = Completer<bool>();
     _waiters.add(w);
     return w.future;
   }
@@ -597,6 +605,6 @@ final checkinProvider = NotifierProvider<CheckinController, CheckinState>(Checki
 
 /// Runs [action] after any rejected scans not yet dismissed have been (the notice is shown first).
 Future<void> afterNotice(WidgetRef ref, Future<void> Function() action) async {
-  await ref.read(checkinProvider.notifier).whenNoticeDismissed();
+  if (!await ref.read(checkinProvider.notifier).whenNoticeDismissed()) return; // the session it was meant for is gone
   await action();
 }

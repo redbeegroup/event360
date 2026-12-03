@@ -563,6 +563,34 @@ void main() {
       });
     }
 
+    testWidgets('a held sign-out is let go when the session resets (401); it never runs in a later session', (tester) async {
+      final (api, c, _) = await pumpDevice(tester, prefs: {_pendingKey: jsonEncode([_oldPending('old-1')])});
+      api.holderNow = null;
+      // a result card holds the notice back, so the menu can be reached
+      await tester.runAsync(() => c.read(checkinProvider.notifier).scan('void.qr'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => c.read(checkinProvider.notifier).refresh());
+      await tester.pumpAndSettle();
+      expect(c.read(checkinProvider).rejected, hasLength(1));
+      // the waiter the menu's sign-out is held on, seen from here
+      bool? released;
+      unawaited(c.read(checkinProvider.notifier).whenNoticeDismissed().then((v) => released = v));
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(c.read(sessionProvider), isNotNull, reason: 'held');
+      await c.read(sessionProvider.notifier).signOut(); // what a 401 does
+      await tester.pumpAndSettle();
+      expect(released, isFalse, reason: 'the waiter is let go without running its action');
+      await c.read(sessionProvider.notifier).redeemCode('K7QM-4XRT', 'Gate phone');
+      await tester.pumpAndSettle();
+      expect(_notice, findsOneWidget);
+      await tester.tap(_dismissAny);
+      await tester.pumpAndSettle();
+      expect(c.read(sessionProvider), isNotNull, reason: 'the old sign-out does not run in the new session');
+    });
+
     testWidgets('entries older than 7 days are dropped at start-up, in every event', (tester) async {
       final old = DateTime.now().subtract(const Duration(days: 8));
       const other = 'crew_rejected_33333333-3333-3333-3333-333333333333';
