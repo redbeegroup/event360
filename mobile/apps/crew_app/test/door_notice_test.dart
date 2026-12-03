@@ -59,6 +59,18 @@ class NoticeApi extends FakeCrewApi {
   }
 }
 
+/// The manual check-in answers only when the test says so.
+class _SlowManualApi extends NoticeApi {
+  _SlowManualApi(super.store);
+  final answer = Completer<void>();
+  @override
+  Future<ScanOutcome> crewManualCheckin(String eventId, String ticketId, {String? gate, String? deviceId}) async {
+    final out = super.crewManualCheckin(eventId, ticketId, gate: gate, deviceId: deviceId);
+    await answer.future;
+    return out;
+  }
+}
+
 /// Prefs that remember the order of writes, can fail a key (storage full) and can hold a write back.
 class RecordingPrefs implements SharedPreferences {
   RecordingPrefs(this.inner);
@@ -409,6 +421,30 @@ void main() {
       expect(c.read(checkinProvider).noticeHolds, 0);
       expect(api.syncs, greaterThan(0));
     });
+  });
+
+  testWidgets('leaving the lookup screen while a check-in is still answering: the result shows on the scan screen', (tester) async {
+    final api = _SlowManualApi(MemoryTokenStore());
+    final (_, c, _) = await pumpDevice(tester, api: api);
+    await tester.tap(find.byTooltip('Find guest'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('lookupInput')), 'Aung');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Check in'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Check in').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.manual, hasLength(1), reason: 'the check-in is on its way');
+    await tester.pageBack(); // staff leave before the answer comes
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('lookupInput')), findsNothing);
+    api.answer.complete();
+    await tester.pumpAndSettle();
+    expect(c.read(checkinProvider).last?.result, 'ACCEPTED', reason: 'the result is not thrown away');
+    expect(find.byKey(const Key('result')), findsOneWidget, reason: 'shown on the scan screen, as before');
+    expect(c.read(checkinProvider).noticeHolds, 1, reason: 'only the scan screen card holds the notice now');
   });
 
   testWidgets('the notice collects everything not yet dismissed', (tester) async {

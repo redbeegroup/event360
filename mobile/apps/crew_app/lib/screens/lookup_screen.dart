@@ -79,9 +79,11 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
     // The door notice waits while this card is open
     final ctrl = ref.read(checkinProvider.notifier);
     ctrl.holdNotice();
+    var shown = false;
     try {
       final out = await ctrl.checkIn(tk);
-      if (!mounted) return;
+      if (!mounted) return; // staff left meanwhile: the result stays for the scan screen to show
+      shown = true;
       await showDialog<void>(
         context: context,
         builder: (c) => Dialog(
@@ -93,7 +95,7 @@ class _LookupScreenState extends ConsumerState<LookupScreen> {
         ),
       );
     } finally {
-      ctrl.dismissResult(); // the card was shown in the dialog; the scan screen has nothing of it to show
+      if (shown) ctrl.dismissResult(); // the card was shown in the dialog; the scan screen has nothing of it to show
       ctrl.releaseNotice();
     }
     if (!mounted) return;
