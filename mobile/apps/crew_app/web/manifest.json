@@ -3,10 +3,9 @@
     "short_name": "E360 Crew",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#6C2BD9",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F7F8FC",
+    "theme_color": "#F7F8FC",
+    "description": "Check guests in at the door.",
     "prefer_related_applications": false,
     "icons": [
         {

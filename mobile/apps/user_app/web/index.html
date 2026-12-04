@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Find events and keep your tickets in one place.">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -34,7 +34,15 @@
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <!-- The strip the phone keeps for its clock and signal takes these colours,
+       so it matches the app's own background in light and dark. -->
+  <meta name="theme-color" content="#F7F8FC" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111326" media="(prefers-color-scheme: dark)">
+  <style>
+    html, body { margin: 0; background-color: #F7F8FC; }
+    @media (prefers-color-scheme: dark) { html, body { background-color: #111326; } }
+  </style>
   <meta name="apple-mobile-web-app-title" content="Event 360">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
