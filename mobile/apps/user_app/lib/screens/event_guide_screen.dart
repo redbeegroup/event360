@@ -207,7 +207,7 @@ class _EventGuideScreenState extends ConsumerState<EventGuideScreen> with Widget
     final id = widget.eventId;
     final access = guideAccessFor(ref, id);
 
-    Widget scaffold(Widget body, {List<Widget> actions = const []}) => Scaffold(appBar: AppBar(title: Text(t.eventGuide), actions: actions), body: body);
+    Widget scaffold(Widget body, {List<Widget> actions = const []}) => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.eventGuide), actions: actions), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 
     switch (access.access) {

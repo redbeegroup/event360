@@ -22,7 +22,7 @@ class OrganizerScreen extends ConsumerWidget {
     final org = ref.watch(organizerProvider(slug));
 
     return Scaffold(
-      appBar: AppBar(title: Text(t.organizer)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.organizer)),
       body: org.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(organizerProvider(slug))),

@@ -36,9 +36,9 @@ class EventDetailScreen extends ConsumerWidget {
     final t = L10n.of(context);
     final event = ref.watch(eventProvider(idOrSlug));
     return event.when(
-      loading: () => Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator())),
+      loading: () => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context)), body: const Center(child: CircularProgressIndicator())),
       error: (e, _) => Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context)),
         body: MessageView(
           icon: Icons.event_busy,
           message: e is ApiException && e.status == 404 ? t.noEvents : t.loadError,
@@ -116,11 +116,24 @@ class _Detail extends ConsumerWidget {
         onShare: () => SharePlus.instance.share(ShareParams(text: shareText(e, lang))),
         onSearch: eventIsSearchable(e, companies: publicCompanies(e)) ? () => showEventSearch(context, e, companies: publicCompanies(e)) : null,
         slivers: [
+        // On a phone with a side rail, the buttons that sit on the photo go in the rail instead
+        SliverToBoxAdapter(
+          child: SideRailItems(
+            top: [
+              if (eventIsSearchable(e, companies: publicCompanies(e)))
+                SideRailItem(key: const Key('railEventSearch'), icon: Icons.search, label: t.searchThisEvent, onPressed: () => showEventSearch(context, e, companies: publicCompanies(e))),
+              SideRailItem(icon: Icons.event_available, label: t.addToCalendar, onPressed: () => open(ref.read(apiProvider).calendarUri(e.id))),
+              SideRailItem(icon: Icons.ios_share, label: t.share, onPressed: () => SharePlus.instance.share(ShareParams(text: shareText(e, lang)))),
+            ],
+            child: const SizedBox.shrink(),
+          ),
+        ),
         SliverToBoxAdapter(
           child: SizedBox(
             height: 260,
             child: Stack(fit: StackFit.expand, children: [
               EventCover(url: e.coverImageUrl, aspectRatio: 16 / 10),
+              if (!SideRailScope.activeOf(context))
               Positioned(
                 left: 16,
                 right: 16,
@@ -564,7 +577,7 @@ class _Detail extends ConsumerWidget {
       fullscreenDialog: true,
       builder: (_) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), backgroundColor: Colors.black, foregroundColor: Colors.white),
         body: PageView.builder(
           controller: PageController(initialPage: start),
           itemCount: images.length,
@@ -1371,6 +1384,7 @@ class _ScrollWithBarState extends State<_ScrollWithBar> {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final theme = Theme.of(context);
+    final onRail = SideRailScope.activeOf(context);
     return Stack(children: [
       CustomScrollView(controller: _controller, slivers: widget.slivers),
       if (_show)
@@ -1388,6 +1402,7 @@ class _ScrollWithBarState extends State<_ScrollWithBar> {
                 child: SizedBox(
                   height: 56,
                   child: Row(children: [
+                    if (onRail) const SizedBox(width: 12) else
                     IconButton(
                       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                       constraints: const BoxConstraints.tightFor(width: 44, height: 44),
@@ -1395,7 +1410,7 @@ class _ScrollWithBarState extends State<_ScrollWithBar> {
                       onPressed: widget.onBack,
                     ),
                     Expanded(child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium)),
-                    if (widget.onSearch != null)
+                    if (widget.onSearch != null && !onRail)
                       IconButton(
                         key: const Key('eventSearchActionPinned'),
                         tooltip: t.searchThisEvent,
@@ -1403,6 +1418,7 @@ class _ScrollWithBarState extends State<_ScrollWithBar> {
                         icon: const Icon(Icons.search),
                         onPressed: widget.onSearch,
                       ),
+                    if (!onRail)
                     IconButton(
                       tooltip: t.share,
                       constraints: const BoxConstraints.tightFor(width: 44, height: 44),

@@ -98,7 +98,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     final live = widget.kind == 'live';
     return Scaffold(
       backgroundColor: E360Colors.night,
-      appBar: AppBar(
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), 
         backgroundColor: E360Colors.night,
         foregroundColor: Colors.white,
         shape: const Border(bottom: BorderSide(color: Color(0x33FFFFFF))),

@@ -689,7 +689,7 @@ class _SeatPickerScreenState extends ConsumerState<SeatPickerScreen> with Widget
       ]);
     }
     return Scaffold(
-      appBar: AppBar(title: Text(event == null ? t.seatPickerTitle : pickLang(lang, event.title, event.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(event == null ? t.seatPickerTitle : pickLang(lang, event.title, event.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: body,
     );
   }

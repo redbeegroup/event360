@@ -39,9 +39,9 @@ class PublicSessionScreen extends ConsumerWidget {
     final t = L10n.of(context);
     final event = ref.watch(eventProvider(idOrSlug));
     return event.when(
-      loading: () => Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator())),
+      loading: () => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context)), body: const Center(child: CircularProgressIndicator())),
       error: (e, _) => Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context)),
         body: MessageView(
           icon: Icons.event_busy,
           message: e is ApiException && e.status == 404 ? t.noEvents : t.loadError,
@@ -73,7 +73,7 @@ class _GoToState extends State<_GoTo> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context)), body: const Center(child: CircularProgressIndicator()));
 }
 
 /// Where a session's page is, for the guide or for the public event page.
@@ -118,7 +118,7 @@ class _SessionPageState extends ConsumerState<SessionPage> {
     final lang = ref.watch(langProvider);
     final e = widget.event;
     final s = e.schedule.where((x) => x.id == widget.sessionId).firstOrNull;
-    final back = AppBar(title: Text(widget.inGuide ? t.programmeTitle : pickLang(lang, e.title, e.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis));
+    final back = AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(widget.inGuide ? t.programmeTitle : pickLang(lang, e.title, e.titleMy), maxLines: 1, overflow: TextOverflow.ellipsis));
     if (s == null) {
       return Scaffold(
         appBar: back,

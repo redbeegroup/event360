@@ -51,7 +51,7 @@ class PublicCompaniesScreen extends ConsumerWidget {
     final e = event.value;
     if (e == null) {
       return Scaffold(
-        appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
         body: event.hasError
             ? MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(eventProvider(idOrSlug)))
             : const Center(child: CircularProgressIndicator()),
@@ -85,7 +85,7 @@ class _CompaniesPageState extends ConsumerState<_CompaniesPage> {
     final filter = labels.contains(_filter) ? _filter : null;
     final shown = [for (final c in widget.companies) if (filter == null || companyLabel(c, lang) == filter) c];
     return Scaffold(
-      appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
       body: ListView(
         key: const Key('companiesList'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),

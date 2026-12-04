@@ -77,6 +77,7 @@ class _UserAppState extends ConsumerState<UserApp> {
     final locale = ref.watch(localeProvider);
     // Myanmar type rules (Noto Sans Myanmar, weights, line heights) follow the app language, not the phone's.
     final themeLocale = locale ?? const Locale('my');
+    final router = ref.watch(routerProvider);
     return MaterialApp.router(
       title: 'Event 360',
       debugShowCheckedModeBanner: false,
@@ -90,8 +91,24 @@ class _UserAppState extends ConsumerState<UserApp> {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      routerConfig: ref.watch(routerProvider),
-      builder: (context, child) => SideInsets(child: child ?? const SizedBox.shrink()),
+      routerConfig: router,
+      // A phone that keeps a strip down one side (a folding iPhone's front screen) gets Back, the screen's actions and the tabs there
+      builder: (context, child) => SideRailHost(
+        listenable: router.routerDelegate,
+        back: (context) {
+          final matches = router.routerDelegate.currentConfiguration;
+          if (matches.isEmpty) return null;
+          final path = matches.last.matchedLocation;
+          if (const {'/', '/explore', '/tickets', '/profile', '/language'}.contains(path)) return null;
+          return SideRailItem(
+            key: const Key('railBack'),
+            icon: Icons.arrow_back,
+            label: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => router.canPop() ? router.pop() : router.go(railBackFallback(path)),
+          );
+        },
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

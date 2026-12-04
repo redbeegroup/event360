@@ -140,6 +140,7 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Row(
         children: [
+          if (SideRailScope.activeOf(context)) const SizedBox(width: 44) else
           IconButton(
             tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             constraints: const BoxConstraints.tightFor(width: 44, height: 44),

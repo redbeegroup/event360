@@ -58,7 +58,7 @@ class NotificationsScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(t.notifications), actions: [
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.notifications), actions: [
         if ((inbox.value?.unread ?? 0) > 0)
           ConstrainedBox(
             // Large text: the label wraps instead of pushing the title out of the bar

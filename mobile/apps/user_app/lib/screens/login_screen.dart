@@ -80,7 +80,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final t = L10n.of(context);
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(t.signIn)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.signIn)),
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
           const Align(child: E360Mark(size: 56)),

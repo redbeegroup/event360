@@ -49,7 +49,7 @@ class _GuideGateState extends ConsumerState<GuideGate> {
     final t = L10n.of(context);
     final id = widget.eventId;
     final access = guideAccessFor(ref, id);
-    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(t.eventGuide)), body: body);
+    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.eventGuide)), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 
     switch (access.access) {

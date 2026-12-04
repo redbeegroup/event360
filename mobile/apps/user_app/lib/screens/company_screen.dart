@@ -38,7 +38,7 @@ class PublicCompanyScreen extends ConsumerWidget {
     final e = event.value;
     if (e == null) {
       return Scaffold(
-        appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)),
         body: event.hasError
             ? MessageView(icon: Icons.wifi_off, message: t.loadError, actionLabel: t.retry, onAction: () => ref.invalidate(eventProvider(idOrSlug)))
             : const Center(child: CircularProgressIndicator()),
@@ -62,7 +62,7 @@ class CompanyPage extends ConsumerWidget {
     final lang = ref.watch(langProvider);
     final c = company;
     if (c == null) {
-      return Scaffold(appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)), body: MessageView(icon: Icons.business_outlined, message: t.companyGone));
+      return Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityCompanies)), body: MessageView(icon: Icons.business_outlined, message: t.companyGone));
     }
     final name = pickLang(lang, c.name, c.nameMy);
     final label = companyLabel(c, lang);
@@ -81,7 +81,7 @@ class CompanyPage extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(name)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(name)),
       body: ListView(
         key: const Key('companyPage'),
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),

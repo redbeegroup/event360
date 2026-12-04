@@ -294,7 +294,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> with WidgetsBin
         TextButton(onPressed: _busy ? null : _cancel, child: Text(t.cancelOrder)),
       ]);
     }
-    return Scaffold(appBar: AppBar(title: Text(t.checkout)), body: body);
+    return Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.checkout)), body: body);
   }
 }
 

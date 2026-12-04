@@ -31,7 +31,7 @@ class PlacesScreen extends ConsumerWidget {
     }
     final canSend = view != null && view.places.any((p) => p.canSend);
     return Scaffold(
-      appBar: AppBar(title: Text(t.shMyPlaces)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.shMyPlaces)),
       body: body,
       bottomNavigationBar: canSend
           ? SafeArea(

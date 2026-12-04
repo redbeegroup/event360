@@ -45,7 +45,7 @@ class _CommunityGateState extends ConsumerState<CommunityGate> {
     final t = L10n.of(context);
     final id = widget.eventId;
     final access = guideAccessFor(ref, id);
-    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(widget.title)), body: body);
+    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(widget.title)), body: body);
     Widget loading() => scaffold(const Center(child: CircularProgressIndicator()));
 
     switch (access.access) {

@@ -41,6 +41,14 @@ String? _signedInOnly(Ref ref, GoRouterState state) {
   return session.hasValue && session.value == null && !session.isLoading ? '/login?from=${Uri.encodeQueryComponent(state.uri.toString())}' : null;
 }
 
+/// Where the side rail's Back goes from [path] when there is no earlier screen to return to (the page was opened by its address).
+String railBackFallback(String path) {
+  if (path.startsWith('/ticket/')) return '/tickets';
+  final parts = path.split('/');
+  if (parts.length > 3 && parts[1] == 'event') return '/event/${parts[2]}';
+  return '/';
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/',
@@ -164,17 +172,22 @@ class _Shell extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     void go(int i) => shell.goBranch(i, initialLocation: i == shell.currentIndex);
-    return Scaffold(
-      body: GuideBackground(child: WaitlistSync(child: shell)),
-      bottomNavigationBar: _TabBar(
-        selected: shell.currentIndex,
-        onSelected: go,
-        items: [
-          _Tab(t.tabDiscover, Icons.home_outlined, Icons.home),
-          _Tab(t.explore, Icons.search, Icons.manage_search),
-          _Tab(t.tabTickets, Icons.confirmation_number_outlined, Icons.confirmation_number),
-          _Tab(t.tabAccount, Icons.person_outline, Icons.person),
-        ],
+    final items = [
+      _Tab(t.tabDiscover, Icons.home_outlined, Icons.home),
+      _Tab(t.explore, Icons.search, Icons.manage_search),
+      _Tab(t.tabTickets, Icons.confirmation_number_outlined, Icons.confirmation_number),
+      _Tab(t.tabAccount, Icons.person_outline, Icons.person),
+    ];
+    // With a side rail the tabs sit at its foot instead of along the bottom
+    final onRail = SideRailScope.activeOf(context);
+    return SideRailItems(
+      bottom: [
+        for (var i = 0; i < items.length; i++)
+          SideRailItem(key: Key('railTab$i'), icon: items[i].icon, selectedIcon: items[i].selectedIcon, label: items[i].label, selected: i == shell.currentIndex, onPressed: () => go(i)),
+      ],
+      child: Scaffold(
+        body: GuideBackground(child: WaitlistSync(child: shell)),
+        bottomNavigationBar: onRail ? null : _TabBar(selected: shell.currentIndex, onSelected: go, items: items),
       ),
     );
   }

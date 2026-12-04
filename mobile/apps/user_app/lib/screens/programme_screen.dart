@@ -1,4 +1,5 @@
 import 'package:event360_core/event360_core.dart';
+import 'package:event360_ui/event360_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -63,13 +64,13 @@ class _ProgrammeState extends ConsumerState<_Programme> {
         );
 
     if (days.isEmpty) {
-      return Scaffold(appBar: AppBar(title: Text(t.programmeTitle)), body: Column(children: [switcher(), Padding(padding: const EdgeInsets.all(20), child: Text(t.programmeNothing, key: const Key('programmeEmpty')))]));
+      return Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.programmeTitle)), body: Column(children: [switcher(), Padding(padding: const EdgeInsets.all(20), child: Text(t.programmeNothing, key: const Key('programmeEmpty')))]));
     }
     return DefaultTabController(
       length: days.length,
       initialIndex: initial < 0 ? 0 : initial,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), 
           title: Text(t.programmeTitle),
           bottom: TabBar(
             isScrollable: true,

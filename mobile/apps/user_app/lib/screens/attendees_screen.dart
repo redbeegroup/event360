@@ -134,7 +134,7 @@ class _AttendeesBodyState extends ConsumerState<_AttendeesBody> {
     }
 
     return Scaffold(
-      appBar: AppBar(toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityAttendees)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), toolbarHeight: communityBarHeight(context), title: communityTitle(t.communityAttendees)),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.read(privatePhotoProvider.notifier).retryFailed();

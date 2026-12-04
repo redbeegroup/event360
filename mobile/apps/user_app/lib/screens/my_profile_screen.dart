@@ -289,7 +289,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen> {
     final theme = Theme.of(context);
     final lang = ref.watch(langProvider);
     final profile = ref.watch(myProfileProvider);
-    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(title: Text(t.myProfile)), body: body);
+    Widget scaffold(Widget body) => Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.myProfile)), body: body);
 
     final p = ref.owned(profile);
     if (p == null) {

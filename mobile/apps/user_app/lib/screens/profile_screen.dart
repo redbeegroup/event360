@@ -48,7 +48,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       onSelectionChanged: (s) => ref.read(localeProvider.notifier).set(s.first),
     );
     return Scaffold(
-      appBar: AppBar(title: Text(t.profile)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.profile)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Card(
           child: Column(children: [

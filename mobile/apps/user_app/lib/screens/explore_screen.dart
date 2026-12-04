@@ -51,7 +51,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final results = ref.watch(searchResultsProvider(_query));
 
     return Scaffold(
-      appBar: AppBar(title: Text(t.explore)),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.explore)),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

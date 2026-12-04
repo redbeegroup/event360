@@ -146,7 +146,7 @@ class TicketsScreen extends ConsumerWidget {
         },
       );
     }
-    return Scaffold(appBar: AppBar(title: Text(t.myTickets)), body: body);
+    return Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: Text(t.myTickets)), body: body);
   }
 }
 

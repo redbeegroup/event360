@@ -128,7 +128,7 @@ class _NeedsBodyState extends ConsumerState<_NeedsBody> with SingleTickerProvide
 
     final tabHeight = MediaQuery.textScalerOf(context).scale(46).clamp(46.0, 110.0);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), 
         toolbarHeight: communityBarHeight(context),
         title: communityTitle(t.communityNeeds),
         bottom: TabBar(

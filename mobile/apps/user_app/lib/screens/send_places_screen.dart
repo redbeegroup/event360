@@ -192,7 +192,7 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     final view = ref.owned(async);
     final title = Text(t.shSendPlaces);
     if (view == null) {
-      return Scaffold(appBar: AppBar(title: title), body: placesLoadView(ref, async, widget.eventId));
+      return Scaffold(appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: title), body: placesLoadView(ref, async, widget.eventId));
     }
     final sendable = view.places.where((p) => p.canSend).toList()..sort(comparePlaces);
     String label(PlaceItem p) {
@@ -204,7 +204,7 @@ class _SendPlacesScreenState extends ConsumerState<SendPlacesScreen> {
     final rows = sendable.where((p) => _picked.contains(p.ticketId)).toList();
     final textable = textablePlaces(view, rows);
     return Scaffold(
-      appBar: AppBar(title: title),
+      appBar: AppBar(automaticallyImplyLeading: !SideRailScope.activeOf(context), title: title),
       body: ListView(
         key: const Key('sendList'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
