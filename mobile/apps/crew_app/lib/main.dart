@@ -43,7 +43,7 @@ class CrewApp extends ConsumerWidget {
         ],
         routerConfig: ref.watch(routerProvider),
         // The door notice covers every screen until door staff dismiss it
-        builder: (context, child) => DoorNoticeGate(child: child ?? const SizedBox.shrink()),
+        builder: (context, child) => SideInsets(child: DoorNoticeGate(child: child ?? const SizedBox.shrink())),
       );
   }
 }

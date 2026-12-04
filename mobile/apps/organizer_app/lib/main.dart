@@ -87,6 +87,7 @@ class _OrganizerAppState extends ConsumerState<OrganizerApp> {
           GlobalCupertinoLocalizations.delegate,
         ],
         routerConfig: ref.watch(routerProvider),
+        builder: (context, child) => SideInsets(child: child ?? const SizedBox.shrink()),
       );
   }
 }

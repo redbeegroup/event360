@@ -91,6 +91,7 @@ class _UserAppState extends ConsumerState<UserApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       routerConfig: ref.watch(routerProvider),
+      builder: (context, child) => SideInsets(child: child ?? const SizedBox.shrink()),
     );
   }
 }
