@@ -153,6 +153,7 @@ Changes and additions against the design above:
 
 - People on the OLD buyer app lose the rename button after the cut-off on an event that uses it (the new app
   keeps it). The cut-off is off by default.
+  Owner's decision, 5 Dec: leave as it is.
 - Door: the notice waits for a gap between scans; if the connection drops right after an upload, the same ticket
   can be accepted offline once more (shown later as "already checked in"); a code typed in the instant after
   tapping outside the field while a result card is showing is still lost; with a screen reader on the web version

@@ -47,8 +47,10 @@ Screenshots of the browser walk: `docs/design/door-follow-up/`. Door app tests: 
 
 ## Known and left for later
 
-- After staff type a code once on a phone (web build), tapping elsewhere no longer closes the on-screen keyboard;
-  the phone's back or Done button does. The owner's alternative: let finger taps close it again.
+- (Closed 5 Dec, owner's choice.) A finger tap outside the code field now puts the on-screen keyboard away and the
+  field stops being "in use" until tapped again; a mouse click still keeps it, and so does a finger tap while a
+  result card is showing. Cost: a phone with a paired handheld scanner must tap the field again after tapping
+  elsewhere (also after opening Find guest by finger). Checked by widget tests only, not in a browser or on a phone.
 - Marks of scans the server rejected stay until the next list (the table's arrived count can be one high for up to
   two minutes).
 - Screen reader on the web build: every typed code after the first is lost until the field is clicked again.

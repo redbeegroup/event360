@@ -53,18 +53,50 @@ void main() {
       expect(_manualFocused(tester), isTrue);
     });
 
-    testWidgets('input in use: a touch or a mouse click elsewhere on the screen keeps the focus', (tester) async {
+    testWidgets('input in use: a mouse click elsewhere on the screen keeps the focus', (tester) async {
       await pumpDevice(tester);
       await tester.tap(find.byKey(const Key('manualInput')));
       await tester.pumpAndSettle();
-      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
-        await tester.tap(find.byKey(const Key('attendance')), kind: kind);
-        await tester.pumpAndSettle();
-        expect(_manualFocused(tester), isTrue, reason: '$kind on the attendance row');
-        await tester.tapAt(_cameraSpot(tester), kind: kind);
-        await tester.pumpAndSettle();
-        expect(_manualFocused(tester), isTrue, reason: '$kind on the camera');
-      }
+      await tester.tap(find.byKey(const Key('attendance')), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isTrue, reason: 'mouse on the attendance row');
+      await tester.tapAt(_cameraSpot(tester), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isTrue, reason: 'mouse on the camera');
+    });
+
+    testWidgets('input in use: a finger tap elsewhere puts the keyboard away, and a closing card does not bring it back', (tester) async {
+      final (_, c, qr) = await pumpDevice(tester);
+      await loadList(tester, c);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isTrue);
+      await tester.tapAt(_cameraSpot(tester), kind: PointerDeviceKind.touch);
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isFalse, reason: 'a finger tap outside closes the keyboard');
+      // a camera scan and its card closing leave the keyboard away
+      await tester.runAsync(() => c.read(checkinProvider.notifier).scan(qr));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('result')), kind: PointerDeviceKind.touch);
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isFalse);
+      // tapping the input again makes it ready as before
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isTrue);
+    });
+
+    testWidgets('input in use: a finger tap while a result card shows keeps the input ready for the next typed code', (tester) async {
+      final (api, _, _) = await pumpDevice(tester);
+      await tester.tap(find.byKey(const Key('manualInput')));
+      await tester.pumpAndSettle();
+      await _wedgeScan(tester, 'first.qr');
+      expect(find.byKey(const Key('result')), findsOneWidget);
+      await tester.tapAt(_cameraSpot(tester), kind: PointerDeviceKind.touch);
+      await tester.pumpAndSettle();
+      expect(_manualFocused(tester), isTrue);
+      await _wedgeScan(tester, 'void.qr');
+      expect(api.scans, ['first.qr', 'void.qr']);
     });
 
     testWidgets('input never used: no tap anywhere gives it the focus (no keyboard for camera-only staff)', (tester) async {
@@ -93,7 +125,7 @@ void main() {
           await tester.tap(find.byKey(const Key('manualInput')));
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.byTooltip('Find guest'));
+        await tester.tap(find.byTooltip('Find guest'), kind: PointerDeviceKind.mouse); // a finger tap would put the keyboard away for good
         await tester.pumpAndSettle();
         expect(_focused(tester, 'lookupInput'), isTrue);
         await tester.tapAt(const Offset(200, 600), kind: PointerDeviceKind.mouse); // a click on the lookup screen's empty space

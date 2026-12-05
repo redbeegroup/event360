@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:event360_core/event360_core.dart';
 import 'package:event360_ui/event360_ui.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,6 +55,17 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       if (st.noticeDue || st.last != null) return;
       _focus.requestFocus();
     });
+  }
+
+  /// A finger tap outside the input puts the on-screen keyboard away, as people expect on a phone: the input stops
+  /// being "in use" until staff tap it again. Not while a result card is showing (that tap closes the card), and not
+  /// for a mouse click (a desk with a handheld scanner keeps typing into the input).
+  bool _fingerTapOutside(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch && e.kind != PointerDeviceKind.stylus) return false;
+    if (ref.read(checkinProvider).last != null) return false;
+    _inputInUse = false;
+    _focus.unfocus();
+    return true;
   }
 
   @override
@@ -270,7 +282,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 // keyboard scanner's next code must reach it, also while a result card shows); otherwise the
                 // framework's own tap-outside behaviour applies. Choosing another control or screen still moves it.
                 child: Actions(
-                  actions: {EditableTextTapOutsideIntent: _KeepFocusWhileInUse(() => _inputInUse)},
+                  actions: {EditableTextTapOutsideIntent: _KeepFocusWhileInUse(() => _inputInUse, _fingerTapOutside)},
                   child: TextField(
                     key: const Key('manualInput'),
                     controller: _input,
@@ -304,12 +316,18 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
 /// The manual input's tap-outside action: nothing while staff use the input, the framework's default otherwise.
 class _KeepFocusWhileInUse extends Action<EditableTextTapOutsideIntent> {
-  _KeepFocusWhileInUse(this.inUse);
+  _KeepFocusWhileInUse(this.inUse, this.fingerTap);
   final bool Function() inUse;
+
+  /// Handles a finger tap outside; true when it has dealt with it.
+  final bool Function(PointerDownEvent event) fingerTap;
 
   @override
   Object? invoke(EditableTextTapOutsideIntent intent) {
-    if (inUse()) return null;
+    if (inUse()) {
+      fingerTap(intent.pointerDownEvent);
+      return null;
+    }
     return callingAction?.invoke(intent);
   }
 }
